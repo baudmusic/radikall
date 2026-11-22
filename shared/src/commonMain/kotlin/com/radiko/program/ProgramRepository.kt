@@ -25,11 +25,6 @@ class ProgramRepository(
     private val httpClient: HttpClient,
     private val clock: Clock = Clock.System,
 ) {
-    private val jsonParser = Json {
-        ignoreUnknownKeys = true
-        isLenient = true
-    }
-
     suspend fun fetchWeeklyPrograms(stationId: String): List<ProgramEntry> {
         val xml = httpClient
             .get("https://api.radiko.jp/program/v3/weekly/$stationId.xml")
@@ -76,40 +71,6 @@ class ProgramRepository(
             .firstOrNull { currentTime >= it.startAt && currentTime < it.endAt }
     }
 
-    private fun parseOnAirSongs(json: String): List<OnAirSong> {
-        val data = jsonParser
-            .parseToJsonElement(json)
-            .jsonObject["data"]
-            ?.jsonArray
-            ?: return emptyList()
-
-        return data.mapNotNull { itemElement ->
-            val item = itemElement.jsonObject
-            val title = item["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-            val artist = item["artist_name"]?.jsonPrimitive?.contentOrNull
-                ?: item["artist"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
-                ?: return@mapNotNull null
-            val imageUrl = item["music"]
-                ?.jsonObject
-                ?.get("image")
-                ?.jsonObject
-                ?.let { image ->
-                    image["large"]?.jsonPrimitive?.contentOrNull
-                        ?: image["medium"]?.jsonPrimitive?.contentOrNull
-                        ?: image["small"]?.jsonPrimitive?.contentOrNull
-                }
-            val stampDate = item["displayed_start_time"]?.jsonPrimitive?.contentOrNull
-                ?: return@mapNotNull null
-
-            OnAirSong(
-                title = title,
-                artist = artist,
-                imageUrl = imageUrl,
-                stampDate = stampDate,
-            )
-        }.sortedByDescending { it.sortKey() }
-    }
-
     private fun formatTokyoNow(): String = tokyoCompactTimestamp(clock.now())
 
     private fun formatTokyoDate(): String {
@@ -120,9 +81,53 @@ class ProgramRepository(
             append(dateTime.dayOfMonth.toString().padStart(2, '0'))
         }
     }
-
-    private fun OnAirSong.sortKey(): String = stampDate.filter(Char::isDigit).take(14).padEnd(14, '0')
 }
+
+private val songJson = Json {
+    ignoreUnknownKeys = true
+    isLenient = true
+}
+
+/**
+ * radiko 的 noas 接口（最近播出的歌），按播出时间从新到旧排好。
+ * 歌名和艺人名同样会带 `&amp;` 和大量全角英数（「TOHJI， SKRILLEX &amp; MECHATOK」「Ｍｒｓ．ＧＲＥＥＮ　ＡＰＰＬＥ」），
+ * 和节目标题一样还原、转半角。
+ */
+internal fun parseOnAirSongs(json: String): List<OnAirSong> {
+    val data = songJson
+        .parseToJsonElement(json)
+        .jsonObject["data"]
+        ?.jsonArray
+        ?: return emptyList()
+
+    return data.mapNotNull { itemElement ->
+        val item = itemElement.jsonObject
+        val title = item["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+        val artist = item["artist_name"]?.jsonPrimitive?.contentOrNull
+            ?: item["artist"]?.jsonObject?.get("name")?.jsonPrimitive?.contentOrNull
+            ?: return@mapNotNull null
+        val imageUrl = item["music"]
+            ?.jsonObject
+            ?.get("image")
+            ?.jsonObject
+            ?.let { image ->
+                image["large"]?.jsonPrimitive?.contentOrNull
+                    ?: image["medium"]?.jsonPrimitive?.contentOrNull
+                    ?: image["small"]?.jsonPrimitive?.contentOrNull
+            }
+        val stampDate = item["displayed_start_time"]?.jsonPrimitive?.contentOrNull
+            ?: return@mapNotNull null
+
+        OnAirSong(
+            title = decodeXmlText(title).narrowAlphanumerics(),
+            artist = decodeXmlText(artist).narrowAlphanumerics(),
+            imageUrl = imageUrl,
+            stampDate = stampDate,
+        )
+    }.sortedByDescending { it.sortKey() }
+}
+
+private fun OnAirSong.sortKey(): String = stampDate.filter(Char::isDigit).take(14).padEnd(14, '0')
 
 /** 一个地区的 now 数据。 */
 data class AreaNowPrograms(
@@ -178,7 +183,7 @@ private fun extractTag(payload: String, tag: String): String? {
 }
 
 /**
- * 标题和主持人是纯文本，但 radiko 会转义 & 和 '（如 `&amp;`、`&apos;`），这里还原。
+ * 节目标题、主持人、歌名、艺人名是纯文本，但 radiko 会转义 & 和 '（如 `&amp;`、`&apos;`），这里还原。
  * 简介和 info 本身是转义过的 HTML，交给描述的显示逻辑处理，不在这里动。
  */
 internal fun decodeXmlText(value: String): String = xmlEntityRegex.replace(value) { match ->

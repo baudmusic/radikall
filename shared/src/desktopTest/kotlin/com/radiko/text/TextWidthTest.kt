@@ -39,6 +39,39 @@ class TextWidthTest {
         assertEquals("～ANR大人の秘密基地～", "～ＡＮＲ大人の秘密基地～".narrowAlphanumerics())
     }
 
+    // 以下取自 radiko noas 接口里真实的歌名和艺人名。
+    @Test
+    fun narrowsSymbolsAcrossSpacesAndAtEdgesInLatinText() {
+        assertEquals("EASY, NO WAY!!", "EASY， NO WAY!!".narrowAlphanumerics())
+        assertEquals("Touch you, tonight", "Ｔｏｕｃｈ　ｙｏｕ，　ｔｏｎｉｇｈｔ".narrowAlphanumerics())
+        assertEquals("Hey! Say! JUMP", "Ｈｅｙ！　Ｓａｙ！　ＪＵＭＰ".narrowAlphanumerics())
+        assertEquals("Mrs. GREEN APPLE", "Ｍｒｓ．　ＧＲＥＥＮ　ＡＰＰＬＥ".narrowAlphanumerics())
+        assertEquals("=LOVE", "＝ＬＯＶＥ".narrowAlphanumerics())
+        assertEquals("DIALOGUE+", "ＤＩＡＬＯＧＵＥ＋".narrowAlphanumerics())
+        assertEquals("無限大LOVE!!!", "無限大ＬＯＶＥ！！！".narrowAlphanumerics())
+        assertEquals("Beyoncé!", "Ｂｅｙｏｎｃé！".narrowAlphanumerics())
+    }
+
+    @Test
+    fun narrowsBracketPairsOnlyAroundLatinText() {
+        assertEquals("umbrella (Album Version)", "ｕｍｂｒｅｌｌａ　（Ａｌｂｕｍ　Ｖｅｒｓｉｏｎ）".narrowAlphanumerics())
+        assertEquals("BE TOGETHER <ORIGINAL MIX>", "ＢＥ　ＴＯＧＥＴＨＥＲ　＜ＯＲＩＧＩＮＡＬ　ＭＩＸ＞".narrowAlphanumerics())
+        assertEquals("AB(CD(EF))", "ＡＢ（ＣＤ（ＥＦ））".narrowAlphanumerics())
+        assertEquals("心はいつでも17才（seventeen）", "心はいつでも１７才（ｓｅｖｅｎｔｅｅｎ）".narrowAlphanumerics())
+        assertEquals("DIAMONDS（ダイアモンド）", "ＤＩＡＭＯＮＤＳ（ダイアモンド）".narrowAlphanumerics())
+    }
+
+    @Test
+    fun keepsJapaneseContextInSongText() {
+        val unchanged = listOf("晴々！", "小泉　今日子", "サンボマスターとアイナ　ジ　エンド", "シーナ＆ロケッツ")
+        unchanged.forEach { assertEquals(it, it.narrowAlphanumerics()) }
+        assertEquals(
+            "Swallowtail Butterfly　～あいのうた～",
+            "Ｓｗａｌｌｏｗｔａｉｌ　Ｂｕｔｔｅｒｆｌｙ　～あいのうた～".narrowAlphanumerics(),
+        )
+        assertEquals("Monkey Majik＋吉田兄弟", "Ｍｏｎｋｅｙ　Ｍａｊｉｋ＋吉田兄弟".narrowAlphanumerics())
+    }
+
     @Test
     fun registryStationNamesHaveNoFullwidthAlphanumerics() {
         val fullwidth = Regex("[０-９Ａ-Ｚａ-ｚ]")

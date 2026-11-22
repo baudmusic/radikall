@@ -156,7 +156,7 @@ function parsePrograms(stationId: string, xml: string): ProgramEntry[] {
 }
 
 /**
- * 标题和主持人是纯文本，但 radiko 会转义 & 和 '（如 `&amp;`、`&apos;`），这里还原。
+ * 节目标题、主持人、歌名、艺人名是纯文本，但 radiko 会转义 & 和 '（如 `&amp;`、`&apos;`），这里还原。
  * 简介和 info 本身是转义过的 HTML，交给前端的描述处理逻辑，不在这里动。
  */
 function decodeXmlText(value: string): string {
@@ -210,8 +210,9 @@ async function fetchOnAirSongs(stationId: string, size: number): Promise<OnAirSo
         }
 
         return {
-          title,
-          artist,
+          // 歌名和艺人名同样会带 `&amp;` 和大量全角英数（「TOHJI， SKRILLEX &amp; MECHATOK」「Ｍｒｓ．ＧＲＥＥＮ　ＡＰＰＬＥ」）。
+          title: narrowAlphanumerics(decodeXmlText(title)),
+          artist: narrowAlphanumerics(decodeXmlText(artist)),
           imageUrl: item.music?.image?.large ?? item.music?.image?.medium ?? item.music?.image?.small ?? null,
           stampDate,
         } satisfies OnAirSong;
