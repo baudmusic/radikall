@@ -17,6 +17,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -32,15 +33,20 @@ import com.radiko.station.Station
 import com.radiko.station.logoUrl
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.Instant
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
@@ -58,7 +64,19 @@ class AndroidExoRadioPlayer(
     override val playbackFailures: Flow<Unit> = failureEvents.asSharedFlow()
     private var lastLiveWindowRecoveryAt = 0L
 
+    private val endedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    override val playbackEnded: Flow<Unit> = endedEvents.asSharedFlow()
+
+    private val dateTime = MutableStateFlow<Instant?>(null)
+    override val playbackDateTime: StateFlow<Instant?> = dateTime.asStateFlow()
+
+    /** 当前会话是不是回听；回听时 [handlePlayerError] 不能跳回直播点。 */
+    private var currentTimefree: TimefreePlayback? = null
+    private var positionJob: Job? = null
+    private val positionWindow = Timeline.Window()
+
     private val metadataScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val positionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val logoArtworkCache = mutableMapOf<String, ByteArray?>()
 
     private var exoPlayer: ExoPlayer? = null
@@ -88,12 +106,15 @@ class AndroidExoRadioPlayer(
                 .setLoadErrorHandlingPolicy(LiveStreamLoadErrorPolicy())
                 .createMediaSource(mediaItem)
 
+            currentTimefree = request.timefree
+            dateTime.value = null
             player.setMediaSource(mediaSource)
             mediaSession?.let(AndroidAudioService::registerSession)
             ensureServiceRunning()
 
             player.prepare()
             player.playWhenReady = true
+            startPositionUpdates(player)
         }
     }
 
@@ -140,8 +161,38 @@ class AndroidExoRadioPlayer(
             }
             .build()
 
+    /**
+     * 每秒算一次播到的真实时刻：window 起点（第一个分片的 PROGRAM-DATE-TIME）+ 在 window 里的播放位置。
+     * radiko 的直播和回听列表每个分片都带 PROGRAM-DATE-TIME，所以两种模式都有值。
+     */
+    private fun startPositionUpdates(player: ExoPlayer) {
+        positionJob?.cancel()
+        positionJob = positionScope.launch {
+            while (isActive) {
+                if (exoPlayer !== player) break
+                currentDateTime(player)?.let { dateTime.value = it }
+                delay(POSITION_INTERVAL_MS)
+            }
+        }
+    }
+
+    /** 出错后（STATE_IDLE）时间线和位置还留着，正好用来记下出错时放到哪里。 */
+    private fun currentDateTime(player: ExoPlayer): Instant? {
+        val timeline = player.currentTimeline
+        val index = player.currentMediaItemIndex
+        if (timeline.isEmpty || index !in 0 until timeline.windowCount) return null
+        timeline.getWindow(index, positionWindow)
+        val windowStart = positionWindow.windowStartTimeMs
+        if (windowStart == C.TIME_UNSET) return null
+        return Instant.fromEpochMilliseconds(windowStart + player.currentPosition)
+    }
+
     private fun releasePlayer() {
         metadataScope.coroutineContext.cancelChildren()
+        positionJob?.cancel()
+        positionJob = null
+        currentTimefree = null
+        dateTime.value = null
         val session = mediaSession
         AndroidAudioService.unregisterSession(session)
         exoPlayer?.stop()
@@ -173,6 +224,17 @@ class AndroidExoRadioPlayer(
             override fun onPlayerError(error: PlaybackException) {
                 handlePlayerError(player, error)
             }
+
+            /**
+             * 列表里出现 ENDLIST 并且放完：回听的节目播完了。直播正常不会走到这里，真走到了 ViewModel 当断线处理。
+             * 先记下最后的位置，ViewModel 靠它判断是不是真的到了节目结尾。
+             */
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED && player.playWhenReady) {
+                    currentDateTime(player)?.let { dateTime.value = it }
+                    endedEvents.tryEmit(Unit)
+                }
+            }
         })
 
         val session = MediaSession.Builder(context, player).build().also { mediaSession = it }
@@ -182,12 +244,16 @@ class AndroidExoRadioPlayer(
 
     /**
      * 直播落后太多（断网恢复后常见）就跳回直播点接着放，这个不用惊动上层。
+     * 回听不能这样做：回听的列表也是滑动窗口，跳到「直播点」等于直接跳过一段节目，
+     * 所以回听时和其余错误一样上报，由 ViewModel 从最后的位置重建会话。
      * 其余错误：只要用户本来就想听（playWhenReady），交给 ViewModel 换令牌重连。
      */
     private fun handlePlayerError(player: ExoPlayer, error: PlaybackException) {
         Log.w(TAG, "playback error ${error.errorCodeName}", error)
+        currentDateTime(player)?.let { dateTime.value = it }
         val now = SystemClock.elapsedRealtime()
         if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW &&
+            currentTimefree == null &&
             now - lastLiveWindowRecoveryAt > LIVE_WINDOW_RECOVERY_INTERVAL_MS
         ) {
             lastLiveWindowRecoveryAt = now
@@ -294,6 +360,7 @@ class AndroidExoRadioPlayer(
     private companion object {
         const val TAG = "RadikallPlayer"
         const val LIVE_WINDOW_RECOVERY_INTERVAL_MS = 10_000L
+        const val POSITION_INTERVAL_MS = 1_000L
     }
 }
 
