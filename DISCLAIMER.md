@@ -10,6 +10,10 @@ Radiko® is a registered trademark of Radiko Co., Ltd. All rights to the Radiko 
 
 All radio content, station logos, program schedules, program metadata, and audio streams made accessible through this application are the exclusive property of Radiko Co., Ltd. and their respective broadcast rights holders. This application does not host, cache, store, or redistribute any such content. It merely provides a user interface that communicates with publicly observable network endpoints.
 
+## Third-Party Data
+
+The map of Japanese prefectures used to show where a station can be heard is simplified from [Natural Earth](https://www.naturalearthdata.com/) 1:10m admin-1 boundaries, which are in the public domain. The map is for illustration only and does not represent any position on territorial matters.
+
 ## Intended Use
 
 This project was developed solely for personal use and for the purposes of educational research and technical study of Kotlin Multiplatform application development. Commercial use of this software, including but not limited to selling, licensing, or monetizing access to the application or its functionality, is not permitted.

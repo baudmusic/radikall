@@ -76,6 +76,27 @@ function anchor(chars: readonly string[], index: number, step: 1 | -1): string |
   return undefined;
 }
 
+/**
+ * 节目表里每档节目只带一小段简介：radiko 的 desc 是转义过的 HTML，转成纯文本、换行变空格，
+ * 最多 maxLength 个字，超出部分用「…」结尾。原生端 shared/.../text/HtmlText.kt 的 plainTextSummary 是同一套规则。
+ */
+export function plainTextSummary(html: string, maxLength = 240): string {
+  const text = decodeHtmlEntities(decodeHtmlEntities(html).replace(/<[^>]+>/gu, " "))
+    .replace(/\s+/gu, " ")
+    .trim();
+  return text.length <= maxLength ? text : `${text.slice(0, maxLength).trimEnd()}…`;
+}
+
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&lt;/gu, "<")
+    .replace(/&gt;/gu, ">")
+    .replace(/&quot;/gu, "\"")
+    .replace(/&#39;/gu, "'")
+    .replace(/&nbsp;/gu, " ")
+    .replace(/&amp;/gu, "&");
+}
+
 const IDEOGRAPHIC_SPACE = "　";
 const FULLWIDTH_OFFSET = 0xfee0;
 const WAVE_DASH = "～";

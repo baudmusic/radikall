@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { api } from "./api/client";
+import { parseTokyoCompactTimestamp, tokyoCompactTimestamp } from "./broadcastDay";
 import type { StationCatalog } from "./stationCatalog";
 import type { AreaNowPlayingResponse, StationProgramSlot, StationSummary } from "./types";
 
@@ -144,19 +145,5 @@ export function programProgress(slot: StationProgramSlot, at: Date): number {
   return Math.min(1, Math.max(0, (at.getTime() - start) / (end - start)));
 }
 
-/** 东京时间的 yyyyMMddHHmmss，和 radiko 的 ft / to 同格式。日本没有夏令时，固定 +9 小时即可。 */
-export function tokyoCompactTimestamp(date: Date): string {
-  return new Date(date.getTime() + TOKYO_OFFSET_MS).toISOString().replace(/\D/gu, "").slice(0, 14);
-}
-
-/** tokyoCompactTimestamp 的反向：返回毫秒时间戳，格式不对时返回 null。 */
-export function parseTokyoCompactTimestamp(value: string): number | null {
-  const match = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/u.exec(value);
-  if (match == null) {
-    return null;
-  }
-  const [, year, month, day, hour, minute, second] = match.map(Number);
-  return Date.UTC(year, month - 1, day, hour, minute, second) - TOKYO_OFFSET_MS;
-}
-
-const TOKYO_OFFSET_MS = 9 * 60 * 60 * 1000;
+// 东京时间的换算放在 broadcastDay.ts（Worker 也要用），这里转出去，原来的导入不用改。
+export { parseTokyoCompactTimestamp, tokyoCompactTimestamp };

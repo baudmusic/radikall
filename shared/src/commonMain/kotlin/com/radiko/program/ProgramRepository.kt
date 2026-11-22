@@ -58,6 +58,23 @@ class ProgramRepository(
         }.getOrDefault(emptyList())
     }
 
+    /**
+     * 某段时间里播过的歌（回听时用）。同一个 noas 接口按时间段查询，几天前的节目也有；
+     * 只给每首歌的开始时间。失败时返回空列表。
+     */
+    suspend fun fetchSongs(stationId: String, from: Instant, to: Instant): List<OnAirSong> {
+        return runCatching {
+            val json = httpClient
+                .get("https://api.radiko.jp/music/api/v1/noas/$stationId") {
+                    parameter("start_time_gte", tokyoIsoTimestamp(from))
+                    parameter("end_time_lt", tokyoIsoTimestamp(to))
+                }
+                .bodyAsText()
+
+            parseOnAirSongs(json)
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun fetchTodayPrograms(stationId: String): List<ProgramEntry> {
         val todayDate = formatTokyoDate()
         return fetchWeeklyPrograms(stationId).filter { program ->
@@ -174,6 +191,8 @@ internal fun parsePrograms(stationId: String, xml: String): List<ProgramEntry> =
             info = extractTag(payload, "info"),
             imageUrl = extractTag(payload, "img"),
             url = extractTag(payload, "url"),
+            // 0 = 可以回听；1、2 是 radiko 标记的「不能回听」（例如部分艺人出演的节目、NHK）。缺省按可以。
+            timefreeAvailable = extractTag(payload, "ts_in_ng")?.toIntOrNull()?.let { it == 0 } ?: true,
         )
     }.toList()
 
@@ -212,7 +231,7 @@ private fun codePointToString(codePoint: Int): String? = when {
 }
 
 /** 东京时间的 yyyyMMddHHmmss，和 radiko 的 ft / to 同格式。 */
-internal fun tokyoCompactTimestamp(instant: Instant): String {
+fun tokyoCompactTimestamp(instant: Instant): String {
     val dateTime = instant.toLocalDateTime(TimeZone.of("Asia/Tokyo"))
     return buildString {
         append(dateTime.year.toString().padStart(4, '0'))
@@ -225,7 +244,7 @@ internal fun tokyoCompactTimestamp(instant: Instant): String {
 }
 
 /** [tokyoCompactTimestamp] 的反向；格式不对时返回 null。 */
-internal fun parseTokyoCompactTimestamp(value: String): Instant? {
+fun parseTokyoCompactTimestamp(value: String): Instant? {
     if (value.length != 14 || !value.all(Char::isDigit)) return null
     return runCatching {
         LocalDateTime(

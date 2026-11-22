@@ -35,6 +35,8 @@ data class ProgramEntry(
     val info: String?,
     val imageUrl: String?,
     val url: String?,
+    /** radiko 有没有标记这档节目不能回听（节目表里的 ts_in_ng ≠ 0 时为 false）。期限另算，见 program/BroadcastDay.kt。 */
+    val timefreeAvailable: Boolean = true,
 )
 
 @Serializable

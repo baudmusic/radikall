@@ -5,6 +5,7 @@ import type {
   LiveSessionResponse,
   NowPlayingResponse,
   ScheduleResponse,
+  SongsResponse,
   StationSummary,
 } from "../types";
 
@@ -55,7 +56,12 @@ export const api = {
     return request(`/api/areas/${encodeURIComponent(areaId)}/now-playing`);
   },
   getSchedule(stationId: string): Promise<ScheduleResponse> {
-    return request(`/api/stations/${encodeURIComponent(stationId)}/schedule?day=today`);
+    return request(`/api/stations/${encodeURIComponent(stationId)}/schedule`);
+  },
+  /** 某段时间里播过的歌；from / to 是东京时间 yyyyMMddHHmmss（例如节目的 startAt / endAt），最多 24 小时。 */
+  getSongs(stationId: string, from: string, to: string): Promise<SongsResponse> {
+    const params = new URLSearchParams({ from, to });
+    return request(`/api/stations/${encodeURIComponent(stationId)}/songs?${params.toString()}`);
   },
   createLiveSession(payload: LiveSessionRequest): Promise<LiveSessionResponse> {
     return request("/api/playback/live-session", {

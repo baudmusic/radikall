@@ -3,7 +3,10 @@ package com.radiko.webproxy
 import com.radiko.auth.RadikoAuth
 import com.radiko.auth.TokenManager
 import com.radiko.program.ProgramRepository
+import com.radiko.program.broadcastDayKey
+import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.station.PrefectureData
+import com.radiko.text.plainTextSummary
 import com.radiko.station.ProgramEntry
 import com.radiko.station.StationRegistry
 import com.radiko.stream.StreamUrlResolver
@@ -46,9 +49,8 @@ import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import kotlin.time.Duration.Companion.hours
 import kotlinx.datetime.Clock
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.Json
 
 private const val DEFAULT_AREA_ID = "JP13"
@@ -154,14 +156,37 @@ fun Application.module() {
                     HttpStatusCode.BadRequest,
                     ErrorResponse("Missing stationId"),
                 )
-                val weeklyPrograms = filterProgramsFromToday(programRepository.fetchWeeklyPrograms(stationId), clock)
-                    .map(::compactScheduleProgram)
-                val todayPrograms = weeklyPrograms.filter { it.startAt.startsWith(currentTokyoDate(clock)) }
+                // 周节目表本来就是往前 7 个播出日到之后几天（能回听的范围加上预告），不再过滤；「今天」按播出日（05:00 换日）算。
+                val weeklyPrograms = programRepository.fetchWeeklyPrograms(stationId).map(::compactScheduleProgram)
+                val today = broadcastDayKey(clock.now())
+                val todayPrograms = weeklyPrograms.filter { broadcastDayKey(it.startAt) == today }
                 call.respond(
                     ScheduleResponse(
                         stationId = stationId,
                         todayPrograms = todayPrograms,
                         weeklyPrograms = weeklyPrograms,
+                    ),
+                )
+            }
+
+            // 某段时间里播过的歌（回听时用）。from / to 是东京时间 yyyyMMddHHmmss，最多查 24 小时。
+            get("/stations/{stationId}/songs") {
+                val stationId = call.parameters["stationId"] ?: return@get call.respond(
+                    HttpStatusCode.BadRequest,
+                    ErrorResponse("Missing stationId"),
+                )
+                val from = call.request.queryParameters["from"]?.let(::parseTokyoCompactTimestamp)
+                val to = call.request.queryParameters["to"]?.let(::parseTokyoCompactTimestamp)
+                if (from == null || to == null || to <= from || to - from > 24.hours) {
+                    return@get call.respond(
+                        HttpStatusCode.BadRequest,
+                        ErrorResponse("from / to must be yyyyMMddHHmmss (Tokyo), to > from, at most 24 hours apart"),
+                    )
+                }
+                call.respond(
+                    SongsResponse(
+                        stationId = stationId,
+                        songs = programRepository.fetchSongs(stationId, from, to),
                     ),
                 )
             }
@@ -459,29 +484,11 @@ private fun filterSongsForProgram(
     }
 }
 
-private fun filterProgramsFromToday(
-    programs: List<ProgramEntry>,
-    clock: Clock,
-): List<ProgramEntry> {
-    val today = currentTokyoDate(clock)
-    return programs.filter { it.startAt.take(8) >= today }
-}
-
+/** 节目表里每档节目带节目图、网站和一小段纯文本简介（完整简介在 now-playing 里）；info 太大，不带。 */
 private fun compactScheduleProgram(program: ProgramEntry): ProgramEntry = program.copy(
-    description = "",
+    description = plainTextSummary(program.description),
     info = null,
-    imageUrl = null,
-    url = null,
 )
-
-private fun currentTokyoDate(clock: Clock): String {
-    val dateTime = clock.now().toLocalDateTime(TimeZone.of("Asia/Tokyo"))
-    return buildString {
-        append(dateTime.year.toString().padStart(4, '0'))
-        append(dateTime.monthNumber.toString().padStart(2, '0'))
-        append(dateTime.dayOfMonth.toString().padStart(2, '0'))
-    }
-}
 
 private fun resolveWebDistDir(): File {
     val configured = System.getenv("RADIKALL_WEB_DIST")?.takeIf { it.isNotBlank() }

@@ -43,6 +43,7 @@ object NipponColors {
     val Konjyo = Color(0xFF113285) // 紺青
     val Rurikon = Color(0xFF0B346E) // 瑠璃紺
     val Wasurenagusa = Color(0xFF7DB9DE) // 勿忘草
+    val Suou = Color(0xFF8E354A) // 蘇芳
 }
 
 /** 两种模式通用的品牌色，主要给桌面端托盘这类不跟随主题的界面用。界面里请用 [radikoPalette]。 */
@@ -90,6 +91,9 @@ data class RadikoPalette(
     val onStage2: Color,
     val stageLine: Color,
     val stagePanel: Color,
+    /** 回听舞台：颜色就是模式，蓝色舞台 = 直播，回听 = 韓紅花（深色模式用蘇芳）。见 [replayStage]。 */
+    val replay: Color,
+    val onReplay: Color,
     val scrim: Color,
     val shadow: Color,
 )
@@ -126,6 +130,8 @@ object RadikoPalettes {
         onStage2 = NipponColors.Gofun.copy(alpha = 0.80f),
         stageLine = NipponColors.Gofun.copy(alpha = 0.16f),
         stagePanel = NipponColors.Gofun,
+        replay = NipponColors.Karakurenai,
+        onReplay = NipponColors.Gofun,
         scrim = NipponColors.Sumi.copy(alpha = 0.36f),
         shadow = NipponColors.Konjyo.copy(alpha = 0.10f),
     )
@@ -154,6 +160,8 @@ object RadikoPalettes {
         onStage2 = NipponColors.Gofun.copy(alpha = 0.80f),
         stageLine = NipponColors.Gofun.copy(alpha = 0.16f),
         stagePanel = mix(NipponColors.Gofun, 0.07f, NipponColors.Rurikon),
+        replay = NipponColors.Suou,
+        onReplay = NipponColors.Gofun,
         scrim = NipponColors.Ro.copy(alpha = 0.58f),
         shadow = NipponColors.Ro.copy(alpha = 0.50f),
     )
@@ -173,6 +181,18 @@ fun RadikoPalette.onStage(): RadikoPalette = if (isDark) {
 } else {
     copy(panel = stagePanel)
 }
+
+/**
+ * 回听时的播放页：舞台换成 [RadikoPalette.replay]（韓紅花 / 深色蘇芳），舞台上的字一律用胡粉白，
+ * 次要文字透明度 0.94（0.8 在韓紅花上对比度不够）。舞台下方的页面部分仍用普通配色。
+ */
+fun RadikoPalette.replayStage(): RadikoPalette = copy(
+    stage = replay,
+    onStage = onReplay,
+    onStage2 = onReplay.copy(alpha = 0.94f),
+    stageLine = onReplay.copy(alpha = 0.16f),
+    stagePanel = onReplay.copy(alpha = 0.16f),
+)
 
 val LocalRadikoPalette = staticCompositionLocalOf { RadikoPalettes.Light }
 

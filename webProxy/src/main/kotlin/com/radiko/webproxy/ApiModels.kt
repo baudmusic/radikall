@@ -80,6 +80,12 @@ data class ScheduleResponse(
 )
 
 @Serializable
+data class SongsResponse(
+    val stationId: String,
+    val songs: List<OnAirSong>,
+)
+
+@Serializable
 data class LiveSessionRequest(
     val stationId: String,
     val preferredAreaId: String,

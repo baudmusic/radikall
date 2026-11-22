@@ -33,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.radiko.i18n.AppStrings
 import com.radiko.i18n.appStrings
+import com.radiko.program.broadcastDayKey
 import com.radiko.station.ProgramEntry
 import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.theme.radikoPanelColor
@@ -102,7 +103,8 @@ fun WeeklySchedule(
                 )
                 .padding(24.dp),
         ) {
-            val days = weeklyPrograms.map { it.startAt.take(8) }.distinct().sorted()
+            // 和 NowPlayingViewModel 同一套分天：按 radiko 播出日（05:00 换日）。这个旧组件在改版里会被换掉。
+            val days = weeklyPrograms.map { broadcastDayKey(it.startAt) }.distinct().sorted()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
