@@ -17,7 +17,10 @@ export interface PlayerCopy {
   forward30: string;
   play: string;
   stop: string;
+  pause: string;
   loading: string;
+  /** 拖动气泡里的「比直播晚 22 分钟」 */
+  behindLive: (duration: string) => string;
   /** 「14:34 播出」 */
   airedAt: (time: string) => string;
   /** 「14:14 起」 */
@@ -84,7 +87,9 @@ const zhCn: PlayerCopy = {
   forward30: "前进 30 秒",
   play: "播放",
   stop: "停止",
+  pause: "暂停",
   loading: "加载中",
+  behindLive: (d) => `比直播晚 ${d}`,
   airedAt: (t) => `${t} 播出`,
   from: (t) => `${t} 起`,
   aboutTitle: "关于本节目",
@@ -148,7 +153,9 @@ const zhTw: PlayerCopy = {
   forward30: "前進 30 秒",
   play: "播放",
   stop: "停止",
+  pause: "暫停",
   loading: "載入中",
+  behindLive: (d) => `比直播晚 ${d}`,
   airedAt: (t) => `${t} 播出`,
   from: (t) => `${t} 起`,
   aboutTitle: "關於本節目",
@@ -212,7 +219,9 @@ const en: PlayerCopy = {
   forward30: "Forward 30 seconds",
   play: "Play",
   stop: "Stop",
+  pause: "Pause",
   loading: "Loading",
+  behindLive: (d) => `${d} behind live`,
   airedAt: (t) => `aired ${t}`,
   from: (t) => `from ${t}`,
   aboutTitle: "About this program",
@@ -276,7 +285,9 @@ const ja: PlayerCopy = {
   forward30: "30 秒進む",
   play: "再生",
   stop: "停止",
+  pause: "一時停止",
   loading: "読み込み中",
+  behindLive: (d) => `ライブより${d}遅れ`,
   airedAt: (t) => `${t} オンエア`,
   from: (t) => `${t}〜`,
   aboutTitle: "番組について",
@@ -340,7 +351,9 @@ const ko: PlayerCopy = {
   forward30: "30초 앞으로",
   play: "재생",
   stop: "정지",
+  pause: "일시정지",
   loading: "불러오는 중",
+  behindLive: (d) => `라이브보다 ${d} 늦음`,
   airedAt: (t) => `${t} 방송`,
   from: (t) => `${t}부터`,
   aboutTitle: "프로그램 소개",

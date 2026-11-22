@@ -1,5 +1,6 @@
 package com.radiko.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -8,6 +9,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,22 +26,28 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.radiko.i18n.appStrings
+import kotlin.math.roundToInt
 
 /**
  * 节目进度条。轨道 4dp，三种深浅：已播放（实心）、已播出可以跳过去（45%）、还没播出（18%）；
  * 轨道上方是歌曲刻度（2×6dp，每首歌开始的位置）。
  *
- * [onSeek] 为 null 时只显示、不能拖（直播状态下回听开关关着就是这样），也不画圆点。
+ * [onSeek] 为 null 时只显示、不能拖（回听开关关着就是这样），也不画圆点。
  * 不为 null 时：按住以后手指可以在整个屏幕上左右滑，只看横向位置，最远到 [available]；松手时回调拖到的位置（0–1）。
- * 拖动时的气泡、松手后切到回听，是第 4 步的事。
+ * 拖动时在手指上方显示气泡（[describe]）：那一刻的时间、当时在放的歌、比直播晚多少。
  */
 @Composable
 internal fun ProgressScrubber(
@@ -50,6 +60,7 @@ internal fun ProgressScrubber(
     startLabel: String = "",
     endLabel: String = "",
     valueText: String = "",
+    describe: ((Float) -> ScrubBubble)? = null,
 ) {
     val strings = appStrings()
     var dragFraction by remember { mutableStateOf<Float?>(null) }
@@ -58,11 +69,15 @@ internal fun ProgressScrubber(
     val shown = (dragFraction ?: progress).coerceIn(0f, 1f)
     val seekable = onSeek != null
 
+    var trackWidth by remember { mutableStateOf(0) }
+
     Column(modifier = modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(30.dp)
+                .onSizeChanged { trackWidth = it.width }
                 .semantics {
                     contentDescription = strings.programProgress
                     if (valueText.isNotBlank()) stateDescription = valueText
@@ -134,9 +149,50 @@ internal fun ProgressScrubber(
                     }
                 },
         )
+            val fraction = dragFraction
+            if (fraction != null && describe != null) {
+                ScrubBubbleView(bubble = describe(fraction), fraction = fraction, trackWidth = trackWidth, colors = colors)
+            }
+        }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(startLabel, style = playerTextStyle(12), color = colors.ink2, maxLines = 1)
             Text(endLabel, style = playerTextStyle(12), color = colors.ink2, maxLines = 1)
         }
+    }
+}
+
+/** 拖动进度条时气泡里的三行：那一刻（HH:mm:ss）、当时在放的歌、比直播晚多少（或者哪一天）。 */
+internal data class ScrubBubble(
+    val time: String,
+    val song: String?,
+    val note: String,
+)
+
+/**
+ * 气泡跟着手指走，画在进度条上方；越靠右越往左对齐，不超出进度条两端。
+ * 自己不占位置（layout 尺寸是 0），不会把进度条往下挤。
+ */
+@Composable
+private fun ScrubBubbleView(bubble: ScrubBubble, fraction: Float, trackWidth: Int, colors: HeroColors) {
+    Column(
+        modifier = Modifier
+            .zIndex(1f)
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                layout(0, 0) {
+                    val x = (trackWidth * fraction - placeable.width * fraction).roundToInt()
+                    placeable.place(x, -placeable.height - 4.dp.roundToPx())
+                }
+            }
+            .widthIn(max = 260.dp)
+            .background(colors.ink, RoundedCornerShape(10.dp))
+            .padding(horizontal = 11.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+    ) {
+        Text(bubble.time, style = playerTextStyle(15, FontWeight.SemiBold), color = colors.background, maxLines = 1)
+        bubble.song?.let {
+            Text(it, style = playerTextStyle(12), color = colors.background, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(bubble.note, style = playerTextStyle(12), color = colors.background, maxLines = 1)
     }
 }

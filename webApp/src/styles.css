@@ -859,6 +859,24 @@ a {
   box-shadow: 0 0 20px color-mix(in srgb, var(--nc-gofun) 28%, transparent);
 }
 
+/* 回听时底部播放条也是韓紅花（深色下蘇芳），一眼就知道不是在听直播。 */
+.player-bar.replay {
+  background: var(--replay);
+  box-shadow: 0 -1px 0 var(--replay-panel);
+}
+
+.player-bar.replay .player-bar-main {
+  color: var(--on-replay);
+}
+
+.player-bar.replay .player-bar-subtitle {
+  color: var(--on-replay-2);
+}
+
+.player-bar.replay .player-bar-action {
+  color: var(--replay);
+}
+
 .player-bar-action:disabled {
   cursor: not-allowed;
   opacity: 0.72;
@@ -1456,14 +1474,25 @@ a {
 .scrubber-bubble {
   position: absolute;
   bottom: 34px;
-  transform: translateX(-50%);
-  padding: 6px 10px;
-  border-radius: 8px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-width: min(260px, 80vw);
+  padding: 7px 11px;
+  border-radius: 10px;
   background: var(--hero-ink);
   color: var(--hero);
   font-size: 12px;
+  line-height: 1.4;
   white-space: nowrap;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--nc-sumi) 22%, transparent);
   pointer-events: none;
+}
+
+.scrubber-bubble strong {
+  font-size: 15px;
+  font-weight: 600;
 }
 
 .scrubber-labels {
@@ -1750,6 +1779,26 @@ a {
   margin-top: 1px;
   font-size: 13px;
   color: var(--ink-2);
+}
+
+.log-badge {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--replay);
+  color: var(--on-replay);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.log-song.active .log-song-title {
+  color: var(--replay);
+  font-weight: 600;
+}
+
+.log-song.active .log-dot {
+  background: var(--replay);
 }
 
 .log-count {

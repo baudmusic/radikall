@@ -12,6 +12,8 @@ import {
   useNowOnAirPrograms,
 } from "./nowOnAir";
 import { parseTokyoCompactTimestamp } from "./broadcastDay";
+import { REPLAY_UI_ENABLED } from "./features";
+import { playerCopy } from "./nowPlaying/copy";
 import { NowPlayingPage } from "./nowPlaying/NowPlayingPage";
 import { SchedulePage } from "./schedule/SchedulePage";
 import { StationCard } from "./StationCard";
@@ -871,6 +873,31 @@ export default function App() {
     }
   }
 
+  /**
+   * 离开回听、回到直播。play 为 true 时直接开始放直播；
+   * 否则（比如回听暂停着，在节目表里点了正在播的那一档）只切回直播状态，不出声。
+   */
+  function returnToLive(station: StationSummary, play: boolean): void {
+    if (play) {
+      void startPlayback(station);
+      return;
+    }
+    stopPlayback();
+    replaySessionRef.current = null;
+    setPlayback((previous) => ({ ...previous, replay: null }));
+  }
+
+  /** 从节目表点了可回听的节目：回到播放页，整页变成回听，停在节目开头，不自动播放。 */
+  function enterReplayFromSchedule(station: StationSummary, program: ProgramEntry): void {
+    const start = parseTokyoCompactTimestamp(program.startAt);
+    if (start == null) {
+      return;
+    }
+    setScheduleOpen(false);
+    nowPlayingPanelRef.current?.scrollTo({ top: 0 });
+    void startReplay(station, program, start, false);
+  }
+
   function resumeLastStation(): void {
     const station = findStation(bootstrap, settings?.lastStationId ?? null);
     if (station == null) {
@@ -1045,7 +1072,7 @@ export default function App() {
       </main>
 
       <footer className="player-dock">
-        <div className="player-bar">
+        <div className={`player-bar ${playback.replay != null ? "replay" : ""}`}>
           <button
             type="button"
             className="player-bar-main"
@@ -1055,7 +1082,11 @@ export default function App() {
             <span className="player-bar-title">
               {playback.currentStation?.name ?? t(language, "playerIdleTitle")}
             </span>
-            <span className="player-bar-subtitle">{playerProgramTitle}</span>
+            <span className="player-bar-subtitle">
+              {playback.replay != null
+                ? `${playerCopy(language).replay} · ${playback.replay.program.title}`
+                : playerProgramTitle}
+            </span>
           </button>
           <button
             type="button"
@@ -1063,7 +1094,11 @@ export default function App() {
             disabled={playback.currentStation == null || playback.isLoading}
             onClick={togglePlaybackFromBar}
           >
-            {playback.isLoading ? t(language, "loading") : playback.isPlaying ? t(language, "stop") : t(language, "play")}
+            {playback.isLoading
+              ? t(language, "loading")
+              : playback.isPlaying
+                ? playback.replay != null ? playerCopy(language).pause : t(language, "stop")
+                : t(language, "play")}
           </button>
         </div>
       </footer>
@@ -1261,6 +1296,7 @@ export default function App() {
               detailsLoading={detailsLoading}
               detailsError={detailsError}
               currentAreaId={detailAreaId}
+              replay={detailIsCurrent ? playback.replay : null}
               isPlaying={detailIsCurrent && playback.isPlaying}
               isLoading={detailIsCurrent && playback.isLoading}
               onClose={() => hideOverlay()}
@@ -1271,6 +1307,16 @@ export default function App() {
               }}
               onBrowseArea={browseAreaFromDetails}
               onOpenSchedule={() => setScheduleOpen(true)}
+              onReplay={REPLAY_UI_ENABLED && detailStation != null
+                ? (program, positionMillis, autoPlay) => {
+                    void startReplay(detailStation, program, positionMillis, autoPlay);
+                  }
+                : null}
+              onReturnToLive={() => {
+                if (detailStation != null) {
+                  returnToLive(detailStation, true);
+                }
+              }}
             />
           </section>
 
@@ -1283,8 +1329,16 @@ export default function App() {
                 programs={schedule?.weeklyPrograms ?? EMPTY_PROGRAMS}
                 loading={detailsLoading}
                 onBack={() => setScheduleOpen(false)}
-                onOpenLive={() => setScheduleOpen(false)}
-                onReplay={null}
+                onOpenLive={() => {
+                  setScheduleOpen(false);
+                  // 点了正在播的那一档：回到直播播放页，回听中的话切回直播（和原生端一样）。
+                  if (detailStation != null && detailIsCurrent && playback.replay != null) {
+                    returnToLive(detailStation, true);
+                  }
+                }}
+                onReplay={REPLAY_UI_ENABLED && detailStation != null
+                  ? (program) => enterReplayFromSchedule(detailStation, program)
+                  : null}
               />
             </div>
           ) : null}

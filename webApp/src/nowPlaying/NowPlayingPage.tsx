@@ -3,7 +3,7 @@ import { broadcastDayKeyAt, groupByBroadcastDay, parseTokyoCompactTimestamp, pro
 import { useClock } from "../hooks";
 import { localizeText, t } from "../i18n";
 import type { StationCatalog } from "../stationCatalog";
-import type { BootstrapResponse, LanguageCode, NowPlayingResponse, OnAirSong, ProgramEntry, StationSummary } from "../types";
+import type { BootstrapResponse, LanguageCode, NowPlayingResponse, OnAirSong, ProgramEntry, ReplayState, StationSummary } from "../types";
 import { AboutProgram } from "./AboutProgram";
 import { BroadcastLog } from "./BroadcastLog";
 import { playerCopy } from "./copy";
@@ -13,10 +13,13 @@ import { ProgressScrubber } from "./ProgressScrubber";
 import { RecentSongStrip } from "./RecentSongStrip";
 import { RegionAreaButtons } from "./RegionAreaButtons";
 import { ServiceAreaMap } from "./ServiceAreaMap";
-import { clockOf, fractionWithin, isOffAirTitle, minutesUntil, songStamp, songsWithin } from "./time";
+import { clockOf, dayLabel, fractionWithin, isOffAirTitle, minutesUntil, songStamp, songsWithin } from "./time";
 import { TransportRow } from "./TransportRow";
+import { useSongsBetween } from "./useSongsBetween";
 
 const ALL_PREFECTURE_IDS = Array.from({ length: 47 }, (_, index) => `JP${index + 1}`);
+/** 拖到离直播点这么近（占节目长度的比例）就当成「回到直播」。 */
+const LIVE_EDGE = 0.005;
 
 export interface NowPlayingPageProps {
   language: LanguageCode;
@@ -31,15 +34,23 @@ export interface NowPlayingPageProps {
   detailsError: string | null;
   /** 地图上标成「当前」的地区：正在浏览的地区（电台覆盖时），否则是播放认证用的地区。 */
   currentAreaId: string | null;
+  /** 正在回听的节目和位置；null 是直播。 */
+  replay: ReplayState | null;
   isPlaying: boolean;
   isLoading: boolean;
   onClose: () => void;
   onTogglePlay: () => void;
   onBrowseArea: (areaId: string) => void;
   onOpenSchedule: () => void;
+  /** 从某一档的某个时刻开始回听。为 null 时回听入口画出来但不能用。 */
+  onReplay: ((program: ProgramEntry, positionMillis: number, autoPlay: boolean) => void) | null;
+  onReturnToLive: () => void;
 }
 
-/** 正在播放页（直播状态）。版式见 canvas「方案四 · 日志（第二版）」：手机单列，桌面 ≥980px 三栏。 */
+/**
+ * 正在播放页。版式见 canvas「方案四 · 日志（第二版）」：手机单列，桌面 ≥980px 三栏。
+ * 颜色就是模式：直播是蓝色舞台；回听是韓紅花舞台，顶栏右边换成「● 回到直播」。
+ */
 export function NowPlayingPage({
   language,
   bootstrap,
@@ -51,15 +62,18 @@ export function NowPlayingPage({
   detailsLoading,
   detailsError,
   currentAreaId,
+  replay,
   isPlaying,
   isLoading,
   onClose,
   onTogglePlay,
   onBrowseArea,
   onOpenSchedule,
+  onReplay,
+  onReturnToLive,
 }: NowPlayingPageProps) {
   const copy = playerCopy(language);
-  const nowMillis = useClock(15_000).getTime();
+  const nowMillis = useClock(replay != null ? 5_000 : 15_000).getTime();
   const programs = useMemo(
     () => [...schedulePrograms].sort((a, b) => a.startAt.localeCompare(b.startAt)),
     [schedulePrograms],
@@ -68,11 +82,16 @@ export function NowPlayingPage({
   const liveProgram = programs.find((program) => programStatusAt(program, nowMillis) === "on-air")
     ?? nowPlaying?.currentProgram
     ?? fallbackProgram;
+  const replayProgram = replay?.program ?? null;
+  const replayOnAir = replayProgram != null && programStatusAt(replayProgram, nowMillis) === "on-air";
+  // 舞台上显示的那一档：回听时是回听的节目，否则是正在播的。
+  const program = replayProgram ?? liveProgram;
+
   // 完整简介（HTML）只在 now-playing 里有；节目表里只有一小段纯文本。
-  const detailedProgram = nowPlaying?.currentProgram != null && liveProgram != null
-    && nowPlaying.currentProgram.startAt === liveProgram.startAt
+  const detailedProgram = nowPlaying?.currentProgram != null && program != null
+    && nowPlaying.currentProgram.startAt === program.startAt
     ? nowPlaying.currentProgram
-    : liveProgram;
+    : program;
   const descriptionBlocks = useMemo(() => programDescriptionBlocks(detailedProgram), [detailedProgram]);
 
   const liveSongs = useMemo(() => {
@@ -86,12 +105,37 @@ export function NowPlayingPage({
     ];
     return songsWithin(pool, liveProgram.startAt, liveProgram.endAt);
   }, [liveProgram, nowPlaying]);
-  const latestSong = liveSongs.length > 0 ? liveSongs[liveSongs.length - 1] : null;
+  // 回听已经播完的节目：按节目时段取歌；回听正在播的那一档时，歌和直播一样来自 now-playing。
+  const fetchedReplaySongs = useSongsBetween(
+    replayProgram != null && !replayOnAir && station != null ? station.id : null,
+    replayProgram?.startAt ?? null,
+    replayProgram?.endAt ?? null,
+  );
+  const programSongs = replayProgram == null || replayOnAir ? liveSongs : fetchedReplaySongs ?? [];
+
+  const start = program == null ? null : parseTokyoCompactTimestamp(program.startAt);
+  const end = program == null ? null : parseTokyoCompactTimestamp(program.endAt);
+  const span = start != null && end != null && end > start ? end - start : null;
+  const timeAt = (fraction: number) => (start ?? 0) + fraction * (span ?? 0);
+  const playMillis = replay?.positionMillis ?? nowMillis;
+  const songAt = (epochMillis: number): OnAirSong | null => {
+    let found: OnAirSong | null = null;
+    for (const song of programSongs) {
+      const epoch = parseTokyoCompactTimestamp(songStamp(song) ?? "");
+      if (epoch != null && epoch <= epochMillis) {
+        found = song;
+      }
+    }
+    return found;
+  };
+  // 舞台底部那首歌：直播时是最近播出的一首；回听时是回听位置正在放的那首。
+  const stripSong = replay != null ? songAt(playMillis) : programSongs.length > 0 ? programSongs[programSongs.length - 1] : null;
+  const stripStamp = stripSong == null ? null : songStamp(stripSong);
 
   const todayProgramCount = useMemo(() => {
     const todayKey = broadcastDayKeyAt(nowMillis);
     const today = groupByBroadcastDay(programs).find((day) => day.dayKey === todayKey);
-    return today?.programs.filter((program) => !isOffAirTitle(program.title)).length ?? 0;
+    return today?.programs.filter((item) => !isOffAirTitle(item.title)).length ?? 0;
   }, [nowMillis, programs]);
 
   const nationwide = station != null && catalog != null && catalog.isNationwide(station);
@@ -104,74 +148,147 @@ export function NowPlayingPage({
     const prefecture = bootstrap?.prefectures.find((item) => item.id === areaId);
     return prefecture ? localizeText(prefecture.names, language) : areaId;
   };
-  const subtitle = currentAreaId != null ? areaName(currentAreaId) : null;
+  const subtitle = replay != null ? copy.replay : currentAreaId != null ? areaName(currentAreaId) : null;
 
   const nowStamp = tokyoCompactTimestamp(new Date(nowMillis));
-  const position = liveProgram == null ? 0 : fractionWithin(nowMillis, liveProgram.startAt, liveProgram.endAt);
-  const ticks = liveProgram == null
+  const position = program == null ? 0 : fractionWithin(playMillis, program.startAt, program.endAt);
+  // 已经播出的部分：直播和回听正在播的那一档，到现在为止；回听已经播完的节目，整档都已播出。
+  const available = program == null ? 0 : replay == null || replayOnAir ? fractionWithin(nowMillis, program.startAt, program.endAt) : 1;
+  const ticks = program == null
     ? []
-    : liveSongs
+    : programSongs
         .map((song) => {
-          const stamp = songStamp(song);
-          const epoch = stamp == null ? null : parseTokyoCompactTimestamp(stamp);
-          return epoch == null ? null : fractionWithin(epoch, liveProgram.startAt, liveProgram.endAt);
+          const epoch = parseTokyoCompactTimestamp(songStamp(song) ?? "");
+          return epoch == null ? null : fractionWithin(epoch, program.startAt, program.endAt);
         })
         .filter((value): value is number => value != null);
   const minutesLeft = liveProgram == null ? null : minutesUntil(nowMillis, liveProgram.endAt);
-  const meta = liveProgram == null
+  const meta = program == null
     ? detailsLoading ? t(language, "loadingDetails") : copy.live
-    : [
-        copy.live,
-        `${clockOf(liveProgram.startAt)} – ${clockOf(liveProgram.endAt)}`,
-        minutesLeft != null ? copy.remaining(copy.duration(minutesLeft)) : null,
-      ].filter(Boolean).join(" · ");
+    : replay != null
+      ? [dayLabel(program.startAt.slice(0, 8), language), `${clockOf(program.startAt)} – ${clockOf(program.endAt)}`, copy.replay].join(" · ")
+      : [
+          copy.live,
+          `${clockOf(program.startAt)} – ${clockOf(program.endAt)}`,
+          minutesLeft != null ? copy.remaining(copy.duration(minutesLeft)) : null,
+        ].filter(Boolean).join(" · ");
+  const playStamp = tokyoCompactTimestamp(new Date(playMillis));
+  const leftLabel = replay != null ? clockWithSeconds(playStamp) : `${clockOf(nowStamp)} · ${copy.live}`;
+
+  // 回听入口（REPLAY_UI_ENABLED 打开时才有 onReplay）。
+  const canSeek = onReplay != null && program != null && span != null;
+  const handleSeek = canSeek
+    ? (fraction: number) => {
+        // 拖到最右边（直播点）就是回到直播；直播时松在原处什么都不做。
+        if ((replay == null || replayOnAir) && fraction >= available - LIVE_EDGE) {
+          if (replay != null) {
+            onReturnToLive();
+          }
+          return;
+        }
+        onReplay(program, timeAt(fraction), true);
+      }
+    : null;
+  const describe = (fraction: number) => {
+    const at = timeAt(fraction);
+    const song = songAt(at);
+    const behind = replay == null || replayOnAir ? Math.max(0, Math.round((nowMillis - at) / 60_000)) : null;
+    return (
+      <>
+        <strong className="tnum">{clockWithSeconds(tokyoCompactTimestamp(new Date(at)))}</strong>
+        {song != null ? <span className="clip1">{song.title} · {song.artist}</span> : null}
+        <span>
+          {behind == null
+            ? dayLabel(program?.startAt.slice(0, 8) ?? "", language)
+            : behind === 0 ? copy.live : copy.behindLive(copy.duration(behind))}
+        </span>
+      </>
+    );
+  };
+  const skip = (seconds: number) => {
+    if (onReplay == null || program == null || start == null || end == null) {
+      return;
+    }
+    const target = playMillis + seconds * 1000;
+    // 回听正在播的那一档时，前进到快追上直播就直接回到直播。
+    if ((replay == null || replayOnAir) && target >= nowMillis - 30_000) {
+      if (replay != null) {
+        onReturnToLive();
+      }
+      return;
+    }
+    onReplay(program, Math.min(Math.max(target, start), end - 10_000), true);
+  };
 
   return (
-    <div className="player-page" data-mode="live">
-      <PlayerTopBar copy={copy} station={station} subtitle={subtitle} onClose={onClose} onReturnToLive={null} />
+    <div className="player-page" data-mode={replay != null ? "replay" : "live"}>
+      <PlayerTopBar
+        copy={copy}
+        station={station}
+        subtitle={subtitle}
+        onClose={onClose}
+        onReturnToLive={replay != null ? onReturnToLive : null}
+      />
 
       {station == null ? (
         <p className="player-helper">{t(language, "chooseStation")}</p>
       ) : (
         <div className="player-layout">
-          <PlayerHero station={station} program={liveProgram} meta={meta}>
-            {liveProgram != null ? (
+          <PlayerHero station={station} program={program} meta={meta}>
+            {program != null ? (
               <ProgressScrubber
                 position={position}
-                available={position}
+                available={available}
                 ticks={ticks}
-                leftLabel={`${clockOf(nowStamp)} · ${copy.live}`}
-                rightLabel={clockOf(liveProgram.endAt)}
+                leftLabel={leftLabel}
+                rightLabel={clockOf(program.endAt)}
                 label={copy.progressLabel}
-                valueText={`${clockOf(nowStamp)} · ${copy.live}`}
-                onSeek={null}
+                valueText={leftLabel}
+                onSeek={handleSeek}
+                describe={describe}
               />
             ) : null}
             <TransportRow
               copy={copy}
+              replay={replay != null}
               isPlaying={isPlaying}
               isLoading={isLoading}
               onToggle={onTogglePlay}
-              // 后退 15 秒会进入回听，前进 30 秒在直播时没有意义；第 4 步接上回听后再打开。
-              onBack={null}
-              onForward={null}
+              onBack={canSeek ? () => skip(-15) : null}
+              // 前进 30 秒只在回听时有意义（直播已经在最前面）。
+              onForward={canSeek && replay != null ? () => skip(30) : null}
             />
-            {latestSong != null ? <RecentSongStrip song={latestSong} copy={copy} /> : null}
+            {stripSong != null ? (
+              <RecentSongStrip
+                song={stripSong}
+                note={stripStamp == null ? null : replay != null ? copy.from(clockOf(stripStamp)) : copy.airedAt(clockOf(stripStamp))}
+              />
+            ) : null}
           </PlayerHero>
 
           <div className="player-main">
             <AboutProgram copy={copy} blocks={descriptionBlocks} url={detailedProgram?.url ?? null} />
-            {liveProgram != null ? (
+            {program != null ? (
               <BroadcastLog
                 copy={copy}
                 language={language}
                 stationId={station.id}
                 programs={programs}
-                liveProgram={liveProgram}
+                anchor={program}
+                replaying={replay != null}
+                anchorSongs={programSongs}
                 liveSongs={liveSongs}
+                activeSongStamp={replay != null ? stripStamp : null}
                 nowMillis={nowMillis}
                 todayProgramCount={todayProgramCount}
-                onPlaySong={null}
+                onPlaySong={onReplay == null
+                  ? null
+                  : (songProgram, song) => {
+                      const epoch = parseTokyoCompactTimestamp(songStamp(song) ?? "");
+                      if (epoch != null) {
+                        onReplay(songProgram, epoch, true);
+                      }
+                    }}
                 onOpenSchedule={onOpenSchedule}
               />
             ) : detailsLoading ? (
@@ -206,4 +323,9 @@ export function NowPlayingPage({
       )}
     </div>
   );
+}
+
+/** HH:mm:ss（回听时的位置精确到秒）。 */
+function clockWithSeconds(compact: string): string {
+  return compact.length < 14 ? clockOf(compact) : `${compact.slice(8, 10)}:${compact.slice(10, 12)}:${compact.slice(12, 14)}`;
 }

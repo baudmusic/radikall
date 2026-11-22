@@ -1,11 +1,11 @@
 import type { OnAirSong } from "../types";
-import type { PlayerCopy } from "./copy";
 import { MusicIcon } from "./icons";
-import { clockOf, songStamp } from "./time";
 
-/** 舞台底部「最近一首歌」：只在这档节目有歌（音乐节目）时出现，写成「YOASOBI · 14:34 播出」。 */
-export function RecentSongStrip({ song, copy }: { song: OnAirSong; copy: PlayerCopy }) {
-  const stamp = songStamp(song);
+/**
+ * 舞台底部的那首歌：只在这档节目有歌（音乐节目）时出现。
+ * 直播时是最近播出的一首（「YOASOBI · 14:34 播出」），回听时是回听位置正在放的那首（「luv · 14:14 起」）。
+ */
+export function RecentSongStrip({ song, note }: { song: OnAirSong; note: string | null }) {
   return (
     <div className="song-strip">
       <SongArt song={song} className="song-strip-art" />
@@ -13,7 +13,7 @@ export function RecentSongStrip({ song, copy }: { song: OnAirSong; copy: PlayerC
         <div className="clip1 song-strip-title">{song.title}</div>
         <div className="clip1 tnum song-strip-sub">
           {song.artist}
-          {stamp != null ? ` · ${copy.airedAt(clockOf(stamp))}` : ""}
+          {note != null ? ` · ${note}` : ""}
         </div>
       </div>
       <span className="song-strip-icon">

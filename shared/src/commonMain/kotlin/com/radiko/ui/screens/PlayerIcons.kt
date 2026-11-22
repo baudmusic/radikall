@@ -72,6 +72,7 @@ internal object PlayerIcons {
     val Rewind = strokeIcon("Rewind", "M4.5 12a7.5 7.5 0 1 0 2.2-5.3", "M4.5 3.5v3.7h3.7", strokeWidth = 1.6f)
     val Forward = strokeIcon("Forward", "M19.5 12a7.5 7.5 0 1 1-2.2-5.3", "M19.5 3.5v3.7h-3.7", strokeWidth = 1.6f)
     val Play = fillIcon("Play", "M8 5.2v13.6l11.2-6.8z")
+    val Pause = fillIcon("Pause", "M7.2 5h2.6a1.2 1.2 0 0 1 1.2 1.2v11.6a1.2 1.2 0 0 1-1.2 1.2H7.2A1.2 1.2 0 0 1 6 17.8V6.2A1.2 1.2 0 0 1 7.2 5zM14.2 5h2.6a1.2 1.2 0 0 1 1.2 1.2v11.6a1.2 1.2 0 0 1-1.2 1.2h-2.6a1.2 1.2 0 0 1-1.2-1.2V6.2A1.2 1.2 0 0 1 14.2 5z")
     val Stop = fillIcon("Stop", "M7.5 5h9a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 5 16.5v-9A2.5 2.5 0 0 1 7.5 5z")
 }
 

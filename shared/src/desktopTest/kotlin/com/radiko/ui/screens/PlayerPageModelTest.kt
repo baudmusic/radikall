@@ -200,4 +200,67 @@ class PlayerPageModelTest {
         assertEquals("还剩 1 小时 5 分钟", strings.timeLeft(65))
         assertEquals("4 小时 22 分钟后开始", strings.startsIn(262))
     }
+
+    @Test
+    fun replayHeroShowsThePositionAndTheSongPlayingThere() {
+        val strings = AppLocalizer.strings(AppLanguage.SIMPLIFIED_CHINESE)
+        val part1 = program("20261122130000", "20261122140000", title = "PART1")
+        val songs = listOf(
+            song("2026-11-22T13:02:00+09:00", "結び"),
+            song("2026-11-22T13:09:00+09:00", "SOMEONE TO HOLD"),
+            song("2026-11-22T13:15:00+09:00", "W1000"),
+        )
+        val hero = replayHeroModel(part1, songs, position = at("20261122131030"), now = at("20261122143800"), strings = strings)
+        assertEquals("11/22 周日 · 13:00 – 14:00 · 回听", hero.meta)
+        assertEquals("13:10:30", hero.startLabel)
+        assertEquals("14:00", hero.endLabel)
+        assertEquals(10.5f / 60f, hero.progress, 0.001f)
+        // 已经播完的节目整档都能拖。
+        assertEquals(1f, hero.available)
+        assertEquals(3, hero.ticks.size)
+        assertEquals("SOMEONE TO HOLD", hero.recentSong?.title)
+        assertEquals("A · 13:09 起", hero.recentSongSubtitle)
+    }
+
+    @Test
+    fun replayingTheOnAirProgramCanOnlyReachNow() {
+        val strings = AppLocalizer.strings(AppLanguage.SIMPLIFIED_CHINESE)
+        val part2 = program("20261122140000", "20261122150000")
+        val hero = replayHeroModel(part2, emptyList(), position = at("20261122141500"), now = at("20261122143000"), strings = strings)
+        assertEquals(0.25f, hero.progress, 0.001f)
+        assertEquals(0.5f, hero.available, 0.001f)
+        assertNull(hero.recentSong)
+    }
+
+    @Test
+    fun songAtPicksTheLastSongThatHasStarted() {
+        val songs = listOf(song("2026-11-22T13:02:00+09:00", "a"), song("2026-11-22T13:09:00+09:00", "b"))
+        assertNull(songAt(songs, at("20261122130100")))
+        assertEquals("a", songAt(songs, at("20261122130200"))?.title)
+        assertEquals("b", songAt(songs, at("20261122135900"))?.title)
+    }
+
+    @Test
+    fun replayLogStartsAtTheReplayedProgram() {
+        val programs = listOf(
+            program("20261122120000", "20261122130000"),
+            program("20261122130000", "20261122140000"),
+            program("20261122140000", "20261122150000"),
+            program("20261122150000", "20261122160000"),
+            program("20261122160000", "20261122170000"),
+        )
+        val now = at("20261122143800")
+        val live = broadcastLogPrograms(programs, emptyList(), now)
+        assertEquals(listOf("20261122130000", "20261122140000", "20261122150000", "20261122160000"), live.map { it.program.startAt })
+        val replay = broadcastLogPrograms(programs, emptyList(), now, replayingStartAt = "20261122120000")
+        assertEquals(listOf("20261122120000", "20261122130000", "20261122140000"), replay.map { it.program.startAt })
+        assertEquals(ProgramStatus.OnAir, replay.last().status)
+    }
+
+    @Test
+    fun behindLiveIsWrittenInHoursAndMinutes() {
+        val strings = AppLocalizer.strings(AppLanguage.SIMPLIFIED_CHINESE)
+        assertEquals("比直播晚 7 分钟", strings.behindLive(7))
+        assertEquals("比直播晚 1 小时 5 分钟", strings.behindLive(65))
+    }
 }

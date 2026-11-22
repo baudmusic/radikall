@@ -3,6 +3,7 @@ package com.radiko.ui.viewmodel
 import com.radiko.program.ProgramRepository
 import com.radiko.program.broadcastDayKey
 import com.radiko.program.groupByBroadcastDay
+import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.station.OnAirSong
 import com.radiko.station.ProgramEntry
 import kotlinx.datetime.Clock
@@ -41,7 +42,16 @@ data class NowPlayingState(
     val historyMode: OnAirHistoryMode = OnAirHistoryMode.CURRENT_PROGRAM,
     /** 完整节目表页是否打开。它叠在播放页上面，关掉后回到播放页。 */
     val isScheduleVisible: Boolean = false,
+    /**
+     * 已经播完的节目里播过的歌，按节目开始时刻（yyyyMMddHHmmss）存。回听的那一档、日志里往前的那几档用；
+     * [onAirSongs] 只有最近几十首，几天前的节目要单独按时段取（见 [NowPlayingViewModel.loadProgramSongs]）。
+     */
+    val programSongs: Map<String, List<OnAirSong>> = emptyMap(),
 ) {
+    /** 最近的歌加上按节目取过的歌，播放页按节目时段从里面挑。 */
+    val allSongs: List<OnAirSong>
+        get() = if (programSongs.isEmpty()) onAirSongs else onAirSongs + programSongs.values.flatten()
+
     val selectedDayIndex: Int
         get() = scheduleDays.indexOf(selectedDayKey).coerceAtLeast(0)
 }
@@ -69,6 +79,7 @@ class NowPlayingViewModel(
                 stationId = stationId,
                 onAirSongs = if (stationChanged) emptyList() else current.onAirSongs,
                 weeklyPrograms = if (stationChanged) emptyList() else current.weeklyPrograms,
+                programSongs = if (stationChanged) emptyMap() else current.programSongs,
                 todayPrograms = if (stationChanged) emptyList() else current.todayPrograms,
                 scheduleDays = if (stationChanged) emptyList() else current.scheduleDays,
                 selectedDayKey = if (stationChanged) null else current.selectedDayKey,
@@ -104,6 +115,27 @@ class NowPlayingViewModel(
     /** 关掉完整节目表，回到播放页。 */
     fun hideSchedule() {
         _state.update { it.copy(isScheduleVisible = false) }
+    }
+
+    /**
+     * 取 [program] 这一档播过的歌（只对已经播完的节目有意义，播完以后不会再变，取过就不再取）。
+     * 回听几天前的节目时，日志和进度条刻度要用。
+     */
+    fun loadProgramSongs(program: ProgramEntry) {
+        val stationId = _state.value.stationId ?: return
+        if (program.stationId != stationId || program.startAt in _state.value.programSongs) return
+        val from = parseTokyoCompactTimestamp(program.startAt) ?: return
+        val to = parseTokyoCompactTimestamp(program.endAt) ?: return
+        if (to > clock.now()) return
+        // 先占位，避免同一档在取的过程中被重复请求。
+        _state.update { it.copy(programSongs = it.programSongs + (program.startAt to emptyList())) }
+        scope.launch {
+            val songs = programRepository.fetchSongs(stationId, from, to)
+            _state.update { current ->
+                if (current.stationId != stationId) current
+                else current.copy(programSongs = current.programSongs + (program.startAt to songs))
+            }
+        }
     }
 
     fun toggleShowAllSongs() {

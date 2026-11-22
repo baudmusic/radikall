@@ -49,6 +49,7 @@ import com.radiko.i18n.appStrings
 import com.radiko.program.ProgramStatus
 import com.radiko.program.tokyoCompactTimestamp
 import com.radiko.station.OnAirSong
+import com.radiko.station.ProgramEntry
 import com.radiko.ui.theme.radikoPalette
 import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
@@ -61,7 +62,7 @@ private sealed interface LogLine {
         override val start: String get() = entry.program.startAt
     }
 
-    data class Song(val song: OnAirSong) : LogLine {
+    data class Song(val song: OnAirSong, val program: ProgramEntry) : LogLine {
         override val start: String get() = song.startCompact
     }
 
@@ -71,7 +72,8 @@ private sealed interface LogLine {
 /**
  * 播出日志：只显示现在前后几档（见 [broadcastLogPrograms]），按日历日期写时间（深夜是 00:00）。
  * 正在播的这档展开它已经播过的歌；之前那档折叠成「9 首歌 ⌄」，点开再看。
- * 每首歌右边的 ▶ 是「从这首开始回听」，[onPlaySong] 为 null（回听开关关着）时置灰。
+ * 回听时（[replayingStartAt]）从回听的那一档开始：它标着「回听中」、歌全部展开，回听位置正在放的那首（[activeSongStart]）高亮。
+ * 每首歌右边的 ▶ 是「从这首开始回听」这首歌所在的那一档，[onPlaySong] 为 null（回听开关关着）时置灰。
  */
 @Composable
 internal fun BroadcastLog(
@@ -80,9 +82,11 @@ internal fun BroadcastLog(
     isLoading: Boolean,
     todayProgramCount: Int,
     onOpenSchedule: () -> Unit,
-    onPlaySong: ((OnAirSong) -> Unit)?,
+    onPlaySong: ((ProgramEntry, OnAirSong) -> Unit)?,
     modifier: Modifier = Modifier,
     wide: Boolean = false,
+    replayingStartAt: String? = null,
+    activeSongStart: String? = null,
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
@@ -91,8 +95,9 @@ internal fun BroadcastLog(
     val lines = buildList {
         entries.forEach { entry ->
             add(LogLine.Program(entry))
-            if (entry.status == ProgramStatus.OnAir || entry.program.startAt in expanded) {
-                entry.songs.forEach { add(LogLine.Song(it)) }
+            val replaying = entry.program.startAt == replayingStartAt
+            if (entry.status == ProgramStatus.OnAir || replaying || entry.program.startAt in expanded) {
+                entry.songs.forEach { add(LogLine.Song(it, entry.program)) }
             }
         }
         if (isNotEmpty()) {
@@ -126,6 +131,7 @@ internal fun BroadcastLog(
                 when (line) {
                     is LogLine.Program -> ProgramLine(
                         entry = line.entry,
+                        replaying = line.entry.program.startAt == replayingStartAt,
                         expanded = line.entry.program.startAt in expanded,
                         onToggle = {
                             val key = line.entry.program.startAt
@@ -135,7 +141,15 @@ internal fun BroadcastLog(
                         railWidth = railWidth,
                         wide = wide,
                     )
-                    is LogLine.Song -> SongLine(line.song, onPlaySong, timeWidth, railWidth, wide)
+                    is LogLine.Song -> SongLine(
+                        song = line.song,
+                        program = line.program,
+                        active = replayingStartAt != null && line.song.startCompact == activeSongStart,
+                        onPlaySong = onPlaySong,
+                        timeWidth = timeWidth,
+                        railWidth = railWidth,
+                        wide = wide,
+                    )
                     is LogLine.Now -> NowLine(calendarClock(line.start), timeWidth, railWidth)
                 }
             }
@@ -208,6 +222,7 @@ private fun RailRow(
 @Composable
 private fun ProgramLine(
     entry: LogProgram,
+    replaying: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
     timeWidth: Dp,
@@ -237,7 +252,8 @@ private fun ProgramLine(
         },
     ) {
         val countButton: @Composable () -> Unit = {
-            if (past && entry.songs.isNotEmpty()) {
+            // 回听中的那一档歌已经全部展开，不用再折叠。
+            if (past && !replaying && entry.songs.isNotEmpty()) {
                 Row(
                     modifier = Modifier.height(32.dp).clickable(role = Role.Button, onClick = onToggle),
                     verticalAlignment = Alignment.CenterVertically,
@@ -276,6 +292,17 @@ private fun ProgramLine(
                         modifier = Modifier.padding(top = 1.dp),
                     )
                 }
+                if (replaying) {
+                    Text(
+                        text = strings.replayingBadge,
+                        style = playerTextStyle(11, FontWeight.SemiBold),
+                        color = palette.onReplay,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .background(palette.replay, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
                 if (!wide) countButton()
             }
             if (wide) countButton()
@@ -286,7 +313,9 @@ private fun ProgramLine(
 @Composable
 private fun SongLine(
     song: OnAirSong,
-    onPlaySong: ((OnAirSong) -> Unit)?,
+    program: ProgramEntry,
+    active: Boolean,
+    onPlaySong: ((ProgramEntry, OnAirSong) -> Unit)?,
     timeWidth: Dp,
     railWidth: Dp,
     wide: Boolean,
@@ -299,7 +328,7 @@ private fun SongLine(
         railWidth = railWidth,
         timeTop = 15.dp,
         dashed = false,
-        dot = RailDot(size = 5.dp, top = 21.dp, fill = palette.ink2),
+        dot = RailDot(size = 5.dp, top = 21.dp, fill = if (active) palette.replay else palette.ink2),
         time = { Text(time, style = playerTextStyle(12), color = palette.ink2) },
     ) {
         Row(
@@ -311,7 +340,12 @@ private fun SongLine(
             if (wide) {
                 Text(
                     text = buildAnnotatedString {
-                        withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(song.title) }
+                        withStyle(
+                            SpanStyle(
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (active) palette.replay else Color.Unspecified,
+                            ),
+                        ) { append(song.title) }
                         withStyle(SpanStyle(color = palette.ink2)) { append(" — ${song.artist}") }
                     },
                     style = playerTextStyle(14),
@@ -322,7 +356,13 @@ private fun SongLine(
                 )
             } else {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(song.title, style = playerTextStyle(14, FontWeight.Medium), color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        song.title,
+                        style = playerTextStyle(14, if (active) FontWeight.SemiBold else FontWeight.Medium),
+                        color = if (active) palette.replay else palette.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Text(song.artist, style = playerTextStyle(12), color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -332,7 +372,7 @@ private fun SongLine(
                     .size(32.dp)
                     .clip(CircleShape)
                     .border(1.dp, palette.lineStrong, CircleShape)
-                    .clickable(enabled = onPlaySong != null, role = Role.Button) { onPlaySong?.invoke(song) }
+                    .clickable(enabled = onPlaySong != null, role = Role.Button) { onPlaySong?.invoke(program, song) }
                     .semantics {
                         contentDescription = label
                         if (onPlaySong == null) disabled()
