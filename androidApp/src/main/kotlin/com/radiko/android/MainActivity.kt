@@ -44,6 +44,8 @@ class MainActivity : ComponentActivity() {
             BackHandler(enabled = isSettingsVisible || nowPlayingState.isVisible) {
                 when {
                     isSettingsVisible -> isSettingsVisible = false
+                    // 完整节目表叠在播放页上：先关节目表，回到播放页。
+                    nowPlayingState.isScheduleVisible -> nowPlayingViewModel.hideSchedule()
                     nowPlayingState.isVisible -> nowPlayingViewModel.hide()
                 }
             }

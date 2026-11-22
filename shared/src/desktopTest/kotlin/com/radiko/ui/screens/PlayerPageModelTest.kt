@@ -1,0 +1,203 @@
+package com.radiko.ui.screens
+
+import com.radiko.i18n.AppLocalizer
+import com.radiko.program.ProgramStatus
+import com.radiko.program.parseTokyoCompactTimestamp
+import com.radiko.settings.AppLanguage
+import com.radiko.station.OnAirSong
+import com.radiko.station.ProgramEntry
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class PlayerPageModelTest {
+    private fun program(start: String, end: String, title: String = "P$start", timefree: Boolean = true) = ProgramEntry(
+        stationId = "FMJ",
+        title = title,
+        description = "",
+        performer = null,
+        startAt = start,
+        endAt = end,
+        info = null,
+        imageUrl = null,
+        url = null,
+        timefreeAvailable = timefree,
+    )
+
+    private fun song(stamp: String, title: String = "S$stamp") =
+        OnAirSong(title = title, artist = "A", imageUrl = null, stampDate = stamp)
+
+    private fun at(compact: String) = parseTokyoCompactTimestamp(compact)!!
+
+    @Test
+    fun playerPageUsesCalendarClock() {
+        assertEquals("14:34", calendarClock("20261122143400"))
+        assertEquals("00:30", calendarClock("20261123003000"))
+        assertEquals("20261122143400", song("2026-11-22T14:34:00+09:00").startCompact)
+    }
+
+    @Test
+    fun songTicksAreStartPositionsInsideTheProgram() {
+        val part2 = program("20261122140000", "20261122150000")
+        val songs = listOf(
+            song("2026-11-22T14:14:00+09:00"),
+            song("2026-11-22T14:30:00+09:00"),
+            song("2026-11-22T13:57:00+09:00"),
+        )
+        val inProgram = songsIn(part2, songs)
+        assertEquals(listOf("20261122141400", "20261122143000"), inProgram.map { it.startCompact })
+        val ticks = songTicks(part2, inProgram)
+        assertEquals(2, ticks.size)
+        assertEquals(14f / 60f, ticks[0], 0.001f)
+        assertEquals(0.5f, ticks[1], 0.001f)
+    }
+
+    @Test
+    fun songsThatHaveNotStartedYetAreLeftOut() {
+        val part2 = program("20261122140000", "20261122150000")
+        val songs = listOf(song("2026-11-22T14:14:00+09:00"), song("2026-11-22T14:40:00+09:00"))
+        assertEquals(1, songsIn(part2, songs, now = at("20261122143800")).size)
+    }
+
+    @Test
+    fun broadcastLogShowsOneBeforeAndTwoAfter() {
+        val programs = listOf(
+            program("20261122120000", "20261122130000"),
+            program("20261122130000", "20261122140000"),
+            program("20261122140000", "20261122150000"),
+            program("20261122150000", "20261122160000"),
+            program("20261122160000", "20261122170000"),
+            program("20261122170000", "20261122180000"),
+        )
+        val songs = listOf(song("2026-11-22T13:02:00+09:00"), song("2026-11-22T14:14:00+09:00"))
+        val log = broadcastLogPrograms(programs.shuffled(), songs, at("20261122143800"))
+
+        assertEquals(listOf("1300", "1400", "1500", "1600"), log.map { it.program.startAt.substring(8, 12) })
+        assertEquals(
+            listOf(ProgramStatus.Replayable, ProgramStatus.OnAir, ProgramStatus.Upcoming, ProgramStatus.Upcoming),
+            log.map { it.status },
+        )
+        assertEquals(1, log[0].songs.size)
+        assertEquals(1, log[1].songs.size)
+        assertTrue(log[2].songs.isEmpty())
+    }
+
+    @Test
+    fun broadcastLogInAGapAnchorsOnThePreviousProgram() {
+        val programs = listOf(
+            program("20261122120000", "20261122130000"),
+            program("20261122130000", "20261122140000"),
+            program("20261122150000", "20261122160000"),
+            program("20261122160000", "20261122170000"),
+            program("20261122170000", "20261122180000"),
+        )
+        val log = broadcastLogPrograms(programs, emptyList(), at("20261122143000"))
+        assertEquals(listOf("1300", "1500", "1600"), log.map { it.program.startAt.substring(8, 12) })
+    }
+
+    @Test
+    fun scheduleIsSplitIntoFourPartsOfTheBroadcastDay() {
+        val day = "20261122"
+        val sections = scheduleSections(
+            day,
+            listOf(
+                program("20261122050000", "20261122060000"),
+                program("20261122095000", "20261122100000"),
+                program("20261122100000", "20261122130000"),
+                program("20261122230000", "20261123000000"),
+                program("20261123000000", "20261123010000"),
+                program("20261123010000", "20261123030000", title = "放送休止"),
+                program("20261123030000", "20261123050000", title = "放送休止"),
+            ),
+        )
+
+        assertEquals(listOf(DayPart.Morning, DayPart.Daytime, DayPart.Evening, DayPart.LateNight), sections.map { it.part })
+        assertEquals(2, sections[0].rows.size)
+        assertEquals(1, sections[2].rows.size)
+        val lateNight = sections[3].rows
+        assertEquals(2, lateNight.size, "24:00 那档和合并后的一段停播")
+        val offAir = assertIs<ScheduleRow.OffAir>(lateNight[1])
+        assertEquals("20261123010000", offAir.startAt)
+        assertEquals("20261123050000", offAir.endAt)
+        assertEquals(25, broadcastHour(offAir.startAt, day))
+    }
+
+    @Test
+    fun emptyPartsAreLeftOut() {
+        val sections = scheduleSections("20261122", listOf(program("20261122140000", "20261122150000")))
+        assertEquals(listOf(DayPart.Daytime), sections.map { it.part })
+    }
+
+    @Test
+    fun offAirDetectionOnlyMatchesSuspensionTitles() {
+        assertTrue(program("20261123010000", "20261123050000", title = "放送休止").isOffAir())
+        assertTrue(program("20261123010000", "20261123050000", title = "休止中").isOffAir())
+        assertTrue(program("20261123010000", "20261123050000", title = "（休止）").isOffAir())
+        assertTrue(!program("20261123010000", "20261123050000", title = "休止符のラジオ").isOffAir())
+    }
+
+    @Test
+    fun weekBlocksAreMinutesFromFiveInTheMorning() {
+        val blocks = weekBlocks(
+            "20261122",
+            listOf(
+                program("20261122140000", "20261122150000"),
+                program("20261123030000", "20261123050000"),
+            ),
+        )
+        assertEquals(9 * 60, blocks[0].startMinute)
+        assertEquals(60, blocks[0].durationMinutes)
+        assertEquals(22 * 60, blocks[1].startMinute)
+        assertEquals(BROADCAST_DAY_MINUTES, blocks[1].startMinute + blocks[1].durationMinutes)
+    }
+
+    @Test
+    fun weekBlocksMergeConsecutiveOffAir() {
+        val blocks = weekBlocks(
+            "20261122",
+            listOf(
+                program("20261123000000", "20261123010000", title = "GROWING REED"),
+                program("20261123010000", "20261123030000", title = "休止中(PART1)"),
+                program("20261123030000", "20261123050000", title = "休止中(PART2)"),
+            ),
+        )
+        assertEquals(2, blocks.size)
+        assertEquals(20 * 60, blocks[1].startMinute)
+        assertEquals(4 * 60, blocks[1].durationMinutes)
+    }
+
+    @Test
+    fun liveHeroShowsTimeLeftAndTheLatestSong() {
+        val strings = AppLocalizer.strings(AppLanguage.SIMPLIFIED_CHINESE)
+        val part2 = program("20261122140000", "20261122150000", title = "SAISON CARD TOKIO HOT 100(PART2)")
+        val songs = listOf(
+            song("2026-11-22T14:34:00+09:00", "KILLA"),
+            song("2026-11-22T14:14:00+09:00", "EASY, NO WAY!!"),
+        )
+        val hero = liveHeroModel(part2, songs, at("20261122143800"), strings)
+
+        assertEquals("直播 · 14:00 – 15:00 · 还剩 22 分钟", hero.meta)
+        assertEquals("14:38 · 直播", hero.startLabel)
+        assertEquals("15:00", hero.endLabel)
+        assertEquals(hero.progress, hero.available)
+        assertEquals("KILLA", hero.recentSong?.title)
+        assertEquals(2, hero.ticks.size)
+    }
+
+    @Test
+    fun liveHeroWithoutSongsHasNoStrip() {
+        val strings = AppLocalizer.strings(AppLanguage.SIMPLIFIED_CHINESE)
+        val talk = program("20261122140000", "20261122150000")
+        assertNull(liveHeroModel(talk, emptyList(), at("20261122143800"), strings).recentSong)
+    }
+
+    @Test
+    fun timeLeftWritesHoursWhenLong() {
+        val strings = AppLocalizer.strings(AppLanguage.SIMPLIFIED_CHINESE)
+        assertEquals("还剩 22 分钟", strings.timeLeft(22))
+        assertEquals("还剩 1 小时 5 分钟", strings.timeLeft(65))
+        assertEquals("4 小时 22 分钟后开始", strings.startsIn(262))
+    }
+}
