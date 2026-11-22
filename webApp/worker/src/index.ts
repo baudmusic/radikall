@@ -7,16 +7,19 @@ import {
   buildScheduleResponse,
   buildSongsResponse,
   findCurrentProgramForStation,
+  findScheduledProgram,
   getAreaNowFeed,
 } from "./program";
-import { parseTokyoCompactTimestamp } from "../../src/broadcastDay";
-import { buildLiveStreamUrl } from "./stream";
+import { parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } from "../../src/broadcastDay";
+import { buildLiveStreamUrl, buildTimefreeStreamUrl, withTimefreeSeek } from "./stream";
 import type {
   Env,
   LiveSessionRequest,
   LiveSessionResponse,
   PlaybackTokenPayload,
   StationSummary,
+  TimefreeSessionRequest,
+  TimefreeSessionResponse,
 } from "./types";
 
 const SESSION_TTL_MS = 55 * 60 * 1000;
@@ -128,10 +131,60 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
     return jsonResponse(response);
   }
 
+  // 回听会话：认证和直播一样，只是上游地址换成回听的 master。之后的 master / proxy 路由和直播共用。
+  if (path === "/api/playback/timefree-session" && request.method === "POST") {
+    const body = (await request.json()) as TimefreeSessionRequest;
+    const station = assertKnownStation(body.stationId);
+    const ftMillis = parseTokyoCompactTimestamp(String(body.ft ?? ""));
+    const toMillis = parseTokyoCompactTimestamp(String(body.to ?? ""));
+    if (ftMillis == null || toMillis == null || toMillis <= ftMillis) {
+      throw new HttpError(400, "ft / to must be yyyyMMddHHmmss (Tokyo) with to > ft");
+    }
+    // 只放行节目表里真实存在、现在能回听的节目，不当成任意时段的下载接口。
+    const program = await findScheduledProgram(station.id, body.ft, body.to);
+    const status = program == null ? null : programStatusAt(program, currentEpochMillis());
+    const allowed = status === "replayable" || (status === "on-air" && program?.timefreeAvailable !== false);
+    if (program == null || !allowed) {
+      throw new HttpError(403, "This program is not available for time-free playback");
+    }
+    const seek = clampTimefreeSeek(body.seek, program.startAt, program.endAt);
+    const authSession = await authenticate(resolveAuthAreaId(station, body.preferredAreaId));
+    const upstreamMasterUrl = await buildTimefreeStreamUrl(station.id, program.startAt, program.endAt, seek);
+    const issuedAtEpochMillis = currentEpochMillis();
+    const expiresAtEpochMillis = issuedAtEpochMillis + SESSION_TTL_MS;
+    const sessionId = await encryptPlaybackToken(env.RADIKALL_SESSION_SECRET, {
+      stationId: station.id,
+      resolvedAreaId: authSession.areaId,
+      authToken: authSession.token,
+      userAgent: authSession.userAgent,
+      upstreamMasterUrl,
+      timefree: { ft: program.startAt, to: program.endAt },
+      issuedAtEpochMillis,
+      expiresAtEpochMillis,
+    });
+
+    const response: TimefreeSessionResponse = {
+      sessionId,
+      stationId: station.id,
+      resolvedAreaId: authSession.areaId,
+      streamUrl: `/api/playback/live/${sessionId}/master.m3u8`,
+      program,
+      seek,
+      expiresAtEpochMillis,
+    };
+    return jsonResponse(response);
+  }
+
   const masterMatch = path.match(/^\/api\/playback\/live\/([^/]+)\/master\.m3u8$/u);
   if (masterMatch && request.method === "GET") {
     const sessionId = decodeURIComponent(masterMatch[1]);
     const session = await resolvePlaybackToken(env, sessionId);
+    // 回听时拖动：同一个会话换一个起点，沿用会话里的 token，不重新认证。token 过期时上游会 401，前端再建新会话。
+    const seekParam = url.searchParams.get("seek");
+    if (seekParam != null && session.timefree != null) {
+      const seek = clampTimefreeSeek(seekParam, session.timefree.ft, session.timefree.to);
+      return proxyUpstream(request, sessionId, session, withTimefreeSeek(session.upstreamMasterUrl, seek));
+    }
     return proxyUpstream(request, sessionId, session, session.upstreamMasterUrl);
   }
 
@@ -174,6 +227,22 @@ function resolveAuthAreaId(station: StationSummary, preferredAreaId: unknown): s
     throw new HttpError(500, `Station has no service area: ${station.id}`);
   }
   return fallbackAreaId;
+}
+
+/**
+ * 回听的起点夹到节目范围里，也不能晚于现在（正在播的节目只能追到比实时晚一点的地方）。
+ * 格式不对或者没给时从节目开头播。
+ */
+function clampTimefreeSeek(value: unknown, ft: string, to: string): string {
+  const requested = typeof value === "string" ? parseTokyoCompactTimestamp(value) : null;
+  const start = parseTokyoCompactTimestamp(ft);
+  const end = parseTokyoCompactTimestamp(to);
+  if (requested == null || start == null || end == null) {
+    return ft;
+  }
+  // 留 10 秒，夹到最后一刻时 radiko 还能给出至少一段。
+  const latest = Math.min(end - 10_000, currentEpochMillis() - 30_000);
+  return tokyoCompactTimestamp(new Date(Math.max(start, Math.min(requested, latest))));
 }
 
 function assertKnownStation(stationId: string): StationSummary {

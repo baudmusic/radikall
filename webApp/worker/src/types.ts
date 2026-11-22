@@ -5,6 +5,8 @@ import type {
   NowPlayingResponse,
   ScheduleResponse,
   StationSummary,
+  TimefreeSessionRequest,
+  TimefreeSessionResponse,
 } from "../../src/types";
 
 export type {
@@ -14,6 +16,8 @@ export type {
   NowPlayingResponse,
   ScheduleResponse,
   StationSummary,
+  TimefreeSessionRequest,
+  TimefreeSessionResponse,
 };
 
 export interface WorkerData {
@@ -38,6 +42,8 @@ export interface PlaybackTokenPayload {
   authToken: string;
   userAgent: string;
   upstreamMasterUrl: string;
+  /** 回听会话才有：节目的起止时间。master 路由带 `?seek=` 时按它重新拼上游地址。 */
+  timefree?: { ft: string; to: string };
   issuedAtEpochMillis: number;
   expiresAtEpochMillis: number;
 }
