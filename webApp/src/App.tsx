@@ -1933,22 +1933,26 @@ function formatTimeRange(startAt: string, endAt: string): string {
   return `${startAt.slice(8, 10)}:${startAt.slice(10, 12)} - ${endAt.slice(8, 10)}:${endAt.slice(10, 12)}`;
 }
 
-function formatSongDate(stampDate: string): string {
+/**
+ * 歌的播出时间（「2026-11-22T14:49:00+09:00」）按东京时间显示，和节目时间对得上；
+ * 用浏览器本地时区的话，在国内会早一小时，歌就落到了上一档节目的时间里。
+ */
+function songTokyoStamp(stampDate: string): string | null {
   const date = new Date(stampDate);
-  if (Number.isNaN(date.getTime())) {
+  return Number.isNaN(date.getTime()) ? null : tokyoCompactTimestamp(date);
+}
+
+function formatSongDate(stampDate: string): string {
+  const stamp = songTokyoStamp(stampDate);
+  if (stamp == null) {
     return stampDate;
   }
-  const month = date.getMonth() + 1;
-  const day = date.getDate();
-  return `${date.getFullYear()}/${month}/${day}`;
+  return `${stamp.slice(0, 4)}/${Number(stamp.slice(4, 6))}/${Number(stamp.slice(6, 8))}`;
 }
 
 function formatSongTime(stampDate: string): string {
-  const date = new Date(stampDate);
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-  return `${date.getHours().toString().padStart(2, "0")}:${date.getMinutes().toString().padStart(2, "0")}`;
+  const stamp = songTokyoStamp(stampDate);
+  return stamp == null ? "" : `${stamp.slice(8, 10)}:${stamp.slice(10, 12)}`;
 }
 
 function groupProgramsByCompactDay(programs: ProgramEntry[]): Array<{ dayKey: string; items: ProgramEntry[] }> {
