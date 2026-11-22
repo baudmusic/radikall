@@ -1,0 +1,128 @@
+package com.radiko.ui.screens
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+
+/*
+ * 播放页和节目表用的小图标（24×24 视口，和 canvas 稿里的 SVG 一致）以及几处共用的文字样式。
+ * 项目没有引入 material-icons，图标直接用 SVG path 拼 ImageVector。
+ */
+
+private fun strokeIcon(name: String, vararg paths: String, strokeWidth: Float = 2f): ImageVector =
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+        paths.forEach { path ->
+            addPath(
+                pathData = addPathNodes(path),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = strokeWidth,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }
+    }.build()
+
+private fun fillIcon(name: String, vararg paths: String): ImageVector =
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+        paths.forEach { path -> addPath(pathData = addPathNodes(path), fill = SolidColor(Color.Black)) }
+    }.build()
+
+@Immutable
+internal object PlayerIcons {
+    val ChevronDown = strokeIcon("ChevronDown", "M6 9l6 6 6-6")
+    val ChevronUp = strokeIcon("ChevronUp", "M6 15l6-6 6 6")
+    val ChevronLeft = strokeIcon("ChevronLeft", "M15 6l-6 6 6 6")
+    val ChevronRight = strokeIcon("ChevronRight", "M9 6l6 6-6 6")
+    val Close = strokeIcon("Close", "M6 6l12 12M18 6L6 18")
+    val ExternalLink = strokeIcon(
+        "ExternalLink",
+        "M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4",
+    )
+    val MusicNote = strokeIcon(
+        "MusicNote",
+        "M9 18V5l12-2v13",
+        "M9 18a3 3 0 1 1-6 0a3 3 0 1 1 6 0z",
+        "M21 16a3 3 0 1 1-6 0a3 3 0 1 1 6 0z",
+        strokeWidth = 1.8f,
+    )
+    val Rewind = strokeIcon("Rewind", "M4.5 12a7.5 7.5 0 1 0 2.2-5.3", "M4.5 3.5v3.7h3.7", strokeWidth = 1.6f)
+    val Forward = strokeIcon("Forward", "M19.5 12a7.5 7.5 0 1 1-2.2-5.3", "M19.5 3.5v3.7h-3.7", strokeWidth = 1.6f)
+    val Play = fillIcon("Play", "M8 5.2v13.6l11.2-6.8z")
+    val Stop = fillIcon("Stop", "M7.5 5h9a2.5 2.5 0 0 1 2.5 2.5v9a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 5 16.5v-9A2.5 2.5 0 0 1 7.5 5z")
+}
+
+/** 后退 15 秒 / 前进 30 秒：环形箭头里写秒数（SVG 里是 <text>，这里叠一层 Text）。 */
+@Composable
+internal fun SkipIcon(forward: Boolean, seconds: Int, tint: Color, size: Dp = 28.dp) {
+    Box(modifier = Modifier.size(size), contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = if (forward) PlayerIcons.Forward else PlayerIcons.Rewind,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(size),
+        )
+        Text(
+            text = seconds.toString(),
+            color = tint,
+            style = playerTextStyle(size = (size.value * 6.5f / 24f).sp, weight = FontWeight.SemiBold, lineHeight = 1f),
+            modifier = Modifier.align(Alignment.Center),
+        )
+    }
+}
+
+/**
+ * 稿子里的字号都是 px（=dp），行高按倍数给。字体沿用主题里的 Noto Sans JP，数字一律等宽（tnum）。
+ */
+@Composable
+internal fun playerTextStyle(
+    size: TextUnit,
+    weight: FontWeight = FontWeight.Normal,
+    lineHeight: Float = 1.45f,
+    tabularNumbers: Boolean = true,
+): TextStyle = MaterialTheme.typography.bodyMedium.merge(
+    TextStyle(
+        fontSize = size,
+        fontWeight = weight,
+        lineHeight = lineHeight.em,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = if (tabularNumbers) "tnum" else null,
+    ),
+)
+
+@Composable
+internal fun playerTextStyle(size: Int, weight: FontWeight = FontWeight.Normal, lineHeight: Float = 1.45f): TextStyle =
+    playerTextStyle(size.sp, weight, lineHeight)
+
+/** 每隔 [intervalMillis] 走一格的「现在」，播放页的剩余时间、进度和节目表的状态都按它算。 */
+@Composable
+internal fun rememberNow(intervalMillis: Long = 10_000L): Instant =
+    produceState(initialValue = Clock.System.now(), intervalMillis) {
+        while (true) {
+            delay(intervalMillis)
+            value = Clock.System.now()
+        }
+    }.value
