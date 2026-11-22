@@ -1,0 +1,133 @@
+import { useRef, useState } from "react";
+import type { KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
+
+export interface ProgressScrubberProps {
+  /** 播放位置（0–1）。 */
+  position: number;
+  /** 已经播出的部分（0–1）：直播时等于 position，回听时整档都已播出。不能拖到这之后。 */
+  available: number;
+  /** 歌曲开始的位置（0–1），画成进度条上方的小刻度。 */
+  ticks: readonly number[];
+  leftLabel: string;
+  rightLabel: string;
+  label: string;
+  valueText: string;
+  /**
+   * 松手后跳到哪里。为 null 时进度条只显示、不能拖（回听没接好之前，或者没有节目时）。
+   * 按住以后手指可以在整个屏幕上左右滑，只看横向位置。
+   */
+  onSeek: ((fraction: number) => void) | null;
+  /** 拖动时气泡里显示的内容（时间、当时在放的歌、比直播晚多少）。 */
+  describe?: (fraction: number) => ReactNode;
+}
+
+/** 节目进度条：三种深浅（已播放实心、已播出半透明、未播出最淡），上方有歌曲刻度。 */
+export function ProgressScrubber({
+  position,
+  available,
+  ticks,
+  leftLabel,
+  rightLabel,
+  label,
+  valueText,
+  onSeek,
+  describe,
+}: ProgressScrubberProps) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [dragFraction, setDragFraction] = useState<number | null>(null);
+  const shown = dragFraction ?? position;
+
+  function fractionAt(clientX: number): number {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (rect == null || rect.width === 0) {
+      return position;
+    }
+    return clamp((clientX - rect.left) / rect.width, 0, available);
+  }
+
+  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (onSeek == null) {
+      return;
+    }
+    // 不让外层的「下拉收起播放页」手势接到这次按下。
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDragFraction(fractionAt(event.clientX));
+  }
+
+  function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (dragFraction == null) {
+      return;
+    }
+    event.stopPropagation();
+    setDragFraction(fractionAt(event.clientX));
+  }
+
+  function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (dragFraction == null) {
+      return;
+    }
+    event.stopPropagation();
+    const fraction = fractionAt(event.clientX);
+    setDragFraction(null);
+    onSeek?.(fraction);
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
+    if (onSeek == null) {
+      return;
+    }
+    const step = event.key === "ArrowLeft" ? -0.02 : event.key === "ArrowRight" ? 0.02 : 0;
+    if (step !== 0) {
+      event.preventDefault();
+      onSeek(clamp(position + step, 0, available));
+    }
+  }
+
+  return (
+    <div className="scrubber">
+      <div
+        ref={trackRef}
+        className={`scrubber-hit ${onSeek != null ? "draggable" : ""} ${dragFraction != null ? "dragging" : ""}`}
+        role="slider"
+        tabIndex={onSeek != null ? 0 : -1}
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(shown * 100)}
+        aria-valuetext={valueText}
+        aria-disabled={onSeek == null}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={() => setDragFraction(null)}
+        onKeyDown={handleKeyDown}
+      >
+        <div className="scrubber-track" />
+        <div className="scrubber-avail" style={{ width: percent(available) }} />
+        <div className="scrubber-fill" style={{ width: percent(shown) }} />
+        {ticks.map((tick, index) => (
+          <div key={`${tick}-${index}`} className="scrubber-tick" style={{ left: percent(tick) }} />
+        ))}
+        <div className="scrubber-thumb" style={{ left: percent(shown) }} />
+        {dragFraction != null && describe != null ? (
+          <div className="scrubber-bubble" style={{ left: percent(dragFraction) }}>
+            {describe(dragFraction)}
+          </div>
+        ) : null}
+      </div>
+      <div className="scrubber-labels tnum">
+        <span>{leftLabel}</span>
+        <span>{rightLabel}</span>
+      </div>
+    </div>
+  );
+}
+
+function percent(fraction: number): string {
+  return `${(clamp(fraction, 0, 1) * 100).toFixed(2)}%`;
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}

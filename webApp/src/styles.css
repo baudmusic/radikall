@@ -100,13 +100,6 @@
   color-scheme: dark;
 }
 
-/* 正在播放页是蓝色舞台：深色模式下，里面的面板和下沉层从瑠璃紺叠出来，不用外面墨色页面的中性灰。 */
-:root[data-theme="dark"] .now-playing-panel {
-  --surface: color-mix(in srgb, var(--nc-gofun) 7%, var(--nc-rurikon));
-  --surface-sunken: color-mix(in srgb, var(--nc-gofun) 12%, var(--nc-rurikon));
-  --line: color-mix(in srgb, var(--nc-gofun) 14%, transparent);
-}
-
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
@@ -218,8 +211,7 @@ a {
   box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 24%, transparent);
 }
 
-.icon-circle-button svg,
-.topbar-circle-button svg {
+.icon-circle-button svg {
   width: 20px;
   height: 20px;
 }
@@ -804,12 +796,6 @@ a {
   font-weight: 500;
 }
 
-.np-area-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
 .player-dock {
   position: fixed;
   inset-inline: 0;
@@ -1036,8 +1022,7 @@ a {
   -ms-overflow-style: none;
 }
 
-.settings-pill-row::-webkit-scrollbar,
-.schedule-day-row::-webkit-scrollbar {
+.settings-pill-row::-webkit-scrollbar {
   display: none;
 }
 
@@ -1182,14 +1167,36 @@ a {
   text-decoration: underline;
 }
 
-.overlay-shell-blue .overlay-backdrop {
-  background: var(--scrim);
+.settings-pill-row .pill-button {
+  flex: 0 0 auto;
 }
 
+/* ===== 小工具 ===== */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+.clip1 {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.clamp2 {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+/* ===== 正在播放页 =====
+ * 版式见 canvas「方案四 · 日志（第二版）」。颜色就是模式：蓝色舞台 = 直播，韓紅花 = 回听（深色下是蘇芳）。
+ * 舞台以外是普通页面底色；手机单列，≥980px 三栏（舞台卡片 / 简介和日志 / 地图）。
+ */
 .now-playing-panel {
-  background: var(--stage);
-  color: var(--on-stage);
-  padding: calc(12px + env(safe-area-inset-top)) 24px 120px;
+  background: var(--page);
+  color: var(--ink);
   overflow-x: hidden;
   transform: translateY(calc(100% + var(--sheet-drag-offset, 0px)));
   transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -1203,456 +1210,1666 @@ a {
   transition: none;
 }
 
-.now-playing-shell {
-  width: min(1240px, 100%);
-  margin: 0 auto;
+.player-page {
+  --hero: var(--stage);
+  --hero-ink: var(--on-stage);
+  --hero-ink-2: var(--on-stage-2);
+  --hero-panel: color-mix(in srgb, var(--nc-gofun) 13%, transparent);
+  --play-bg: var(--on-stage);
+  --play-fg: var(--stage);
+  --trk-avail: color-mix(in srgb, var(--nc-gofun) 45%, transparent);
+  --trk-un: color-mix(in srgb, var(--nc-gofun) 18%, transparent);
+  --map-off: color-mix(in srgb, var(--nc-ruri) 8%, transparent);
+  --map-on: var(--nc-wasurenagusa);
+  min-height: 100%;
+  padding-bottom: calc(32px + env(safe-area-inset-bottom));
 }
 
-.sheet-handle {
-  width: 48px;
-  height: 4px;
-  margin: 0 auto 12px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--on-stage) 34%, transparent);
+.player-page[data-mode="replay"] {
+  --hero: var(--replay);
+  --hero-ink: var(--on-replay);
+  --hero-ink-2: var(--on-replay-2);
+  --hero-panel: var(--replay-panel);
+  --play-bg: var(--on-replay);
+  --play-fg: var(--replay);
 }
 
-.now-playing-topbar {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+:root[data-theme="dark"] .player-page {
+  --hero-panel: color-mix(in srgb, var(--nc-gofun) 10%, transparent);
+  --map-off: color-mix(in srgb, var(--nc-gofun) 8%, transparent);
+}
+
+:root[data-theme="dark"] .player-page[data-mode="replay"] {
+  --hero-panel: var(--replay-panel);
+}
+
+.player-topbar {
+  display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 14px 16px;
-  border: 1px solid var(--stage-line);
-  border-radius: 30px;
-  background: var(--stage-panel);
-  color: var(--ink);
-}
-
-.topbar-circle-button {
-  display: inline-grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface-sunken);
-  color: var(--ink-2);
-  transition:
-    transform 160ms ease,
-    box-shadow 160ms ease,
-    border-color 160ms ease;
-}
-
-.topbar-circle-button:hover {
-  transform: scale(1.04);
-  border-color: var(--line-strong);
-  box-shadow: var(--shadow-soft);
-}
-
-.topbar-copy {
-  display: grid;
   gap: 4px;
-  min-width: 0;
+  padding: calc(10px + env(safe-area-inset-top)) 20px 6px 8px;
+  background: var(--hero);
+  color: var(--hero-ink);
 }
 
-/* 「再生中」做成韓紅花底的小徽章（像电台的 ON AIR 灯）：红字直接压在蓝色面板上看不清。 */
-.topbar-eyebrow {
-  width: fit-content;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 0.74rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.topbar-copy h2 {
-  margin: 0;
-  color: var(--ink);
-  font-size: 1.35rem;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-
-.topbar-logo-chip {
+.player-topbar-close {
+  flex: none;
   display: grid;
   place-items: center;
-  width: 124px;
-  height: 52px;
-  padding: 9px 12px;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.player-topbar-close:hover {
+  background: var(--hero-panel);
+}
+
+.player-topbar-title {
+  flex: 1;
+  font-size: 15px;
+}
+
+.player-topbar-title strong {
+  font-weight: 600;
+}
+
+.player-topbar-title span {
+  color: var(--hero-ink-2);
+}
+
+/* 台标按白底设计，两种模式都放在胡粉底板上。 */
+.player-logo-plate {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 4px 8px;
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: 7px;
   background: var(--plate);
 }
 
-.topbar-logo-chip img {
-  max-height: 30px;
+.player-logo-plate img {
+  height: 100%;
+  width: auto;
+  max-width: 96px;
   object-fit: contain;
 }
 
-.sheet-helper-text {
-  margin: 18px 0 0;
-  color: var(--on-stage-2);
+.player-logo-plate.large {
+  height: 60px;
+  padding: 10px 16px;
+  border-radius: 10px;
+}
+
+.player-logo-plate.large img {
+  max-width: 180px;
+}
+
+.player-live-pill {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 17px;
+  background: var(--nc-gofun);
+  color: var(--replay);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.player-live-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.player-helper {
+  margin: 0;
+  padding: 18px 20px 0;
+  color: var(--ink-2);
   line-height: 1.7;
 }
 
-.now-playing-content {
-  display: grid;
-  gap: 32px;
-  margin-top: 32px;
+.player-hero {
+  padding: 0 20px 22px;
+  background: var(--hero);
+  color: var(--hero-ink);
 }
 
-.now-playing-main-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  grid-template-areas:
-    "program song"
-    "description song";
-  gap: 24px;
-  align-items: start;
-}
-
-.np-section {
-  display: grid;
-  gap: 20px;
-}
-
-.np-main-program {
-  grid-area: program;
-}
-
-.np-main-song {
-  grid-area: song;
-  align-self: start;
-}
-
-.np-main-description {
-  grid-area: description;
-}
-
-.np-section-heading {
-  display: grid;
-  gap: 6px;
-}
-
-.np-section-heading h3 {
-  margin: 0;
-  color: var(--on-stage);
-  font-size: 1.5rem;
-  line-height: 1.3;
-}
-
-.np-section-heading p {
-  margin: 0;
-  color: var(--on-stage-2);
-  line-height: 1.6;
-}
-
-.np-section-card {
-  border: 1px solid var(--stage-line);
-  border-radius: 24px;
-  background: var(--stage-panel);
-  color: var(--ink);
-  box-shadow: var(--shadow-soft);
-}
-
-.np-program-card {
-  display: grid;
-  gap: 18px;
-  padding: 24px;
-}
-
-.np-card-title {
-  margin: 0;
-  font-size: 1.75rem;
-  line-height: 1.3;
-  font-weight: 700;
-  overflow-wrap: anywhere;
-}
-
-.np-program-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(220px, 320px);
-  gap: 24px;
-  align-items: start;
-}
-
-.np-program-layout > * {
-  min-width: 0;
-}
-
-.np-artwork-frame {
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  min-height: 220px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: var(--surface-sunken);
-}
-
-.np-artwork-frame img {
-  width: auto;
-  max-width: 100%;
-  height: auto;
-  max-height: 360px;
-  object-fit: contain;
-  object-position: center;
-}
-
-.np-meta-panel {
-  display: grid;
-  gap: 12px;
-  align-content: start;
-  min-width: 0;
-}
-
-.np-meta-block {
-  display: grid;
-  gap: 4px;
-}
-
-.np-meta-block span {
-  color: var(--ink-2);
-  font-size: 0.88rem;
-  font-weight: 600;
-}
-
-.np-meta-block strong {
-  font-size: 1rem;
-  line-height: 1.55;
-}
-
-.np-play-action {
-  justify-self: stretch;
-  padding-block: 16px;
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.np-play-action:hover {
-  box-shadow: 0 0 20px color-mix(in srgb, var(--accent) 28%, transparent);
-}
-
-.np-description-card,
-.np-link-card,
-.current-song-card,
-.history-card,
-.weekly-schedule-card {
-  padding: 24px;
-}
-
-.np-body-copy,
-.np-link-url,
-.np-muted-copy {
-  margin: 0;
-  color: var(--ink);
-  line-height: 1.72;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.np-muted-copy {
-  color: var(--ink-2);
-}
-
-.np-link-card {
-  display: grid;
-  gap: 10px;
-}
-
-.np-link-card h4,
-.current-song-card h3 {
-  margin: 0;
-  font-size: 1.25rem;
-  line-height: 1.35;
-}
-
-.np-link-card a,
-.text-link-button {
-  width: fit-content;
-  border: 0;
-  background: transparent;
-  color: var(--info);
-  font-weight: 600;
-  padding: 0;
-}
-
-.current-song-card {
-  display: grid;
-  gap: 16px;
-}
-
-.np-chip-row {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 10px;
-}
-
-.chip-button {
-  padding: 11px 18px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface-sunken);
-  color: var(--ink);
-  font-weight: 600;
-  box-shadow: 0 0 0 transparent;
-  transition:
-    transform 160ms ease,
-    box-shadow 160ms ease,
-    background-color 160ms ease,
-    color 160ms ease;
-}
-
-.chip-button:hover,
-.chip-button.selected {
-  transform: scale(1.03);
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
-  box-shadow: 0 0 20px color-mix(in srgb, var(--accent) 24%, transparent);
-}
-
-.history-card {
-  display: grid;
-  gap: 16px;
-}
-
-.history-song-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 16px;
-}
-
-.history-song-card {
-  padding: 18px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface-sunken);
-}
-
-.song-card-content {
-  display: grid;
-  grid-template-columns: 108px minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-
-.song-card-content.compact {
-  grid-template-columns: 120px minmax(0, 1fr);
-}
-
-.song-artwork-frame {
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-  border-radius: 12px;
-  background: var(--surface-sunken);
-}
-
-.song-artwork-frame img {
+.player-cover {
+  display: block;
   width: 100%;
-  aspect-ratio: 1 / 1;
+  height: auto;
+  border-radius: 12px;
+  background: var(--hero-panel);
+}
+
+.player-cover-fallback {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 7;
+  border-radius: 12px;
+  background: var(--hero-panel);
+}
+
+.player-meta {
+  margin-top: 16px;
+  font-size: 13px;
+  color: var(--hero-ink-2);
+}
+
+.player-title {
+  margin: 3px 0 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.player-performer {
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--hero-ink-2);
+}
+
+/* 进度条：已播放实心、已播出半透明、未播出最淡；上方是歌曲刻度。 */
+.scrubber {
+  margin-top: 14px;
+}
+
+.scrubber-hit {
+  position: relative;
+  height: 30px;
+}
+
+.scrubber-hit.draggable {
+  cursor: grab;
+  touch-action: none;
+}
+
+.scrubber-hit.dragging {
+  cursor: grabbing;
+}
+
+.scrubber-track,
+.scrubber-avail,
+.scrubber-fill {
+  position: absolute;
+  left: 0;
+  top: 13px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.scrubber-track {
+  right: 0;
+  background: var(--trk-un);
+}
+
+.scrubber-avail {
+  background: var(--trk-avail);
+}
+
+.scrubber-fill {
+  background: var(--hero-ink);
+}
+
+.scrubber-tick {
+  position: absolute;
+  top: 4px;
+  width: 2px;
+  height: 6px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--hero-ink-2);
+}
+
+.scrubber-thumb {
+  position: absolute;
+  top: 7px;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  border-radius: 50%;
+  background: var(--hero-ink);
+}
+
+/* 还不能拖的时候圆点小一号，不让人以为可以拖。 */
+.scrubber-hit:not(.draggable) .scrubber-thumb {
+  top: 10px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+}
+
+.scrubber-bubble {
+  position: absolute;
+  bottom: 34px;
+  transform: translateX(-50%);
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--hero-ink);
+  color: var(--hero);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.scrubber-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--hero-ink-2);
+}
+
+.transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 32px;
+  margin-top: 10px;
+}
+
+.transport-skip {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border: 0;
+  border-radius: 24px;
+  background: transparent;
+  color: var(--hero-ink);
+  cursor: pointer;
+}
+
+.transport-skip:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.transport-play {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border: 0;
+  border-radius: 32px;
+  background: var(--play-bg);
+  color: var(--play-fg);
+  cursor: pointer;
+  transition: transform 160ms ease;
+}
+
+.transport-play:hover:not(:disabled) {
+  transform: scale(1.04);
+}
+
+.transport-play:disabled {
+  cursor: progress;
+}
+
+.transport-spinner {
+  width: 22px;
+  height: 22px;
+  border: 2.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: transport-spin 0.8s linear infinite;
+}
+
+@keyframes transport-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.song-art {
+  flex: none;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--nc-wasurenagusa) 55%, transparent);
+  color: var(--nc-gofun);
+}
+
+.song-art img {
+  width: 100%;
+  height: 100%;
   object-fit: cover;
 }
 
-.song-card-copy {
-  display: grid;
-  gap: 6px;
+.song-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--hero-panel);
 }
 
-.song-artist,
-.song-date,
-.song-time {
-  color: var(--ink-2);
+.song-strip-art {
+  width: 44px;
+  height: 44px;
+  border-radius: 6px;
 }
 
-.song-artist {
-  font-size: 1rem;
-  line-height: 1.5;
+.song-strip-copy {
+  flex: 1;
+  min-width: 0;
 }
 
-.song-title {
-  font-size: 1.85rem;
-  line-height: 1.28;
-  font-weight: 700;
-}
-
-.song-card-content.compact .song-title {
-  font-size: 1.3rem;
-}
-
-.song-time {
-  font-size: 1rem;
-  font-weight: 500;
-}
-
-.weekly-schedule-card {
-  display: grid;
-  gap: 16px;
-}
-
-.schedule-day-row {
-  overflow-x: auto;
-  padding-bottom: 4px;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.schedule-day-row .chip-button,
-.settings-pill-row .pill-button {
-  flex: 0 0 auto;
-}
-
-.schedule-program-list {
-  display: grid;
-  gap: 8px;
-  max-height: 460px;
-  overflow: auto;
-}
-
-.schedule-program-row {
-  display: grid;
-  grid-template-columns: 110px minmax(0, 1fr);
-  gap: 14px;
-  padding: 14px 16px;
-  border-radius: 12px;
-  background: var(--surface-sunken);
-  color: var(--ink);
-}
-
-.schedule-program-row.current {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.schedule-program-row.past {
-  color: var(--ink-3);
-}
-
-.schedule-program-row time {
+.song-strip-title {
+  font-size: 15px;
   font-weight: 600;
 }
 
-.schedule-program-row div {
-  display: grid;
-  gap: 4px;
+.song-strip-sub {
+  font-size: 13px;
+  color: var(--hero-ink-2);
 }
 
-.schedule-program-row strong {
-  font-size: 1rem;
-  line-height: 1.45;
+.song-strip-icon {
+  flex: none;
+  display: flex;
+  margin-right: 4px;
+  color: var(--hero-ink-2);
 }
 
-.schedule-program-row p {
+.player-main {
+  min-width: 0;
+  padding: 22px 20px 0;
+}
+
+.section-title {
   margin: 0;
-  color: currentColor;
-  opacity: 0.78;
-  line-height: 1.5;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.about-text {
+  margin-top: 10px;
+  font-size: 14px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.about-text.expanded {
+  display: block;
+}
+
+.about-text p {
+  margin: 0;
+}
+
+.about-text p + p {
+  margin-top: 0.6em;
+}
+
+.about-empty {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.about-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--info);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* 播出日志：时间一列、轨道一列、内容一列；「现在」之后的轨道是虚线。 */
+.log {
+  margin-top: 14px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+}
+
+.log-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.log-head-day {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.log-rows {
+  margin-top: 6px;
+}
+
+.log-row {
+  --rail-x: 12px;
+  display: grid;
+  grid-template-columns: 46px 26px minmax(0, 1fr);
+}
+
+.log-time {
+  padding-top: 13px;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.log-rail {
+  position: relative;
+}
+
+.log-rail::before {
+  content: "";
+  position: absolute;
+  left: var(--rail-x);
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--line-strong);
+}
+
+.log-row.future .log-rail::before {
+  border-left-style: dashed;
+}
+
+.log-dot {
+  position: absolute;
+  border-radius: 50%;
+}
+
+.log-program .log-dot {
+  left: calc(var(--rail-x) - 5px);
+  top: 17px;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--line-strong);
+  background: var(--page);
+}
+
+.log-program.current .log-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.log-program .log-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 0 10px;
+}
+
+.log-program-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.log-program-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.log-program.past .log-time,
+.log-program.past .log-program-title {
+  color: var(--ink-2);
+}
+
+.log-program.past .log-program-title {
+  font-weight: 500;
+}
+
+.log-program-performer {
+  margin-top: 1px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.log-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  margin-top: -6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--info);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.log-song .log-time {
+  padding-top: 15px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.log-song .log-dot {
+  left: calc(var(--rail-x) - 2px);
+  top: 21px;
+  width: 5px;
+  height: 5px;
+  background: var(--ink-2);
+}
+
+.log-song .log-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+}
+
+.log-song-art {
+  width: 36px;
+  height: 36px;
+  border-radius: 5px;
+}
+
+.log-song-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.log-song-title {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.log-song-artist {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.log-play {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.log-play:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.log-now .log-time {
+  padding-top: 4px;
+}
+
+.log-now-pill {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.log-now .log-dot {
+  left: calc(var(--rail-x) - 3px);
+  top: 10px;
+  width: 7px;
+  height: 7px;
+  background: var(--accent);
+}
+
+.log-now .log-body {
+  display: flex;
+  align-items: center;
+  height: 26px;
+}
+
+.log-now-line {
+  flex: 1;
+  height: 1px;
+  background: var(--accent);
+}
+
+.log-date .log-body {
+  padding: 12px 0 2px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.log-schedule-link {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 48px;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--info);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* 可收听地区：真实轮廓地图，左上角是数量和图例（日本海那一块是空的）。 */
+.player-areas {
+  margin: 20px 20px 0;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+
+.area-map {
+  position: relative;
+  margin-top: 14px;
+}
+
+.area-map-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.area-map-svg path {
+  stroke: var(--page);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.area-map-svg .off {
+  fill: var(--map-off);
+}
+
+.area-map-svg .on {
+  fill: var(--map-on);
+}
+
+.area-map-svg .cur {
+  fill: var(--accent);
+}
+
+.area-map-svg .nt {
+  fill: none;
+  stroke: var(--ink-2);
+  stroke-width: 1.4;
+  stroke-dasharray: 3 3;
+}
+
+.area-map-svg .inset {
+  fill: none;
+  stroke: var(--line-strong);
+  stroke-dasharray: 4 4;
+}
+
+.area-map-svg .inset-label {
+  fill: var(--ink-2);
+  font-size: 20px;
+}
+
+.area-map-summary {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+
+.area-map-count {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.area-map-count .tnum {
+  color: var(--ink);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.area-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  row-gap: 2px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.area-map-legend span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.area-map-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.area-map-legend .cur {
+  background: var(--accent);
+}
+
+.area-map-legend .on {
+  background: var(--map-on);
+}
+
+.area-map-legend .off {
+  background: var(--map-off);
+}
+
+.area-group {
+  margin-top: 16px;
+}
+
+.area-group-name {
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.area-group-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.area-button {
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.area-button:hover {
+  border-color: var(--line-hover);
+}
+
+.area-button.current {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.area-note {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+@media (min-width: 980px) {
+  .player-topbar {
+    --hero-ink-2: var(--ink-2);
+    gap: 10px;
+    padding: calc(12px + env(safe-area-inset-top)) 24px 12px 16px;
+    border-bottom: 1px solid var(--line);
+    background: var(--page);
+    color: var(--ink);
+  }
+
+  .player-topbar-close:hover {
+    background: var(--surface-sunken);
+  }
+
+  .player-topbar-title {
+    font-size: 16px;
+  }
+
+  .player-live-pill {
+    background: var(--replay);
+    color: var(--on-replay);
+  }
+
+  .player-layout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 28px;
+    max-width: 1240px;
+    margin: 0 auto;
+    padding: 24px;
+  }
+
+  .player-helper {
+    padding-inline: 24px;
+  }
+
+  .player-hero {
+    position: sticky;
+    top: 24px;
+    flex: 1 1 340px;
+    max-width: 400px;
+    padding: 20px;
+    border-radius: 20px;
+  }
+
+  .player-title {
+    font-size: 21px;
+  }
+
+  .player-main {
+    flex: 999 1 440px;
+    padding: 0;
+  }
+
+  .about-text {
+    margin-top: 8px;
+  }
+
+  .log {
+    margin-top: 16px;
+    padding-top: 18px;
+  }
+
+  .log-row {
+    --rail-x: 14px;
+    grid-template-columns: 52px 30px minmax(0, 1fr);
+  }
+
+  .log-song .log-body {
+    gap: 12px;
+  }
+
+  .player-areas {
+    flex: 1 1 280px;
+    max-width: 320px;
+    margin: 0;
+    padding: 0;
+    border-top: 0;
+  }
+
+  .area-map {
+    margin-top: 12px;
+  }
+
+  .area-map-count {
+    font-size: 12px;
+  }
+
+  .area-map-count .tnum {
+    font-size: 26px;
+  }
+
+  .area-map-legend {
+    column-gap: 10px;
+    margin-top: 8px;
+    font-size: 11px;
+  }
+
+  .area-group-buttons {
+    gap: 6px;
+  }
+
+  .area-button {
+    height: 34px;
+    padding: 0 11px;
+    font-size: 13px;
+  }
+}
+
+/* ===== 完整节目表 =====
+ * 从播放页右边滑进来，盖在播放页上面。按播出日（05:00 换日），深夜写成 24:00、25:00。
+ * 字色三档：正在播、未播出最深，可回听浅一级，不可回听最浅（见 canvas「节目的四种状态」）。
+ */
+.schedule-panel {
+  background: var(--page);
+  color: var(--ink);
+  transform: translateX(100%);
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.schedule-panel[data-stage="open"] {
+  transform: translateX(0);
+}
+
+.schedule-page {
+  min-height: 100%;
+  padding-bottom: calc(32px + env(safe-area-inset-bottom));
+}
+
+.schedule-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: calc(10px + env(safe-area-inset-top)) 16px 6px 8px;
+  background: var(--page);
+}
+
+.schedule-back {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.schedule-back:hover {
+  background: var(--surface-sunken);
+}
+
+.schedule-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.schedule-heading h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.schedule-heading div {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.schedule-now {
+  flex: none;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.schedule-now:hover {
+  border-color: var(--line-hover);
+}
+
+.schedule-empty {
+  margin: 0;
+  padding: 24px 20px;
+  color: var(--ink-2);
+}
+
+.day-strip {
+  position: sticky;
+  top: calc(60px + env(safe-area-inset-top));
+  z-index: 2;
+  display: flex;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  background: var(--page);
+  scrollbar-width: none;
+}
+
+.day-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.day-tab {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  width: 52px;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.day-tab span {
+  font-size: 11px;
+}
+
+.day-tab strong {
+  font-size: 17px;
+  font-weight: 400;
+}
+
+.day-tab.past {
+  color: var(--ink-2);
+}
+
+.day-tab.selected {
+  border-bottom-color: var(--accent);
+}
+
+.day-tab.selected strong {
+  font-weight: 600;
+}
+
+.schedule-hint {
+  margin: 12px 20px 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.schedule-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 18px 20px 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.schedule-group-name {
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.schedule-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  width: 100%;
+  padding: 12px 16px 12px 20px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+button.schedule-row {
+  cursor: pointer;
+}
+
+button.schedule-row:hover {
+  background: var(--surface-sunken);
+}
+
+.schedule-row.expanded {
+  border-bottom: 0;
+}
+
+.schedule-time {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 44px;
+}
+
+.schedule-time strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.schedule-time span {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.schedule-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.schedule-title-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.schedule-title {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.schedule-row.on-air .schedule-title {
+  font-weight: 600;
+}
+
+.schedule-performer {
+  margin-top: 1px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.schedule-on-air {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.schedule-live-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.schedule-row.replayable .schedule-time strong,
+.schedule-row.replayable .schedule-title {
+  color: var(--ink-2);
+}
+
+.schedule-row.not-replayable .schedule-time strong,
+.schedule-row.not-replayable .schedule-time span,
+.schedule-row.not-replayable .schedule-title,
+.schedule-row.not-replayable .schedule-performer {
+  color: var(--ink-3);
+}
+
+.schedule-play {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line-strong);
+  border-radius: 15px;
+  color: var(--ink-2);
+}
+
+.schedule-blocked {
+  flex: none;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.schedule-chevron {
+  flex: none;
+  display: flex;
+  margin-top: 2px;
+  color: var(--ink-2);
+}
+
+.schedule-progress {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--accent);
+}
+
+.schedule-off-air {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.schedule-off-air .schedule-time {
+  font-size: 13px;
+}
+
+.schedule-expansion {
+  padding: 0 20px 14px 78px;
+  border-bottom: 1px solid var(--line);
+}
+
+.program-detail-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.program-detail-close {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.program-detail-close:hover {
+  background: var(--surface-sunken);
+}
+
+.program-detail-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  background: var(--surface-sunken);
+}
+
+.program-detail-image.placeholder {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 7;
+  color: var(--ink-2);
+}
+
+.program-detail-when {
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.program-detail.pane .program-detail-when {
+  margin-top: 14px;
+}
+
+.program-detail-title {
+  margin: 4px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.program-detail-performer {
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.program-detail-status {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 2px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.program-detail-text {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.program-detail.pane .program-detail-text {
+  margin-top: 12px;
+  color: var(--ink-2);
+  -webkit-line-clamp: 5;
+}
+
+/* 桌面周视图：每分钟 1px，一个播出日（05:00–29:00）高 1440px。 */
+.week-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.week-nav button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 0;
+  border-radius: 20px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.week-nav button:hover:not(:disabled) {
+  background: var(--surface-sunken);
+}
+
+.week-nav button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.schedule-desktop {
+  display: flex;
+  align-items: flex-start;
+  gap: 24px;
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 16px 24px 0;
+}
+
+.schedule-desktop-main {
+  flex: 1 1 640px;
+  min-width: 0;
+}
+
+.schedule-detail-pane {
+  position: sticky;
+  top: 16px;
+  flex: 0 0 300px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
+.week-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.week-legend span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.week-legend i {
+  display: inline-flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  width: 22px;
+  height: 14px;
+  padding: 2px;
+  border-radius: 3px;
+}
+
+.week-legend .replayable {
+  border: 1px solid var(--line-strong);
+  background: var(--page);
+  color: var(--ink-2);
+}
+
+.week-legend .not-replayable {
+  border: 1px dashed var(--line-strong);
+}
+
+.week-legend .on-air {
+  border: 2px solid var(--accent);
+  background: var(--page);
+}
+
+.week-legend .upcoming {
+  border: 1px solid var(--line);
+  background: var(--info-soft);
+}
+
+.week-legend-note {
+  margin-left: auto;
+}
+
+.week-head {
+  display: grid;
+  border-bottom: 1px solid var(--line);
+}
+
+.week-day {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  height: 52px;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+}
+
+.week-day span {
+  font-size: 11px;
+}
+
+.week-day strong {
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.week-day.past {
+  color: var(--ink-2);
+}
+
+.week-day.today {
+  border-bottom-color: var(--accent);
+}
+
+.week-day.today strong {
+  font-weight: 600;
+}
+
+.week-body {
+  height: clamp(420px, calc(100vh - 230px), 1440px);
+  margin-top: 10px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.week-canvas {
+  display: grid;
+}
+
+.week-hours {
+  position: relative;
+}
+
+.week-hours span {
+  position: absolute;
+  right: 10px;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.week-hours .week-now-pill {
+  right: 6px;
+  z-index: 1;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+.week-column {
+  position: relative;
+  border-left: 1px solid var(--line);
+  background-image: repeating-linear-gradient(to bottom, var(--line) 0, var(--line) 1px, transparent 1px, transparent 60px);
+}
+
+.week-block {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  display: block;
+  overflow: hidden;
+  padding: 4px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--page);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+
+button.week-block {
+  cursor: pointer;
+}
+
+button.week-block:hover {
+  box-shadow: inset 0 0 0 1px var(--line-hover);
+}
+
+.week-block.tiny {
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+}
+
+.week-block.replayable {
+  color: var(--ink-2);
+}
+
+.week-block.not-replayable {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-3);
+}
+
+.week-block.on-air {
+  padding: 3px 6px;
+  border: 2px solid var(--accent);
+}
+
+.week-block.upcoming {
+  border-color: var(--line);
+  background: var(--info-soft);
+}
+
+.week-block.selected {
+  padding: 3px 6px;
+  border: 2px solid var(--info);
+  background: var(--info-soft);
+}
+
+/* 正在播的那一档被选中时仍然是红框，「正在播」比「选中」重要。 */
+.week-block.selected.on-air {
+  border-color: var(--accent);
+}
+
+.week-block.tiny.on-air,
+.week-block.tiny.selected {
+  padding: 0 5px;
+}
+
+.week-block-play {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: flex;
+  color: var(--ink-2);
+}
+
+.week-block-time {
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.week-block.not-replayable .week-block-time,
+.week-block.not-replayable .week-block-line span {
+  color: var(--ink-3);
+}
+
+.week-block-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  padding-right: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.week-block-performer {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--ink-2);
+}
+
+.week-block-line {
+  font-size: 11px;
+  line-height: 13px;
+}
+
+.week-block-line span {
+  color: var(--ink-2);
+}
+
+.week-now-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.week-now-dot {
+  position: absolute;
+  left: -4px;
+  z-index: 1;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+@media (min-width: 980px) {
+  .schedule-topbar {
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: calc(10px + env(safe-area-inset-top)) 24px 10px 16px;
+    border-bottom: 1px solid var(--line);
+  }
 }
 
 .boot-error {
@@ -1690,22 +2907,6 @@ a {
 
 .driving .player-bar-title {
   font-size: 1.08rem;
-}
-
-@media (max-width: 980px) {
-  .now-playing-main-grid {
-    grid-template-columns: 1fr;
-    grid-template-areas:
-      "program"
-      "song"
-      "description";
-  }
-}
-
-@media (max-width: 860px) {
-  .np-program-layout {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 760px) {
@@ -1754,29 +2955,8 @@ a {
     grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   }
 
-  .settings-panel,
-  .now-playing-panel {
+  .settings-panel {
     padding-inline: 16px;
-  }
-
-  .now-playing-topbar {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 12px;
-    padding: 12px 14px;
-  }
-
-  .topbar-logo-chip {
-    width: 96px;
-    padding: 8px 10px;
-  }
-
-  .topbar-logo-chip img {
-    max-height: 24px;
-  }
-
-  .topbar-circle-button {
-    width: 46px;
-    height: 46px;
   }
 
   .area-pill {
@@ -1785,19 +2965,6 @@ a {
 
   .area-pill span {
     font-size: 0.92rem;
-  }
-
-  .song-card-content,
-  .song-card-content.compact {
-    grid-template-columns: 88px minmax(0, 1fr);
-  }
-
-  .history-song-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .schedule-program-row {
-    grid-template-columns: 1fr;
   }
 }
 
