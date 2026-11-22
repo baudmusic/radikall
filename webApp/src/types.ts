@@ -50,6 +50,11 @@ export interface ProgramEntry {
   info: string | null;
   imageUrl: string | null;
   url: string | null;
+  /**
+   * radiko 节目表里 ts_in_ng ≠ 0 时为 false（radiko 标记不能回听）；缺省（webProxy 省略默认值时）当作可以。
+   * 回听期限另算，见 broadcastDay.ts。
+   */
+  timefreeAvailable?: boolean;
 }
 
 export interface OnAirSong {
@@ -94,10 +99,22 @@ export interface AreaNowPlayingResponse {
   stations: Record<string, StationProgramSlot[]>;
 }
 
+/**
+ * GET /api/stations/:id/schedule：radiko 周节目表的全部节目，往前 7 个播出日到之后几天。
+ * 每档只带一小段纯文本简介（description），不带 info；完整简介在 now-playing 里。
+ */
 export interface ScheduleResponse {
   stationId: string;
+  /** 今天这个播出日（05:00 换日）的节目。 */
   todayPrograms: ProgramEntry[];
   weeklyPrograms: ProgramEntry[];
+}
+
+/** GET /api/stations/:id/songs?from=&to=：某段时间里播过的歌（from / to 是东京时间 yyyyMMddHHmmss）。 */
+export interface SongsResponse {
+  stationId: string;
+  /** 按播出时间从新到旧。 */
+  songs: OnAirSong[];
 }
 
 export interface LiveSessionRequest {

@@ -38,6 +38,7 @@
   --nc-konjyo: #113285; /* 紺青 */
   --nc-rurikon: #0b346e; /* 瑠璃紺 */
   --nc-wasurenagusa: #7db9de; /* 勿忘草 */
+  --nc-suou: #8e354a; /* 蘇芳 */
 
   /* 浅色：胡粉的白底，蓝色只做轻的细线和淡底，强色留给韓紅花和蓝色舞台。 */
   --page: var(--nc-gofun);
@@ -62,6 +63,11 @@
   --on-stage-2: color-mix(in srgb, var(--nc-gofun) 80%, transparent);
   --stage-line: color-mix(in srgb, var(--nc-gofun) 16%, transparent);
   --stage-panel: var(--nc-gofun);
+  /* 回听舞台：颜色就是模式，蓝色舞台 = 直播，韓紅花 = 回听（深色模式换成蘇芳）。舞台上的字一律用胡粉白。 */
+  --replay: var(--nc-karakurenai);
+  --on-replay: var(--nc-gofun);
+  --on-replay-2: color-mix(in srgb, var(--nc-gofun) 94%, transparent);
+  --replay-panel: color-mix(in srgb, var(--nc-gofun) 16%, transparent);
   --shadow-soft: 0 14px 36px color-mix(in srgb, var(--nc-konjyo) 10%, transparent);
   --scrim: color-mix(in srgb, var(--nc-sumi) 36%, transparent);
   color-scheme: light;
@@ -87,6 +93,8 @@
   /* 深色舞台：同一家族里更深的纯色瑠璃紺。 */
   --stage: var(--nc-rurikon);
   --stage-panel: color-mix(in srgb, var(--nc-gofun) 7%, var(--nc-rurikon));
+  /* 深色的回听舞台：蘇芳，比韓紅花沉，和墨底、瑠璃紺放在一起不刺眼。 */
+  --replay: var(--nc-suou);
   --shadow-soft: 0 14px 36px color-mix(in srgb, var(--nc-ro) 50%, transparent);
   --scrim: color-mix(in srgb, var(--nc-ro) 58%, transparent);
   color-scheme: dark;

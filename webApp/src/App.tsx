@@ -2,6 +2,7 @@ import { startTransition, useDeferredValue, useEffect, useMemo, useRef, useState
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import type Hls from "hls.js";
 import { api } from "./api/client";
+import { broadcastDayKey, groupByBroadcastDay, programStatusAt } from "./broadcastDay";
 import { languageLabels, localizeText, t } from "./i18n";
 import { useClock } from "./hooks";
 import {
@@ -161,7 +162,7 @@ export default function App() {
     [activeProgram],
   );
   const scheduleDays = useMemo(
-    () => groupProgramsByCompactDay(schedule?.weeklyPrograms ?? []),
+    () => groupByBroadcastDay(schedule?.weeklyPrograms ?? []).map(({ dayKey, programs }) => ({ dayKey, items: programs })),
     [schedule?.weeklyPrograms],
   );
   const selectedSchedulePrograms = scheduleDays[selectedScheduleDayIndex]?.items ?? [];
@@ -1955,19 +1956,6 @@ function formatSongTime(stampDate: string): string {
   return stamp == null ? "" : `${stamp.slice(8, 10)}:${stamp.slice(10, 12)}`;
 }
 
-function groupProgramsByCompactDay(programs: ProgramEntry[]): Array<{ dayKey: string; items: ProgramEntry[] }> {
-  const map = new Map<string, ProgramEntry[]>();
-  for (const program of programs) {
-    const dayKey = program.startAt.slice(0, 8);
-    const items = map.get(dayKey) ?? [];
-    items.push(program);
-    map.set(dayKey, items);
-  }
-  return Array.from(map.entries())
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([dayKey, items]) => ({ dayKey, items }));
-}
-
 function formatScheduleDayLabel(dayKey: string, language: LanguageCode): string {
   if (dayKey.length < 8) {
     return dayKey;
@@ -1987,32 +1975,13 @@ function sameProgram(program: ProgramEntry | null | undefined, current: ProgramE
 }
 
 function isProgramLiveNow(program: ProgramEntry): boolean {
-  const start = parseCompactTimestampJst(program.startAt);
-  const end = parseCompactTimestampJst(program.endAt);
-  if (start == null || end == null) {
-    return false;
-  }
-  const now = Date.now();
-  return start.getTime() <= now && now < end.getTime();
+  return programStatusAt(program, Date.now()) === "on-air";
 }
 
 function isProgramPast(program: ProgramEntry, currentProgram: ProgramEntry | null): boolean {
   return currentProgram != null &&
-    program.startAt.slice(0, 8) === currentProgram.startAt.slice(0, 8) &&
+    broadcastDayKey(program.startAt) === broadcastDayKey(currentProgram.startAt) &&
     program.endAt <= currentProgram.startAt;
-}
-
-function parseCompactTimestampJst(value: string): Date | null {
-  if (!/^\d{12}$/.test(value)) {
-    return null;
-  }
-
-  const year = Number.parseInt(value.slice(0, 4), 10);
-  const month = Number.parseInt(value.slice(4, 6), 10);
-  const day = Number.parseInt(value.slice(6, 8), 10);
-  const hour = Number.parseInt(value.slice(8, 10), 10);
-  const minute = Number.parseInt(value.slice(10, 12), 10);
-  return new Date(Date.UTC(year, month - 1, day, hour - 9, minute));
 }
 
 function sameSong(song: OnAirSong | null | undefined, currentSong: OnAirSong | null | undefined): boolean {

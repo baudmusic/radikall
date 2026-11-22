@@ -1,11 +1,11 @@
 package com.radiko.ui.viewmodel
 
 import com.radiko.program.ProgramRepository
+import com.radiko.program.broadcastDayKey
+import com.radiko.program.groupByBroadcastDay
 import com.radiko.station.OnAirSong
 import com.radiko.station.ProgramEntry
 import kotlinx.datetime.Clock
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,14 +27,22 @@ data class NowPlayingState(
     val isVisible: Boolean = false,
     val stationId: String? = null,
     val onAirSongs: List<OnAirSong> = emptyList(),
+    /** 选中那个播出日的节目。 */
     val todayPrograms: List<ProgramEntry> = emptyList(),
+    /** radiko 周节目表的全部节目：往前 7 个播出日、今天和之后几天。 */
     val weeklyPrograms: List<ProgramEntry> = emptyList(),
-    val selectedDayIndex: Int = 0,
+    /** 节目表里的播出日（yyyyMMdd，05:00 换日），从早到晚。 */
+    val scheduleDays: List<String> = emptyList(),
+    /** 选中的播出日；没有数据时为 null。默认是今天。 */
+    val selectedDayKey: String? = null,
     val isLoadingSongs: Boolean = false,
     val isLoadingSchedule: Boolean = false,
     val showAllSongs: Boolean = false,
     val historyMode: OnAirHistoryMode = OnAirHistoryMode.CURRENT_PROGRAM,
-)
+) {
+    val selectedDayIndex: Int
+        get() = scheduleDays.indexOf(selectedDayKey).coerceAtLeast(0)
+}
 
 class NowPlayingViewModel(
     private val programRepository: ProgramRepository,
@@ -47,8 +55,12 @@ class NowPlayingViewModel(
     private var songsRefreshJob: Job? = null
     private var scheduleRefreshJob: Job? = null
 
+    /** 用户手动选的播出日；null 表示跟着「今天」走。换台时清掉。 */
+    private var pinnedDayKey: String? = null
+
     fun show(stationId: String) {
         val stationChanged = _state.value.stationId != stationId
+        if (stationChanged) pinnedDayKey = null
         _state.update { current ->
             current.copy(
                 isVisible = true,
@@ -56,7 +68,8 @@ class NowPlayingViewModel(
                 onAirSongs = if (stationChanged) emptyList() else current.onAirSongs,
                 weeklyPrograms = if (stationChanged) emptyList() else current.weeklyPrograms,
                 todayPrograms = if (stationChanged) emptyList() else current.todayPrograms,
-                selectedDayIndex = if (stationChanged) 0 else current.selectedDayIndex,
+                scheduleDays = if (stationChanged) emptyList() else current.scheduleDays,
+                selectedDayKey = if (stationChanged) null else current.selectedDayKey,
                 isLoadingSongs = true,
                 isLoadingSchedule = stationChanged || current.weeklyPrograms.isEmpty(),
                 showAllSongs = false,
@@ -93,13 +106,8 @@ class NowPlayingViewModel(
     }
 
     fun selectDay(dayIndex: Int) {
-        _state.update { current ->
-            val (resolvedIndex, dayPrograms) = selectProgramsForDay(current.weeklyPrograms, dayIndex)
-            current.copy(
-                selectedDayIndex = resolvedIndex,
-                todayPrograms = dayPrograms,
-            )
-        }
+        pinnedDayKey = _state.value.scheduleDays.getOrNull(dayIndex)
+        _state.update { current -> current.withSchedule(current.weeklyPrograms) }
     }
 
     private fun startSongsRefresh(stationId: String) {
@@ -126,21 +134,13 @@ class NowPlayingViewModel(
         scheduleRefreshJob?.cancel()
         scheduleRefreshJob = scope.launch {
             while (isActive) {
-                val weeklyPrograms = filterProgramsFromToday(programRepository.fetchWeeklyPrograms(stationId))
+                // 周节目表本来就是往前 7 个播出日到之后几天，正好是能回听的范围加上预告，不再过滤。
+                val weeklyPrograms = programRepository.fetchWeeklyPrograms(stationId)
                 _state.update { current ->
                     if (current.stationId != stationId) {
                         current
                     } else {
-                        val (resolvedIndex, dayPrograms) = selectProgramsForDay(
-                            weeklyPrograms,
-                            current.selectedDayIndex,
-                        )
-                        current.copy(
-                            weeklyPrograms = weeklyPrograms,
-                            todayPrograms = dayPrograms,
-                            selectedDayIndex = resolvedIndex,
-                            isLoadingSchedule = false,
-                        )
+                        current.withSchedule(weeklyPrograms).copy(isLoadingSchedule = false)
                     }
                 }
                 delay(300_000L)
@@ -148,31 +148,19 @@ class NowPlayingViewModel(
         }
     }
 
-    private fun selectProgramsForDay(
-        programs: List<ProgramEntry>,
-        preferredIndex: Int,
-    ): Pair<Int, List<ProgramEntry>> {
-        val days = programs.map { it.startAt.take(8) }.distinct().sorted()
-        if (days.isEmpty()) {
-            return 0 to emptyList()
-        }
-
-        val resolvedIndex = preferredIndex.coerceIn(0, days.lastIndex)
-        val targetDate = days[resolvedIndex]
-        return resolvedIndex to programs.filter { it.startAt.startsWith(targetDate) }
-    }
-
-    private fun filterProgramsFromToday(programs: List<ProgramEntry>): List<ProgramEntry> {
-        val today = formatTokyoDate()
-        return programs.filter { it.startAt.take(8) >= today }
-    }
-
-    private fun formatTokyoDate(): String {
-        val dateTime = clock.now().toLocalDateTime(TimeZone.of("Asia/Tokyo"))
-        return buildString {
-            append(dateTime.year.toString().padStart(4, '0'))
-            append(dateTime.monthNumber.toString().padStart(2, '0'))
-            append(dateTime.dayOfMonth.toString().padStart(2, '0'))
-        }
+    /** 按播出日分组，选中用户选的那天；没选过（或那天已经不在数据里）就选今天。 */
+    private fun NowPlayingState.withSchedule(weeklyPrograms: List<ProgramEntry>): NowPlayingState {
+        val days = weeklyPrograms.groupByBroadcastDay()
+        val dayKeys = days.map { it.dayKey }
+        val today = broadcastDayKey(clock.now())
+        val selected = pinnedDayKey?.takeIf { it in dayKeys }
+            ?: today.takeIf { it in dayKeys }
+            ?: dayKeys.lastOrNull()
+        return copy(
+            weeklyPrograms = weeklyPrograms,
+            scheduleDays = dayKeys,
+            selectedDayKey = selected,
+            todayPrograms = days.firstOrNull { it.dayKey == selected }?.programs.orEmpty(),
+        )
     }
 }

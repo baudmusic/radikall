@@ -4,8 +4,15 @@ import type {
   OnAirSong,
   ProgramEntry,
   ScheduleResponse,
+  SongsResponse,
 } from "../../src/types";
-import { narrowAlphanumerics } from "./text";
+import {
+  broadcastDayKey,
+  broadcastDayKeyAt,
+  parseTokyoCompactTimestamp,
+  tokyoIsoTimestamp,
+} from "../../src/broadcastDay";
+import { narrowAlphanumerics, plainTextSummary } from "./text";
 
 const programRegex = /<prog\b([^>]*)>([\s\S]*?)<\/prog>/gu;
 const attributeRegex = /(\w+)="([^"]*)"/gu;
@@ -95,14 +102,20 @@ export async function buildNowPlayingResponse(stationId: string): Promise<NowPla
 }
 
 export async function buildScheduleResponse(stationId: string): Promise<ScheduleResponse> {
-  const weeklyPrograms = filterProgramsFromToday(await fetchWeeklyPrograms(stationId))
-    .map(compactScheduleProgram);
-  const todayPrograms = weeklyPrograms.filter((program) => program.startAt.startsWith(currentTokyoDate()));
+  // 周节目表本来就是往前 7 个播出日到之后几天（能回听的范围加上预告），不再过滤；「今天」按播出日（05:00 换日）算。
+  const weeklyPrograms = (await fetchWeeklyPrograms(stationId)).map(compactScheduleProgram);
+  const today = broadcastDayKeyAt(Date.now());
+  const todayPrograms = weeklyPrograms.filter((program) => broadcastDayKey(program.startAt) === today);
   return {
     stationId,
     todayPrograms,
     weeklyPrograms,
   };
+}
+
+/** 某段时间里播过的歌（回听时用）。from / to 是东京时间 yyyyMMddHHmmss。 */
+export async function buildSongsResponse(stationId: string, from: string, to: string): Promise<SongsResponse> {
+  return { stationId, songs: await fetchSongsBetween(stationId, from, to) };
 }
 
 /**
@@ -151,6 +164,8 @@ function parsePrograms(stationId: string, xml: string): ProgramEntry[] {
       info: extractTag(payload, "info"),
       imageUrl: extractTag(payload, "img"),
       url: extractTag(payload, "url"),
+      // 0 = 可以回听；1、2 是 radiko 标记的「不能回听」（例如部分艺人出演的节目、NHK）。缺省按可以。
+      timefreeAvailable: (extractTag(payload, "ts_in_ng") ?? "0") === "0",
     } satisfies ProgramEntry;
   }).filter((program) => program.startAt !== "" && program.endAt !== "");
 }
@@ -183,45 +198,73 @@ async function fetchOnAirSongs(stationId: string, size: number): Promise<OnAirSo
     if (!response.ok) {
       return [];
     }
-
-    const payload = (await response.json()) as {
-      data?: Array<{
-        title?: string;
-        artist_name?: string;
-        artist?: { name?: string };
-        displayed_start_time?: string;
-        music?: {
-          image?: {
-            large?: string;
-            medium?: string;
-            small?: string;
-          };
-        };
-      }>;
-    };
-
-    return (payload.data ?? [])
-      .map((item) => {
-        const title = item.title;
-        const artist = item.artist_name ?? item.artist?.name;
-        const stampDate = item.displayed_start_time;
-        if (title == null || artist == null || stampDate == null) {
-          return null;
-        }
-
-        return {
-          // 歌名和艺人名同样会带 `&amp;` 和大量全角英数（「TOHJI， SKRILLEX &amp; MECHATOK」「Ｍｒｓ．ＧＲＥＥＮ　ＡＰＰＬＥ」）。
-          title: narrowAlphanumerics(decodeXmlText(title)),
-          artist: narrowAlphanumerics(decodeXmlText(artist)),
-          imageUrl: item.music?.image?.large ?? item.music?.image?.medium ?? item.music?.image?.small ?? null,
-          stampDate,
-        } satisfies OnAirSong;
-      })
-      .filter((song): song is OnAirSong => song != null)
-      .sort((left, right) => toSongSortKey(right.stampDate).localeCompare(toSongSortKey(left.stampDate)));
+    return parseOnAirSongs((await response.json()) as NoasPayload);
   } catch {
     return [];
   }
+}
+
+/**
+ * 同一个 noas 接口按时间段查询：几天前的节目也有（实测 14 天前的还在），只给每首歌的开始时间。
+ * from / to 是东京时间 yyyyMMddHHmmss，接口要带 +09:00 的 ISO 时间。
+ */
+async function fetchSongsBetween(stationId: string, from: string, to: string): Promise<OnAirSong[]> {
+  const fromMillis = parseTokyoCompactTimestamp(from);
+  const toMillis = parseTokyoCompactTimestamp(to);
+  if (fromMillis == null || toMillis == null) {
+    return [];
+  }
+  try {
+    const url = new URL(`https://api.radiko.jp/music/api/v1/noas/${encodeURIComponent(stationId)}`);
+    url.searchParams.set("start_time_gte", tokyoIsoTimestamp(fromMillis));
+    url.searchParams.set("end_time_lt", tokyoIsoTimestamp(toMillis));
+    const response = await fetch(url);
+    if (!response.ok) {
+      return [];
+    }
+    return parseOnAirSongs((await response.json()) as NoasPayload);
+  } catch {
+    return [];
+  }
+}
+
+interface NoasPayload {
+  data?: Array<{
+    title?: string;
+    artist_name?: string;
+    artist?: { name?: string };
+    displayed_start_time?: string;
+    music?: {
+      image?: {
+        large?: string;
+        medium?: string;
+        small?: string;
+      };
+    };
+  }>;
+}
+
+/** noas 接口的结果，按播出时间从新到旧排好。 */
+function parseOnAirSongs(payload: NoasPayload): OnAirSong[] {
+  return (payload.data ?? [])
+    .map((item) => {
+      const title = item.title;
+      const artist = item.artist_name ?? item.artist?.name;
+      const stampDate = item.displayed_start_time;
+      if (title == null || artist == null || stampDate == null) {
+        return null;
+      }
+
+      return {
+        // 歌名和艺人名同样会带 `&amp;` 和大量全角英数（「TOHJI， SKRILLEX &amp; MECHATOK」「Ｍｒｓ．ＧＲＥＥＮ　ＡＰＰＬＥ」）。
+        title: narrowAlphanumerics(decodeXmlText(title)),
+        artist: narrowAlphanumerics(decodeXmlText(artist)),
+        imageUrl: item.music?.image?.large ?? item.music?.image?.medium ?? item.music?.image?.small ?? null,
+        stampDate,
+      } satisfies OnAirSong;
+    })
+    .filter((song): song is OnAirSong => song != null)
+    .sort((left, right) => toSongSortKey(right.stampDate).localeCompare(toSongSortKey(left.stampDate)));
 }
 
 function extractTag(payload: string, tag: string): string | null {
@@ -240,29 +283,18 @@ function filterSongsForProgram(songs: OnAirSong[], currentProgram: ProgramEntry 
   });
 }
 
-function filterProgramsFromToday(programs: ProgramEntry[]): ProgramEntry[] {
-  const today = currentTokyoDate();
-  return programs.filter((program) => program.startAt.slice(0, 8) >= today);
-}
-
+/** 节目表里每档节目带节目图、网站和一小段纯文本简介（完整简介在 now-playing 里）；info 太大，不带。 */
 function compactScheduleProgram(program: ProgramEntry): ProgramEntry {
   return {
     ...program,
-    description: "",
+    description: plainTextSummary(program.description),
     info: null,
-    imageUrl: null,
-    url: null,
   };
 }
 
 function findCurrentProgram(programs: ProgramEntry[]): ProgramEntry | null {
   const now = currentTokyoTimestamp();
   return programs.find((program) => now >= program.startAt && now < program.endAt) ?? null;
-}
-
-function currentTokyoDate(): string {
-  const parts = formatTokyoParts();
-  return `${parts.year}${parts.month}${parts.day}`;
 }
 
 function currentTokyoTimestamp(): string {

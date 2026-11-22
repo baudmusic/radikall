@@ -5,9 +5,11 @@ import {
   buildAreaNowPlayingResponse,
   buildNowPlayingResponse,
   buildScheduleResponse,
+  buildSongsResponse,
   findCurrentProgramForStation,
   getAreaNowFeed,
 } from "./program";
+import { parseTokyoCompactTimestamp } from "../../src/broadcastDay";
 import { buildLiveStreamUrl } from "./stream";
 import type {
   Env,
@@ -78,6 +80,22 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
     const stationId = decodeURIComponent(scheduleMatch[1]);
     assertKnownStation(stationId);
     return jsonResponse(await buildScheduleResponse(stationId));
+  }
+
+  // 某段时间里播过的歌（回听时用）。from / to 是东京时间 yyyyMMddHHmmss，最多查 24 小时。
+  const songsMatch = path.match(/^\/api\/stations\/([^/]+)\/songs$/u);
+  if (songsMatch && request.method === "GET") {
+    const stationId = decodeURIComponent(songsMatch[1]);
+    assertKnownStation(stationId);
+    const from = url.searchParams.get("from") ?? "";
+    const to = url.searchParams.get("to") ?? "";
+    const fromMillis = parseTokyoCompactTimestamp(from);
+    const toMillis = parseTokyoCompactTimestamp(to);
+    if (fromMillis == null || toMillis == null || toMillis <= fromMillis || toMillis - fromMillis > 24 * 60 * 60 * 1000) {
+      throw new HttpError(400, "from / to must be yyyyMMddHHmmss (Tokyo), to > from, at most 24 hours apart");
+    }
+    // 过去的歌不会再变，允许浏览器缓存 5 分钟。
+    return jsonResponse(await buildSongsResponse(stationId, from, to), 200, "public, max-age=300");
   }
 
   if (path === "/api/playback/live-session" && request.method === "POST") {

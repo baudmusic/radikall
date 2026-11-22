@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import com.radiko.i18n.appStrings
 import com.radiko.platform.openUrl
 import com.radiko.station.ProgramEntry
+import com.radiko.text.stripHtml
 import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.theme.radikoPanelBorderColor
 import com.radiko.ui.theme.radikoPanelColor
@@ -130,34 +131,3 @@ private fun ProgramSiteSection(
     }
 }
 
-fun stripHtml(html: String): String {
-    var text = decodeHtmlEntities(html)
-    text = text
-        .replace(Regex("(?is)<(script|style)[^>]*>.*?</\\1>"), "")
-        .replace(Regex("(?i)<\\s*br\\s*/?>"), "\n")
-        .replace(Regex("(?i)</\\s*(p|div|tr|table|tbody|section|article|ul|ol|h[1-6])\\s*>"), "\n")
-        .replace(Regex("(?i)<\\s*li[^>]*>"), "\n- ")
-        .replace(Regex("(?i)<\\s*td[^>]*>"), " ")
-        .replace(Regex("(?i)<\\s*th[^>]*>"), " ")
-        .replace(Regex("<[^>]+>"), "")
-
-    text = decodeHtmlEntities(text)
-
-    return text
-        .lines()
-        .map { it.trim() }
-        .filter { it.isNotBlank() }
-        .joinToString("\n")
-        .replace(Regex("\n{3,}"), "\n\n")
-        .trim()
-}
-
-private fun decodeHtmlEntities(value: String): String {
-    return value
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&nbsp;", " ")
-}
