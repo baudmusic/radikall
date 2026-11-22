@@ -6,14 +6,21 @@ import com.radiko.platform.ConnectionType
 import com.radiko.platform.PlatformConnectionInfo
 import com.radiko.player.RadioPlayer
 import com.radiko.player.StreamPlaybackRequest
+import com.radiko.player.TimefreePlayback
 import com.radiko.program.NowOnAirRepository
 import com.radiko.program.ProgramRepository
+import com.radiko.program.isReplayableAt
+import com.radiko.program.parseTokyoCompactTimestamp
+import com.radiko.program.tokyoCompactTimestamp
 import com.radiko.settings.SettingsRepository
 import com.radiko.station.ProgramEntry
 import com.radiko.station.Station
 import com.radiko.station.StationRegistry
 import com.radiko.stream.StreamUrlResolver
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +32,37 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
+
+/** 播放模式。界面的颜色、进度条和按钮都按它来：直播是蓝色舞台，回听是韓紅花。 */
+sealed interface PlaybackMode {
+    /** 直播。 */
+    data object Live : PlaybackMode
+
+    /**
+     * 回听 [program]。[position] 是当前位置，也就是正在放的真实播出时刻，始终落在 [startAt]..[endAt] 之间：
+     * - 放的时候大约每秒前进一次（来自 [RadioPlayer.playbackDateTime]）；
+     * - 拖动、前进后退时马上变成目标位置，不等新会话建好；新会话开始出声后再按实际位置校正；
+     * - 暂停时停在暂停的地方；播完时等于 [endAt]。
+     */
+    data class Timefree(
+        val program: ProgramEntry,
+        val position: Instant,
+    ) : PlaybackMode {
+        val startAt: Instant = parseTokyoCompactTimestamp(program.startAt) ?: position
+        val endAt: Instant = parseTokyoCompactTimestamp(program.endAt) ?: position
+
+        /** 从节目开头算起放到了哪里。 */
+        val offset: Duration get() = position - startAt
+
+        /** 节目总长。 */
+        val duration: Duration get() = endAt - startAt
+
+        /** 播完了，停在节目结尾。这时按播放会从头开始。 */
+        val isAtEnd: Boolean get() = position >= endAt
+    }
+}
 
 data class PlayerState(
     val currentStation: Station? = null,
@@ -38,19 +76,45 @@ data class PlayerState(
     val pendingMobileDataStationId: String? = null,
     val sleepTimerEndsAtMillis: Long? = null,
     val error: String? = null,
+    /**
+     * 直播还是回听；回听时还带着节目和当前位置。
+     * 回听时 [currentStation] / [currentProgram] 就是正在回听的电台和节目，不随时间刷新。
+     */
+    val mode: PlaybackMode = PlaybackMode.Live,
 )
 
-class PlayerViewModel(
-    private val tokenManager: TokenManager,
-    private val streamUrlResolver: StreamUrlResolver,
-    private val programRepository: ProgramRepository,
-    private val nowOnAirRepository: NowOnAirRepository,
+class PlayerViewModel internal constructor(
+    private val sessions: PlaybackSessionSource,
     private val radioPlayer: RadioPlayer,
-    private val settingsRepository: SettingsRepository,
+    private val settings: PlayerSettingsStore,
+    private val clock: Clock,
+    private val connectionType: () -> ConnectionType,
+    dispatcher: CoroutineDispatcher,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    constructor(
+        tokenManager: TokenManager,
+        streamUrlResolver: StreamUrlResolver,
+        programRepository: ProgramRepository,
+        nowOnAirRepository: NowOnAirRepository,
+        radioPlayer: RadioPlayer,
+        settingsRepository: SettingsRepository,
+    ) : this(
+        sessions = RadikoPlaybackSessionSource(
+            tokenManager = tokenManager,
+            streamUrlResolver = streamUrlResolver,
+            programRepository = programRepository,
+            nowOnAirRepository = nowOnAirRepository,
+        ),
+        radioPlayer = radioPlayer,
+        settings = settingsRepository.asPlayerSettingsStore(),
+        clock = Clock.System,
+        connectionType = PlatformConnectionInfo::currentConnectionType,
+        dispatcher = Dispatchers.Main,
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val _state = MutableStateFlow(
-        PlayerState(currentAreaId = settingsRepository.state.value.resolvedStartupAreaId()),
+        PlayerState(currentAreaId = settings.state.value.resolvedStartupAreaId()),
     )
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
@@ -58,8 +122,21 @@ class PlayerViewModel(
     private var programRefreshJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var recoveryJob: Job? = null
-    /** 最近一次交给播放器的电台。换台时 [PlayerState.currentStation] 要等新台开播成功才更新，重连得用这个。 */
-    private var requestedStationId: String? = null
+
+    /**
+     * 现在想放的东西：直播哪个台，或者回听哪档节目（位置在 [PlayerState.mode] 里）。停止、暂停后为 null。
+     * 换台时 [PlayerState.currentStation] 要等新台开播成功才更新，重连得用这个。
+     */
+    private var activeTarget: PlaybackTarget? = null
+
+    /**
+     * 播放器手里是不是 [activeTarget] 的会话。只有是的时候，播放器报上来的位置、失败、播完才算数：
+     * 新会话交给播放器之前，旧会话还在放、还在报旧位置，收了进度条会先跳回去再跳过来。
+     */
+    private var playerHasSession = false
+
+    /** 移动网络确认框点「继续」后要做的事。 */
+    private var pendingPlayback: (() -> Unit)? = null
     private var recoveryAttempts = 0
     private var lastFailureAtMillis = 0L
     private var hasAttemptedStartupPlayback = false
@@ -71,19 +148,41 @@ class PlayerViewModel(
             }
         }
         scope.launch {
-            radioPlayer.playbackFailures.collect { recoverFromPlaybackFailure() }
+            radioPlayer.playbackFailures.collect {
+                if (playerHasSession) recoverFromPlaybackFailure()
+            }
+        }
+        scope.launch {
+            radioPlayer.playbackEnded.collect {
+                if (playerHasSession) onPlaybackEnded()
+            }
+        }
+        scope.launch {
+            radioPlayer.playbackDateTime.collect { at ->
+                if (at != null && playerHasSession && activeTarget is PlaybackTarget.Timefree) {
+                    updateTimefreePosition(at)
+                }
+            }
         }
     }
 
     /**
-     * 播放器自己停了（网络断太久、令牌过期等）：丢掉旧令牌重新连，间隔逐次拉长。
+     * 播放器自己停了（网络断太久、令牌过期、回听会话失效等）：丢掉旧令牌重新连，间隔逐次拉长。
+     * 回听时从最后的位置重建会话，不会跳回直播；已经到了节目结尾就当播完。
      * 重连本身失败（刚恢复的网络还不稳，认证请求也断了）同样走这里，排下一次，而不是立刻放弃。
      * 连续失败超过 [RECOVERY_DELAYS_MS] 的次数（约 1 分钟）才放弃：彻底停下并提示，
-     * 这样留下的是干净的「已停止」状态，之后再按播放会从头开始。
+     * 这样留下的是干净的「已停止」状态（回听时位置还留着），之后再按播放会重新开始。
      */
     private fun recoverFromPlaybackFailure() {
-        val stationId = requestedStationId ?: return
-        val now = kotlinx.datetime.Clock.System.now().toEpochMilliseconds()
+        val target = activeTarget ?: return
+        captureTimefreePosition()
+        playerHasSession = false
+        if (target is PlaybackTarget.Timefree && isTimefreeNearEnd()) {
+            finishTimefree()
+            return
+        }
+
+        val now = clock.now().toEpochMilliseconds()
         if (now - lastFailureAtMillis > RECOVERY_RESET_AFTER_MS) {
             recoveryAttempts = 0
         }
@@ -91,61 +190,53 @@ class PlayerViewModel(
 
         if (recoveryAttempts >= RECOVERY_DELAYS_MS.size) {
             stop()
-            val strings = AppLocalizer.strings(settingsRepository.state.value.language)
-            _state.update { it.copy(error = strings.playbackConnectionLost) }
+            _state.update { it.copy(error = strings().playbackConnectionLost) }
             return
         }
 
         val delayMillis = RECOVERY_DELAYS_MS[recoveryAttempts++]
-        _state.value.playbackAreaId?.let(tokenManager::invalidate)
+        _state.value.playbackAreaId?.let(sessions::invalidateSession)
         recoveryJob?.cancel()
         recoveryJob = scope.launch {
             _state.update { it.copy(isLoading = true, error = null) }
             delay(delayMillis)
-            startPlayback(stationId, isRecovery = true)
+            startSession(target, isRecovery = true)
         }
     }
 
+    /**
+     * 流放到头了。回听时位置到了节目结尾就是播完（停在结尾）；离结尾还远说明是会话中途断了，按失败重连。
+     * 直播不该有结尾，也按断线处理。
+     */
+    private fun onPlaybackEnded() {
+        when (activeTarget) {
+            null -> Unit
+            is PlaybackTarget.Live -> recoverFromPlaybackFailure()
+            is PlaybackTarget.Timefree -> {
+                captureTimefreePosition()
+                if (isTimefreeNearEnd()) finishTimefree() else recoverFromPlaybackFailure()
+            }
+        }
+    }
+
+    /** 听直播。回听中调用就切回直播。 */
     fun playStation(
         stationId: String,
         bypassCellularConfirmation: Boolean = false,
     ) {
-        val currentSettings = settingsRepository.state.value
-        val strings = AppLocalizer.strings(currentSettings.language)
-        val connectionType = PlatformConnectionInfo.currentConnectionType()
-        if (currentSettings.wifiOnlyPlayback && connectionType == ConnectionType.CELLULAR) {
-            _state.update {
-                it.copy(
-                    isLoading = false,
-                    pendingMobileDataStationId = null,
-                    error = strings.wifiOnlyPlaybackError,
-                )
-            }
-            return
-        }
-        if (!bypassCellularConfirmation &&
-            currentSettings.confirmMobileDataPlayback &&
-            connectionType == ConnectionType.CELLULAR
-        ) {
-            _state.update {
-                it.copy(
-                    isLoading = false,
-                    pendingMobileDataStationId = stationId,
-                    error = null,
-                )
-            }
-            return
-        }
-        startPlayback(stationId)
+        requestPlayback(stationId, bypassCellularConfirmation) { startLive(stationId) }
     }
 
     fun confirmMobileDataPlayback() {
-        val stationId = _state.value.pendingMobileDataStationId ?: return
+        if (_state.value.pendingMobileDataStationId == null) return
+        val start = pendingPlayback
+        pendingPlayback = null
         _state.update { it.copy(pendingMobileDataStationId = null, error = null) }
-        startPlayback(stationId)
+        start?.invoke()
     }
 
     fun dismissMobileDataPlaybackPrompt() {
+        pendingPlayback = null
         _state.update { it.copy(pendingMobileDataStationId = null) }
     }
 
@@ -154,9 +245,9 @@ class PlayerViewModel(
             return
         }
         hasAttemptedStartupPlayback = true
-        val settings = settingsRepository.state.value
-        val lastStationId = settings.lastStationId ?: return
-        if (!settings.autoPlayOnLaunch) {
+        val current = settings.state.value
+        val lastStationId = current.lastStationId ?: return
+        if (!current.autoPlayOnLaunch) {
             return
         }
         playStation(lastStationId)
@@ -170,8 +261,7 @@ class PlayerViewModel(
             return
         }
 
-        val endsAt = kotlinx.datetime.Clock.System.now().toEpochMilliseconds() +
-            durationMinutes * 60_000L
+        val endsAt = clock.now().toEpochMilliseconds() + durationMinutes * 60_000L
         _state.update { it.copy(sleepTimerEndsAtMillis = endsAt) }
         sleepTimerJob = scope.launch {
             delay(durationMinutes * 60_000L)
@@ -183,20 +273,202 @@ class PlayerViewModel(
     }
 
     /**
+     * 回听 [program]，从节目开头往后 [offset] 的地方开始。
+     * - 从节目表点进来：`offset = 0`、`autoPlay = false`，停在节目开头等用户按播放（正在放的会停掉）；
+     * - 从歌曲的 ▶ 点进来：`offset` = 歌曲开始时刻 − 节目开始时刻，`autoPlay = true`。
+     *
+     * 能放的节目：已经播完并且能回听的（[isReplayableAt]），以及正在播、radiko 没标记不能回听的
+     * （从头「追着听」，最多追到直播点前 [LIVE_EDGE_MARGIN]；`autoPlay` 时位置落在这之后就直接听直播）。
+     * 其它（还没播、超出回听期限、radiko 标记不能回听）直接忽略。
+     */
+    fun playTimefree(
+        program: ProgramEntry,
+        offset: Duration = Duration.ZERO,
+        autoPlay: Boolean = false,
+    ) {
+        val start = parseTokyoCompactTimestamp(program.startAt) ?: return
+        val station = StationRegistry.getStation(program.stationId) ?: return
+        goTo(station, program, start + offset, play = autoPlay)
+    }
+
+    /**
+     * 拖动进度条松手：跳到 [instant]（真实播出时刻）并马上播放，通过重建会话实现。
+     * - 回听时在正在回听的这档里跳；拖到节目结尾就停在结尾（等于播完）。
+     * - 直播时进度条就是当前这档节目，往回拖就切到回听（追着听）。
+     * - 拖到直播点附近（离现在不到 [LIVE_EDGE_MARGIN]，也就是进度条最右边）等于 [returnToLive]。
+     */
+    fun seekTo(instant: Instant) {
+        val current = _state.value
+        val station = current.currentStation ?: return
+        when (val mode = current.mode) {
+            is PlaybackMode.Timefree -> goTo(station, mode.program, instant, play = true)
+            PlaybackMode.Live -> {
+                val program = current.currentProgram
+                val end = program?.let { parseTokyoCompactTimestamp(it.endAt) }
+                if (program == null || end == null || instant >= minOf(end, clock.now() - LIVE_EDGE_MARGIN)) {
+                    returnToLive()
+                } else {
+                    goTo(station, program, instant, play = true)
+                }
+            }
+        }
+    }
+
+    /**
+     * 前进 / 后退 [delta]（负数是后退），比如 `seekBy((-15).seconds)`、`seekBy(30.seconds)`。也是重建会话。
+     * - 回听时从当前位置算；正在放就接着放，暂停中只挪位置、不出声。超过结尾就停在结尾。
+     * - 直播时只能往回（往前什么都不做）：从直播点往回 [delta]，切到回听。
+     */
+    fun seekBy(delta: Duration) {
+        val current = _state.value
+        val station = current.currentStation ?: return
+        val playing = activeTarget != null
+        when (val mode = current.mode) {
+            is PlaybackMode.Timefree -> {
+                captureTimefreePosition()
+                val position = (_state.value.mode as? PlaybackMode.Timefree)?.position ?: mode.position
+                goTo(station, mode.program, position + delta, play = playing)
+            }
+            PlaybackMode.Live -> {
+                if (delta >= Duration.ZERO) return
+                val program = current.currentProgram ?: return
+                val now = clock.now()
+                val reported = radioPlayer.playbackDateTime.value?.takeIf { playerHasSession }
+                val livePosition = minOf(reported ?: now, now - LIVE_EDGE_MARGIN)
+                goTo(station, program, livePosition + delta, play = playing)
+            }
+        }
+    }
+
+    /** 回到直播（顶栏的「● 回到直播」，或者进度条拖到最右边）。已经在听直播时什么都不做。 */
+    fun returnToLive() {
+        val current = _state.value
+        val station = current.currentStation ?: return
+        if (current.mode == PlaybackMode.Live && activeTarget != null) return
+        requestPlayback(station.id, bypassCellularConfirmation = activeTarget != null) {
+            startLive(station.id)
+        }
+    }
+
+    /**
+     * 跳到 [program] 里的 [target]，[play] 决定跳过去以后放不放。
+     * 返回 false 表示这档节目现在不能回听，什么都没做。
+     */
+    private fun goTo(station: Station, program: ProgramEntry, target: Instant, play: Boolean): Boolean {
+        val start = parseTokyoCompactTimestamp(program.startAt) ?: return false
+        val end = parseTokyoCompactTimestamp(program.endAt) ?: return false
+        val now = clock.now()
+        val liveEdge = now - LIVE_EDGE_MARGIN
+        // 这档还在播（或者刚播完、回听那边还没跟上）：最多只能追到 liveEdge，再往后就是直播。
+        val reachesLive = end > liveEdge
+        if (reachesLive && target >= liveEdge && play && program.timefreeAvailable && start <= now) {
+            requestPlayback(station.id, bypassCellularConfirmation = activeTarget != null) {
+                startLive(station.id)
+            }
+            return true
+        }
+        if (!program.canPlayTimefreeAt(now)) return false
+
+        val latest = if (reachesLive) liveEdge else end
+        val position = target.coerceIn(start, maxOf(start, latest))
+        // 跳到结尾（或者只剩几秒）就是播完了，不用再建会话。
+        val ended = !reachesLive && end - position < MIN_TIMEFREE_REMAINING
+        val startsSession = play && !ended
+        val wasActive = activeTarget != null
+        if (!startsSession) {
+            captureTimefreePosition()
+            stopSession()
+        }
+        _state.update {
+            it.copy(
+                currentStation = station,
+                currentProgram = program,
+                mode = PlaybackMode.Timefree(program, if (ended) end else position),
+                isPlaying = if (startsSession) it.isPlaying else false,
+                isLoading = if (startsSession) it.isLoading else false,
+                pendingMobileDataStationId = null,
+                error = null,
+            )
+        }
+        if (startsSession) {
+            requestPlayback(station.id, bypassCellularConfirmation = wasActive) {
+                startSession(PlaybackTarget.Timefree(program))
+            }
+        }
+        return true
+    }
+
+    /**
+     * 要开始出声之前统一检查网络设置：只用 Wi-Fi 时在移动网络下拒绝；需要确认时先弹确认框，
+     * 用户点「继续」后再执行 [start]。
+     */
+    private fun requestPlayback(
+        stationId: String,
+        bypassCellularConfirmation: Boolean,
+        start: () -> Unit,
+    ) {
+        val current = settings.state.value
+        val strings = AppLocalizer.strings(current.language)
+        val connection = connectionType()
+        if (current.wifiOnlyPlayback && connection == ConnectionType.CELLULAR) {
+            pendingPlayback = null
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    pendingMobileDataStationId = null,
+                    error = strings.wifiOnlyPlaybackError,
+                )
+            }
+            return
+        }
+        if (!bypassCellularConfirmation &&
+            current.confirmMobileDataPlayback &&
+            connection == ConnectionType.CELLULAR
+        ) {
+            pendingPlayback = start
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    pendingMobileDataStationId = stationId,
+                    error = null,
+                )
+            }
+            return
+        }
+        start()
+    }
+
+    private fun startLive(stationId: String) {
+        if (_state.value.mode != PlaybackMode.Live) {
+            // 回听的节目不再是「当前节目」；直播的节目等开播后再查。
+            _state.update { it.copy(mode = PlaybackMode.Live, currentProgram = null) }
+        }
+        startSession(PlaybackTarget.Live(stationId))
+    }
+
+    /**
+     * 建一个新会话交给播放器：直播，或者从 [PlayerState.mode] 里记的位置开始回听。
      * @param isRecovery 自动重连发起的。这时失败不立刻停，而是交回 [recoverFromPlaybackFailure] 排下一次。
      */
-    private fun startPlayback(stationId: String, isRecovery: Boolean = false) {
-        val strings = AppLocalizer.strings(settingsRepository.state.value.language)
-        val station = StationRegistry.getStation(stationId)
+    private fun startSession(target: PlaybackTarget, isRecovery: Boolean = false) {
+        val strings = strings()
+        val station = StationRegistry.getStation(target.stationId)
             ?: run {
-                _state.update { it.copy(error = "${strings.unknownStationFallback}: $stationId") }
+                _state.update { it.copy(error = "${strings.unknownStationFallback}: ${target.stationId}") }
                 return
             }
 
-        // 用户换台或重连本身都会走到这里；不管哪种，之前排着的重连都作废。
+        // 用户换台、拖动或重连本身都会走到这里；不管哪种，之前排着的重连都作废。
         recoveryJob?.cancel()
         recoveryJob = null
         activePlayJob?.cancel()
+        activeTarget = target
+        playerHasSession = false
+        if (target is PlaybackTarget.Timefree) {
+            // 回听时节目固定，不用每 30 秒查「正在播什么」。
+            programRefreshJob?.cancel()
+            programRefreshJob = null
+        }
         activePlayJob = scope.launch {
             _state.update {
                 it.copy(
@@ -207,27 +479,55 @@ class PlayerViewModel(
             }
 
             runCatching {
-                val authSession = tokenManager.getSessionForStation(
+                val authSession = sessions.authSession(
                     station = station,
                     preferredAreaId = preferredAuthAreaFor(station),
                 )
-                val streamUrl = streamUrlResolver.buildLiveStreamUrl(station.id)
                 val headers = mapOf(
                     "X-Radiko-AuthToken" to authSession.token,
                     "X-Radiko-AreaId" to authSession.areaId,
                 )
-                requestedStationId = station.id
-                radioPlayer.play(
-                    StreamPlaybackRequest(
-                        station = station,
-                        streamUrl = streamUrl,
-                        headers = headers,
-                    )
-                )
-                // 节目信息取不到不影响收听：流已经在放了，别因为它把播放停掉。
-                val program = runCatching { currentProgramFor(station, authSession.areaId) }
-                    .onFailure { if (it is CancellationException) throw it }
-                    .getOrNull()
+                val program = when (target) {
+                    is PlaybackTarget.Live -> {
+                        val streamUrl = sessions.liveStreamUrl(station.id)
+                        radioPlayer.play(
+                            StreamPlaybackRequest(
+                                station = station,
+                                streamUrl = streamUrl,
+                                headers = headers,
+                            )
+                        )
+                        playerHasSession = true
+                        // 节目信息取不到不影响收听：流已经在放了，别因为它把播放停掉。
+                        runCatching { sessions.currentProgram(station, authSession.areaId) }
+                            .onFailure { if (it is CancellationException) throw it }
+                            .getOrNull()
+                    }
+                    is PlaybackTarget.Timefree -> {
+                        val program = target.program
+                        val seekAt = (_state.value.mode as? PlaybackMode.Timefree)
+                            ?.takeIf { it.program == program }
+                            ?.position
+                            ?: parseTokyoCompactTimestamp(program.startAt)
+                            ?: error("Invalid program start: ${program.startAt}")
+                        val streamUrl = sessions.timefreeStreamUrl(
+                            stationId = station.id,
+                            ft = program.startAt,
+                            to = program.endAt,
+                            seek = tokyoCompactTimestamp(seekAt),
+                        )
+                        radioPlayer.play(
+                            StreamPlaybackRequest(
+                                station = station,
+                                streamUrl = streamUrl,
+                                headers = headers,
+                                timefree = TimefreePlayback(program = program, seekAt = seekAt),
+                            )
+                        )
+                        playerHasSession = true
+                        program
+                    }
+                }
                 authSession.areaId to program
             }.onSuccess { (areaId, program) ->
                 // 只记录播放地区；浏览地区和"上次地区"设置都保持用户自己的选择。
@@ -241,8 +541,10 @@ class PlayerViewModel(
                     )
                 }
                 radioPlayer.updateMetadata(station, program)
-                settingsRepository.rememberLastStation(station.id)
-                startProgramRefresh(station)
+                settings.rememberLastStation(station.id)
+                if (target is PlaybackTarget.Live) {
+                    startProgramRefresh(station)
+                }
             }.onFailure { throwable ->
                 // 被换台/停止取消的旧任务，什么都别动（以前这里会把刚换上的播放器一起停掉）。
                 if (throwable is CancellationException) return@onFailure
@@ -250,7 +552,8 @@ class PlayerViewModel(
                     recoverFromPlaybackFailure()
                     return@onFailure
                 }
-                requestedStationId = null
+                activeTarget = null
+                playerHasSession = false
                 radioPlayer.stop()
                 _state.update {
                     it.copy(
@@ -266,7 +569,7 @@ class PlayerViewModel(
     /** 只切换浏览的地区。正在播放的电台继续播放，即使它不属于新地区。 */
     fun switchArea(areaId: String) {
         _state.update { it.copy(currentAreaId = areaId, error = null) }
-        settingsRepository.rememberLastArea(areaId)
+        settings.rememberLastArea(areaId)
     }
 
     /**
@@ -274,21 +577,21 @@ class PlayerViewModel(
      * 都不覆盖时用电台自己的第一个收听地区。[TokenManager] 仍会优先复用已缓存的会话。
      */
     private fun preferredAuthAreaFor(station: Station): String {
-        val state = _state.value
-        return listOfNotNull(state.currentAreaId, state.playbackAreaId)
+        val current = _state.value
+        return listOfNotNull(current.currentAreaId, current.playbackAreaId)
             .firstOrNull { it in station.areaIds }
             ?: station.areaIds.firstOrNull()
-            ?: state.currentAreaId
+            ?: current.currentAreaId
     }
 
+    /**
+     * 停止。回听时就是暂停：先记下当前位置（[PlaybackMode.Timefree.position]），再停掉播放器；
+     * 再按播放时从这个位置重建会话（会话停太久会失效，不能指望原来那个接着放）。
+     */
     fun stop() {
-        recoveryJob?.cancel()
-        recoveryJob = null
-        requestedStationId = null
-        activePlayJob?.cancel()
-        programRefreshJob?.cancel()
-        programRefreshJob = null
-        radioPlayer.stop()
+        captureTimefreePosition()
+        pendingPlayback = null
+        stopSession()
         _state.update {
             it.copy(
                 isPlaying = false,
@@ -298,16 +601,56 @@ class PlayerViewModel(
         }
     }
 
-    /**
-     * 先从地区 now 数据取（约 60KB，和首页卡片共用缓存，5 分钟内不重复请求），
-     * 取不到再退回该台的周节目表（约 700KB）。
-     */
-    private suspend fun currentProgramFor(station: Station, areaId: String?): ProgramEntry? =
-        nowOnAirRepository.currentProgram(station, listOfNotNull(areaId))
-            ?: programRepository.currentProgram(station.id)
+    private fun stopSession() {
+        recoveryJob?.cancel()
+        recoveryJob = null
+        activePlayJob?.cancel()
+        activePlayJob = null
+        programRefreshJob?.cancel()
+        programRefreshJob = null
+        activeTarget = null
+        playerHasSession = false
+        radioPlayer.stop()
+    }
+
+    /** 回听播完：停在节目结尾，不自动回到直播。再按播放从头开始。 */
+    private fun finishTimefree() {
+        stopSession()
+        _state.update { current ->
+            val mode = current.mode as? PlaybackMode.Timefree
+            current.copy(
+                mode = mode?.copy(position = mode.endAt) ?: current.mode,
+                isPlaying = false,
+                isLoading = false,
+            )
+        }
+    }
+
+    /** 播放器手里是当前回听会话时，把它最新报的位置记进状态（暂停、重连、前进后退前用，免得差一秒）。 */
+    private fun captureTimefreePosition() {
+        if (!playerHasSession || activeTarget !is PlaybackTarget.Timefree) return
+        radioPlayer.playbackDateTime.value?.let(::updateTimefreePosition)
+    }
+
+    private fun updateTimefreePosition(at: Instant) {
+        val target = activeTarget as? PlaybackTarget.Timefree ?: return
+        _state.update { current ->
+            val mode = current.mode as? PlaybackMode.Timefree
+            if (mode == null || mode.program != target.program) {
+                current
+            } else {
+                current.copy(mode = mode.copy(position = at.coerceIn(mode.startAt, mode.endAt)))
+            }
+        }
+    }
+
+    private fun isTimefreeNearEnd(): Boolean {
+        val mode = _state.value.mode as? PlaybackMode.Timefree ?: return false
+        return mode.endAt - mode.position <= END_TOLERANCE
+    }
 
     /**
-     * 每 30 秒看一次节目有没有换。大多数时候只是读缓存（缓存里已有下一档），
+     * 每 30 秒看一次节目有没有换（只在直播时）。大多数时候只是读缓存（缓存里已有下一档），
      * 不再像以前那样每分钟重新下载整份周节目表；只有节目真的变了才更新状态和系统媒体信息。
      */
     private fun startProgramRefresh(station: Station) {
@@ -315,9 +658,10 @@ class PlayerViewModel(
         programRefreshJob = scope.launch {
             while (isActive) {
                 delay(30_000L)
-                runCatching { currentProgramFor(station, _state.value.playbackAreaId) }
+                if (_state.value.mode != PlaybackMode.Live) continue
+                runCatching { sessions.currentProgram(station, _state.value.playbackAreaId) }
                     .onSuccess { program ->
-                        if (program != _state.value.currentProgram) {
+                        if (_state.value.mode == PlaybackMode.Live && program != _state.value.currentProgram) {
                             _state.update { current -> current.copy(currentProgram = program) }
                             radioPlayer.updateMetadata(station, program)
                         }
@@ -326,11 +670,33 @@ class PlayerViewModel(
         }
     }
 
+    /**
+     * 播放 / 暂停。
+     * - 直播：停止，或者重新连上直播点。
+     * - 回听：暂停 = 记住位置后停止；继续 = 从记住的位置重建会话；播完以后再按从头开始。
+     */
     fun togglePlayback() {
-        if (_state.value.isPlaying) {
-            stop()
-        } else {
-            _state.value.currentStation?.let { playStation(it.id) }
+        val current = _state.value
+        when (val mode = current.mode) {
+            PlaybackMode.Live -> {
+                if (current.isPlaying) {
+                    stop()
+                } else {
+                    current.currentStation?.let { playStation(it.id) }
+                }
+            }
+            is PlaybackMode.Timefree -> {
+                if (activeTarget != null) {
+                    stop()
+                    return
+                }
+                val station = current.currentStation ?: return
+                val from = if (mode.endAt - mode.position < MIN_TIMEFREE_REMAINING) mode.startAt else mode.position
+                if (!goTo(station, mode.program, from, play = true)) {
+                    // 暂停太久，节目已经过了回听期限。
+                    _state.update { it.copy(error = strings().genericPlaybackError) }
+                }
+            }
         }
     }
 
@@ -342,11 +708,14 @@ class PlayerViewModel(
         cycleStation(step = 1)
     }
 
+    /** 重新查一次当前节目。回听时节目是固定的，什么都不做。 */
     fun refreshProgram() {
         val station = _state.value.currentStation ?: return
+        if (_state.value.mode != PlaybackMode.Live) return
         scope.launch {
-            runCatching { currentProgramFor(station, _state.value.playbackAreaId) }
+            runCatching { sessions.currentProgram(station, _state.value.playbackAreaId) }
                 .onSuccess { currentProgram ->
+                    if (_state.value.mode != PlaybackMode.Live) return@onSuccess
                     _state.update { it.copy(currentProgram = currentProgram) }
                     radioPlayer.updateMetadata(station, currentProgram)
                 }
@@ -358,6 +727,8 @@ class PlayerViewModel(
         sleepTimerJob?.cancel()
         scope.coroutineContext[Job]?.cancel()
     }
+
+    private fun strings() = AppLocalizer.strings(settings.state.value.language)
 
     private fun cycleStation(step: Int) {
         val currentState = _state.value
@@ -381,13 +752,48 @@ class PlayerViewModel(
         playStation(stations[nextIndex].id)
     }
 
-    private companion object {
+    internal companion object {
         /** 自动重连的等待时间（合计约 1 分钟），用完就放弃。 */
         val RECOVERY_DELAYS_MS = longArrayOf(2_000L, 4_000L, 8_000L, 15_000L, 30_000L)
 
         /** 距上次失败超过这么久，说明中间已经好好放了一阵，重连次数重新算。 */
         const val RECOVERY_RESET_AFTER_MS = 2 * 60_000L
+
+        /**
+         * 回听最多追到「现在」之前多久。正在播的节目，radiko 的回听流只给到大约这么近；
+         * 拖动 / 前进到这之后就直接听直播。
+         */
+        val LIVE_EDGE_MARGIN: Duration = 90.seconds
+
+        /** 「流放完了」时离节目结尾不到这么多，就算播完；更远说明是会话中途断了。 */
+        val END_TOLERANCE: Duration = 15.seconds
+
+        /** 离节目结尾不到这么多就不建会话了：跳到这里等于播完，播完再按播放从头开始。 */
+        val MIN_TIMEFREE_REMAINING: Duration = 5.seconds
     }
+}
+
+/** [PlayerViewModel] 现在想放的东西。 */
+private sealed interface PlaybackTarget {
+    val stationId: String
+
+    data class Live(override val stationId: String) : PlaybackTarget
+
+    data class Timefree(val program: ProgramEntry) : PlaybackTarget {
+        override val stationId: String get() = program.stationId
+    }
+}
+
+/**
+ * 能不能用回听来放：已经播完并且能回听（[isReplayableAt]），
+ * 或者正在播、radiko 没标记不能回听（从头「追着听」；开播还不到 [PlayerViewModel.LIVE_EDGE_MARGIN] 时没东西可追）。
+ * 正在播的节目的回听标记要等播完才定下来（docs/timefree-feasibility.md 第 3 节），这里只能先信它。
+ */
+private fun ProgramEntry.canPlayTimefreeAt(now: Instant): Boolean {
+    if (isReplayableAt(now)) return true
+    val start = parseTokyoCompactTimestamp(startAt) ?: return false
+    val end = parseTokyoCompactTimestamp(endAt) ?: return false
+    return timefreeAvailable && now < end && start < now - PlayerViewModel.LIVE_EDGE_MARGIN
 }
 
 private fun Int.floorMod(size: Int): Int {

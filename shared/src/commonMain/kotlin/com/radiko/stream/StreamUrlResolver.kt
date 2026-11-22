@@ -1,23 +1,24 @@
 package com.radiko.stream
 
-import com.radiko.auth.AuthSession
 import com.radiko.device.DeviceSpoofing
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
-import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.URLBuilder
-import kotlinx.datetime.LocalDateTime
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toInstant
-import kotlinx.datetime.toLocalDateTime
-import kotlin.time.Duration.Companion.seconds
+import kotlin.concurrent.Volatile
 
 class StreamUrlResolver(
     private val httpClient: HttpClient,
 ) {
     private val liveFallbackUrl = "https://si-f-radiko.smartstream.ne.jp/so/playlist.m3u8"
     private val timefreeFallbackUrl = "https://tf-f-rpaa-radiko.smartstream.ne.jp/tf/playlist.m3u8"
+
+    /**
+     * 回听地址每拖动一次就要拼一次，电台的 stream XML 只在第一次取（省掉每次约 1 秒的请求）。
+     * 整个换掉而不是原地改，webProxy 那边并发调用也安全；偶尔重复取一次无所谓。
+     */
+    @Volatile
+    private var timefreePlaylistUrlCache: Map<String, String> = emptyMap()
 
     suspend fun getLivePlaylistUrl(stationId: String): String =
         extractPlaylistUrl(
@@ -48,42 +49,40 @@ class StreamUrlResolver(
         }.buildString()
     }
 
-    suspend fun resolveTimefreeSegments(
+    /**
+     * 回听的 master 播放列表地址（docs/timefree-feasibility.md 第 2.2 节）。
+     *
+     * 只有 master 需要带 `X-Radiko-AuthToken` / `X-Radiko-AreaId` 请求头，后面的 medialist 和分片都不用。
+     * 返回的是一个随真实时间往前滑的窗口（播放器会当成直播），所以拖动、暂停后继续，都是用新的 [seek] 重新调一次。
+     *
+     * @param ft 节目开始时间，东京时间 yyyyMMddHHmmss
+     * @param to 节目结束时间，同上
+     * @param seek 从哪个时刻开始播，同上；为 null 时从 [ft] 开始
+     * @param windowSeconds 窗口长度（参数 `l`）。实测只接受 15 和 300；用 15，播放器才会从窗口开头（也就是 [seek]）开始放。
+     */
+    suspend fun buildTimefreeStreamUrl(
         stationId: String,
-        startAt: String,
-        endAt: String,
-        authSession: AuthSession,
-    ): List<String> {
-        val baseUrl = getTimefreePlaylistUrl(stationId)
-        val collected = linkedSetOf<String>()
-        var seekAt = startAt
-
-        while (seekAt < endAt) {
-            val playlistUrl = URLBuilder(baseUrl).apply {
-                parameters.append("lsid", DeviceSpoofing.randomHex(32))
-                parameters.append("station_id", stationId)
-                parameters.append("l", "300")
-                parameters.append("start_at", startAt)
-                parameters.append("end_at", endAt)
-                parameters.append("type", "b")
-                parameters.append("ft", startAt)
-                parameters.append("to", endAt)
-                parameters.append("seek", seekAt)
-            }.buildString()
-
-            val chunkListResponse = httpClient.get(playlistUrl) {
-                header("X-Radiko-AreaId", authSession.areaId)
-                header("X-Radiko-AuthToken", authSession.token)
-            }.bodyAsText()
-
-            val detailUrl = extractM3uEntries(chunkListResponse).firstOrNull() ?: break
-            val segmentList = httpClient.get(detailUrl).bodyAsText()
-            collected += extractM3uEntries(segmentList)
-
-            seekAt = incrementTimestamp(seekAt, 300)
-        }
-
-        return collected.toList()
+        ft: String,
+        to: String,
+        seek: String? = null,
+        windowSeconds: Int = 15,
+        connectionType: String = "b",
+    ): String {
+        val baseUrl = timefreePlaylistUrlCache[stationId]
+            ?: getTimefreePlaylistUrl(stationId).also {
+                timefreePlaylistUrlCache = timefreePlaylistUrlCache + (stationId to it)
+            }
+        return URLBuilder(baseUrl).apply {
+            parameters.append("station_id", stationId)
+            parameters.append("start_at", ft)
+            parameters.append("ft", ft)
+            parameters.append("end_at", to)
+            parameters.append("to", to)
+            seek?.let { parameters.append("seek", it) }
+            parameters.append("l", windowSeconds.toString())
+            parameters.append("lsid", DeviceSpoofing.randomHex(32))
+            parameters.append("type", connectionType)
+        }.buildString()
     }
 
     private suspend fun extractPlaylistUrl(
@@ -100,36 +99,5 @@ class StreamUrlResolver(
             """<url[^>]*areafree="${if (areaFree) 1 else 0}"[^>]*timefree="${if (timeFree) 1 else 0}"[^>]*>[\s\S]*?<playlist_create_url>(.*?)</playlist_create_url>""",
         )
         return regex.find(xml)?.groupValues?.get(1)?.trim() ?: fallbackUrl
-    }
-
-    private fun extractM3uEntries(playlistText: String): List<String> = playlistText
-        .lineSequence()
-        .map { it.trim() }
-        .filter { it.isNotEmpty() && !it.startsWith("#") }
-        .toList()
-
-    private fun incrementTimestamp(timestamp: String, seconds: Int): String {
-        val dateTime = LocalDateTime(
-            year = timestamp.substring(0, 4).toInt(),
-            monthNumber = timestamp.substring(4, 6).toInt(),
-            dayOfMonth = timestamp.substring(6, 8).toInt(),
-            hour = timestamp.substring(8, 10).toInt(),
-            minute = timestamp.substring(10, 12).toInt(),
-            second = timestamp.substring(12, 14).toInt(),
-        )
-
-        val shifted = dateTime
-            .toInstant(TimeZone.of("Asia/Tokyo"))
-            .plus(seconds.seconds)
-            .toLocalDateTime(TimeZone.of("Asia/Tokyo"))
-
-        return buildString {
-            append(shifted.year.toString().padStart(4, '0'))
-            append(shifted.monthNumber.toString().padStart(2, '0'))
-            append(shifted.dayOfMonth.toString().padStart(2, '0'))
-            append(shifted.hour.toString().padStart(2, '0'))
-            append(shifted.minute.toString().padStart(2, '0'))
-            append(shifted.second.toString().padStart(2, '0'))
-        }
     }
 }

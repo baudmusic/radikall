@@ -3,27 +3,61 @@ package com.radiko.player
 import com.radiko.station.Station
 import com.radiko.station.ProgramEntry
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.datetime.Instant
 
 data class StreamPlaybackRequest(
     val station: Station,
     val streamUrl: String,
     val headers: Map<String, String>,
+    /** 回听会话的信息；直播为 null。 */
+    val timefree: TimefreePlayback? = null,
+)
+
+/**
+ * 一次回听会话：从 [seekAt] 开始放 [program]。
+ * radiko 的回听流和直播一样是随真实时间往前滑的窗口，播放器会把它当直播处理，
+ * 拖动、暂停后继续都是由 ViewModel 用新的 seek 重新建一个会话（见 docs/timefree-feasibility.md 第 2.4 节）。
+ */
+data class TimefreePlayback(
+    val program: ProgramEntry,
+    /** 这个会话从哪个真实播出时刻开始。流里读不到时间的平台用它加上已播时长来算位置。 */
+    val seekAt: Instant,
 )
 
 interface RadioPlayer {
     val isPlaying: StateFlow<Boolean>
 
     /**
-     * 播放器自己放弃了（不是因为调用了 [stop]）：网络断得太久、令牌过期之类。
-     * 只在本该出声的时候发（用户暂停期间出的错不算），由 ViewModel 换新令牌重连。
+     * 播放器自己放弃了（不是因为调用了 [stop]）：网络断得太久、令牌过期、回听会话失效之类。
+     * 只在本该出声的时候发（用户暂停期间出的错不算），由 ViewModel 换新令牌重连；
+     * 回听时从最后的位置重建会话，不会跳回直播。
      * 没实现的平台永远不发。
      */
     val playbackFailures: Flow<Unit> get() = emptyFlow()
+
+    /**
+     * 流放到头了（HLS 列表出现 `#EXT-X-ENDLIST` 并且放完）。回听的节目播完时会发；
+     * 直播正常不会有，真发了 ViewModel 当成断线处理。
+     * 回听会话中途失效有时也表现成「放完」，所以 ViewModel 会再看位置是不是真的到了节目结尾。
+     * 没实现的平台永远不发。
+     */
+    val playbackEnded: Flow<Unit> get() = emptyFlow()
+
+    /**
+     * 当前播到的真实播出时刻（来自 HLS 的 `EXT-X-PROGRAM-DATE-TIME`，读不到的平台用会话起点加已播时长）。
+     * 大约每秒更新一次；还没开始出声、刚换了会话或者已经停止时为 null。
+     * 没实现的平台一直是 null。
+     */
+    val playbackDateTime: StateFlow<Instant?> get() = NoPlaybackDateTime
 
     suspend fun play(request: StreamPlaybackRequest)
     fun updateMetadata(station: Station, program: ProgramEntry?)
 
     fun stop()
 }
+
+private val NoPlaybackDateTime: StateFlow<Instant?> = MutableStateFlow<Instant?>(null).asStateFlow()
