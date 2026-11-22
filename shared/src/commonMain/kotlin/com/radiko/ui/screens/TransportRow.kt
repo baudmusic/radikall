@@ -25,9 +25,11 @@ import com.radiko.i18n.appStrings
 /**
  * 后退 15 秒 / 播放（64dp）/ 前进 30 秒。对应的回调为 null 时按钮置灰、不能按：
  * 前进 30 秒在直播时置灰（已经在最新的位置）；后退 15 秒在回听开关关着时也置灰。
+ * 播放键：直播在播时是「停止」（方块），回听在播时是「暂停」（回听暂停会记住位置），没在播时是三角。
  */
 @Composable
 internal fun TransportRow(
+    replay: Boolean,
     isPlaying: Boolean,
     isLoading: Boolean,
     onTogglePlayback: () -> Unit,
@@ -46,6 +48,7 @@ internal fun TransportRow(
 
         val playLabel = when {
             isLoading -> strings.loading
+            isPlaying && replay -> strings.pause
             isPlaying -> strings.stop
             else -> strings.play
         }
@@ -64,6 +67,7 @@ internal fun TransportRow(
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(22.dp),
                 )
+                isPlaying && replay -> Icon(PlayerIcons.Pause, contentDescription = null, tint = colors.playContent, modifier = Modifier.size(22.dp))
                 isPlaying -> Icon(PlayerIcons.Stop, contentDescription = null, tint = colors.playContent, modifier = Modifier.size(20.dp))
                 else -> Icon(PlayerIcons.Play, contentDescription = null, tint = colors.playContent, modifier = Modifier.size(24.dp))
             }

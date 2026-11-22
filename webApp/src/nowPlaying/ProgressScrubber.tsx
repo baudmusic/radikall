@@ -51,7 +51,12 @@ export function ProgressScrubber({
     }
     // 不让外层的「下拉收起播放页」手势接到这次按下。
     event.stopPropagation();
-    event.currentTarget.setPointerCapture(event.pointerId);
+    // 抓住指针以后，手指滑出进度条（在整个屏幕上左右滑）也能继续收到移动和松手。
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // 个别浏览器对合成或已结束的指针会抛错；拿不到也照样能拖，只是滑出元素后收不到事件。
+    }
     setDragFraction(fractionAt(event.clientX));
   }
 
@@ -111,7 +116,8 @@ export function ProgressScrubber({
         ))}
         <div className="scrubber-thumb" style={{ left: percent(shown) }} />
         {dragFraction != null && describe != null ? (
-          <div className="scrubber-bubble" style={{ left: percent(dragFraction) }}>
+          // 气泡跟着手指走，但不超出进度条两端：越靠右越往左对齐。
+          <div className="scrubber-bubble" style={{ left: percent(dragFraction), transform: `translateX(-${(dragFraction * 100).toFixed(1)}%)` }}>
             {describe(dragFraction)}
           </div>
         ) : null}

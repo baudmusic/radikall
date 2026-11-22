@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.radiko.i18n.appStrings
 import com.radiko.ui.theme.radikoPalette
+import com.radiko.ui.viewmodel.PlaybackMode
 import com.radiko.ui.viewmodel.PlayerState
 
 @Composable
@@ -34,6 +35,11 @@ fun PlayerBar(
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
+    // 颜色就是模式：回听时播放条也是韓紅花（深色下蘇芳），一眼就知道不是在听直播。
+    val replay = playerState.mode is PlaybackMode.Timefree
+    val background = if (replay) palette.replay else palette.stage
+    val content = if (replay) palette.onReplay else palette.onStage
+    val secondary = if (replay) palette.onReplay.copy(alpha = 0.94f) else palette.onStage2
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -43,7 +49,7 @@ fun PlayerBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(palette.stage)
+                .background(background)
                 .drawBehind {
                     drawLine(
                         color = palette.stageLine,
@@ -77,29 +83,32 @@ fun PlayerBar(
                     } else {
                         MaterialTheme.typography.titleMedium
                     },
-                    color = palette.onStage,
+                    color = content,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 ScrollingText(
                     text = playerState.currentProgram?.title
+                        ?.let { title -> if (replay) "${strings.replayLabel} · $title" else title }
                         ?: strings.playerBarIdleSubtitle,
                     style = if (drivingModeEnabled) {
                         MaterialTheme.typography.titleMedium
                     } else {
                         MaterialTheme.typography.bodyMedium
                     },
-                    color = palette.onStage2,
+                    color = secondary,
                 )
             }
 
             GlowActionButton(
                 text = when {
                     playerState.isLoading -> strings.loading
+                    playerState.isPlaying && replay -> strings.pause
                     playerState.isPlaying -> strings.stop
                     else -> strings.play
                 },
+                labelColor = if (replay) palette.replay else null,
                 enabled = playerState.currentStation != null && !playerState.isLoading,
                 onClick = onTogglePlayback,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(

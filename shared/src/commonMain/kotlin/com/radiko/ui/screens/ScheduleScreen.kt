@@ -82,6 +82,8 @@ fun ScheduleScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     replayActions: ReplayActions? = null,
+    /** 点了正在播的那一档：回到直播播放页。默认等于返回。 */
+    onOpenOnAir: () -> Unit = onBack,
 ) {
     val palette = radikoPalette()
     val now = rememberNow(15_000L)
@@ -103,6 +105,7 @@ fun ScheduleScreen(
                 now = now,
                 onBack = onBack,
                 onOpenReplay = actions?.openProgram,
+                onOpenOnAir = onOpenOnAir,
             )
         } else {
             DaySchedule(
@@ -115,6 +118,7 @@ fun ScheduleScreen(
                 onSelectDay = onSelectDay,
                 onBack = onBack,
                 onOpenReplay = actions?.openProgram,
+                onOpenOnAir = onOpenOnAir,
             )
         }
     }
@@ -330,6 +334,7 @@ private fun DaySchedule(
     onSelectDay: (Int) -> Unit,
     onBack: () -> Unit,
     onOpenReplay: ((ProgramEntry) -> Unit)?,
+    onOpenOnAir: () -> Unit,
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
@@ -411,7 +416,7 @@ private fun DaySchedule(
                                 now = now,
                                 expanded = key in expanded,
                                 onOpenReplay = onOpenReplay,
-                                onBack = onBack,
+                                onBack = onOpenOnAir,
                                 onToggle = { expanded = if (key in expanded) expanded - key else expanded + key },
                             )
                         }
@@ -660,6 +665,7 @@ private fun WeekSchedule(
     now: Instant,
     onBack: () -> Unit,
     onOpenReplay: ((ProgramEntry) -> Unit)?,
+    onOpenOnAir: () -> Unit,
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
@@ -724,7 +730,7 @@ private fun WeekSchedule(
                         selected = selected,
                         jumpRequest = jumpRequest,
                         onClickProgram = { program, status ->
-                            programClick(status, program, onOpenReplay, onBack, onShowDetail = { selected = program })?.invoke()
+                            programClick(status, program, onOpenReplay, onOpenOnAir, onShowDetail = { selected = program })?.invoke()
                         },
                         modifier = Modifier.weight(1f),
                     )

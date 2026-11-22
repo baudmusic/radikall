@@ -138,8 +138,10 @@ internal data class HeroModel(
     val startLabel: String,
     val endLabel: String,
     val valueText: String,
-    /** 这档节目里最近播出的一首；这档没有歌时为 null，不显示那一条。 */
+    /** 这档节目里最近播出的一首（回听时是回听位置正在放的那首）；这档没有歌时为 null，不显示那一条。 */
     val recentSong: OnAirSong?,
+    /** 那一条的第二行；为 null 时写「YOASOBI · 14:34 播出」。回听时是「luv · 14:14 起」。 */
+    val recentSongSubtitle: String? = null,
 )
 
 /**
@@ -323,9 +325,15 @@ internal fun ProgramHeading(model: HeroModel, colors: HeroColors, modifier: Modi
     }
 }
 
-/** 最近播出的一首：「YOASOBI · 14:34 播出」。只在这档节目有歌时出现。 */
+/** 最近播出的一首：「YOASOBI · 14:34 播出」（回听时用 [subtitle]）。只在这档节目有歌时出现。 */
 @Composable
-internal fun RecentSongStrip(song: OnAirSong, colors: HeroColors, modifier: Modifier = Modifier, wide: Boolean = false) {
+internal fun RecentSongStrip(
+    song: OnAirSong,
+    colors: HeroColors,
+    modifier: Modifier = Modifier,
+    wide: Boolean = false,
+    subtitle: String? = null,
+) {
     val strings = appStrings()
     val artworkSize = if (wide) 48.dp else 44.dp
     Row(
@@ -341,7 +349,7 @@ internal fun RecentSongStrip(song: OnAirSong, colors: HeroColors, modifier: Modi
         Column(modifier = Modifier.weight(1f)) {
             Text(song.title, style = playerTextStyle(15, FontWeight.SemiBold), color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
-                text = "${song.artist} · ${strings.songAiredAt(calendarClock(song.startCompact))}",
+                text = subtitle ?: "${song.artist} · ${strings.songAiredAt(calendarClock(song.startCompact))}",
                 style = playerTextStyle(13),
                 color = colors.ink2,
                 maxLines = 1,
@@ -387,6 +395,9 @@ internal fun HeroBody(
     onForward: (() -> Unit)?,
     modifier: Modifier = Modifier,
     wide: Boolean = false,
+    replay: Boolean = false,
+    /** 拖动进度条时气泡里写什么。 */
+    describe: ((Float) -> ScrubBubble)? = null,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         ProgramCover(imageUrl = model.imageUrl, station = station, panelColor = colors.panel)
@@ -400,9 +411,11 @@ internal fun HeroBody(
             endLabel = model.endLabel,
             valueText = model.valueText,
             colors = colors,
+            describe = describe,
             modifier = Modifier.padding(top = 14.dp),
         )
         TransportRow(
+            replay = replay,
             isPlaying = isPlaying,
             isLoading = isLoading,
             onTogglePlayback = onTogglePlayback,
@@ -412,7 +425,13 @@ internal fun HeroBody(
             modifier = Modifier.padding(top = 10.dp),
         )
         model.recentSong?.let { song ->
-            RecentSongStrip(song = song, colors = colors, wide = wide, modifier = Modifier.padding(top = if (wide) 18.dp else 16.dp))
+            RecentSongStrip(
+                song = song,
+                colors = colors,
+                wide = wide,
+                subtitle = model.recentSongSubtitle,
+                modifier = Modifier.padding(top = if (wide) 18.dp else 16.dp),
+            )
         }
     }
 }

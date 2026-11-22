@@ -330,6 +330,20 @@ class AppStrings internal constructor(
 
     /** 歌曲接口只给开始时间：「14:14 起」。 */
     fun songFrom(time: String): String = text("$time 起", "$time 起", "from $time", "$time〜", "${time}부터")
+    /** 播出日志里正在回听的那一档旁边的小标签。 */
+    val replayingBadge: String get() = text("回听中", "回聽中", "Replaying", "再生中", "다시 듣는 중")
+
+    /** 拖动进度条时气泡里的「比直播晚 22 分钟」。 */
+    fun behindLive(minutes: Long): String {
+        val h = minutes / 60
+        val m = minutes % 60
+        return when {
+            h == 0L -> text("比直播晚 $m 分钟", "比直播晚 $m 分鐘", "$m min behind live", "ライブより $m 分遅れ", "라이브보다 ${m}분 늦음")
+            m == 0L -> text("比直播晚 $h 小时", "比直播晚 $h 小時", "$h h behind live", "ライブより $h 時間遅れ", "라이브보다 ${h}시간 늦음")
+            else -> text("比直播晚 $h 小时 $m 分钟", "比直播晚 $h 小時 $m 分鐘", "$h h $m min behind live", "ライブより $h 時間 $m 分遅れ", "라이브보다 ${h}시간 ${m}분 늦음")
+        }
+    }
+
     fun playFromSong(time: String): String =
         text("从 $time 这首开始听", "從 $time 這首開始聽", "Play from the $time song", "$time の曲から聴く", "$time 곡부터 듣기")
 

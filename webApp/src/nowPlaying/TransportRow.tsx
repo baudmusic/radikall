@@ -1,12 +1,13 @@
 import type { PlayerCopy } from "./copy";
-import { PlayIcon, SkipIcon, StopIcon } from "./icons";
+import { PauseIcon, PlayIcon, SkipIcon, StopIcon } from "./icons";
 
 /**
- * 后退 15 秒 / 播放 / 前进 30 秒。直播时前进 30 秒置灰；回听没接好之前后退 15 秒也置灰。
- * 直播的播放键是「停止」（方块），回听和暂停时是三角。
+ * 后退 15 秒 / 播放 / 前进 30 秒。直播时前进 30 秒置灰；回听入口关着时后退 15 秒也置灰。
+ * 播放键：直播在播时是「停止」（方块），回听在播时是「暂停」（回听暂停会记住位置），没在播时是三角。
  */
 export function TransportRow({
   copy,
+  replay,
   isPlaying,
   isLoading,
   onToggle,
@@ -14,12 +15,14 @@ export function TransportRow({
   onForward,
 }: {
   copy: PlayerCopy;
+  replay: boolean;
   isPlaying: boolean;
   isLoading: boolean;
   onToggle: () => void;
   onBack: (() => void) | null;
   onForward: (() => void) | null;
 }) {
+  const label = isLoading ? copy.loading : isPlaying ? (replay ? copy.pause : copy.stop) : copy.play;
   return (
     <div className="transport">
       <button
@@ -34,12 +37,18 @@ export function TransportRow({
       <button
         type="button"
         className={`transport-play ${isLoading ? "loading" : ""}`}
-        aria-label={isLoading ? copy.loading : isPlaying ? copy.stop : copy.play}
+        aria-label={label}
         aria-busy={isLoading}
         disabled={isLoading}
         onClick={onToggle}
       >
-        {isLoading ? <span className="transport-spinner" aria-hidden="true" /> : isPlaying ? <StopIcon /> : <PlayIcon />}
+        {isLoading ? (
+          <span className="transport-spinner" aria-hidden="true" />
+        ) : isPlaying ? (
+          replay ? <PauseIcon /> : <StopIcon />
+        ) : (
+          <PlayIcon />
+        )}
       </button>
       <button
         type="button"

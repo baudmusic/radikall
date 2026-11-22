@@ -45,15 +45,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.radiko.i18n.appStrings
 import com.radiko.platform.PlatformRuntimeInfo
-import com.radiko.ui.components.TopBarActionButton
-import com.radiko.ui.components.drawSettingsIcon
-import com.radiko.ui.theme.radikoPalette
-import com.radiko.ui.viewmodel.RadikoAppGraph
+import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.program.programAt
 import com.radiko.program.progressAt
 import com.radiko.station.ALL_AREAS_ID
 import com.radiko.station.StationCatalog
 import com.radiko.station.StationRegistry
+import com.radiko.ui.components.TopBarActionButton
+import com.radiko.ui.components.drawSettingsIcon
+import com.radiko.ui.theme.radikoPalette
+import com.radiko.ui.viewmodel.PlaybackMode
+import com.radiko.ui.viewmodel.RadikoAppGraph
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -312,6 +314,24 @@ fun HomeScreen(
                 )
             }
 
+            // 回听入口的操作（REPLAY_UI_ENABLED 关着时界面上一律置灰，传了也不会用）。
+            val replayActions = remember(playerViewModel, nowPlayingViewModel) {
+                ReplayActions(
+                    seekTo = playerViewModel::seekTo,
+                    skipBy = playerViewModel::seekBy,
+                    playFrom = { program, at ->
+                        val start = parseTokyoCompactTimestamp(program.startAt)
+                        if (start != null) playerViewModel.playTimefree(program, at - start, autoPlay = true)
+                    },
+                    openProgram = { program ->
+                        // 从节目表点了可回听的节目：回到播放页，整页变成回听，停在节目开头，不自动播放。
+                        nowPlayingViewModel.hideSchedule()
+                        playerViewModel.playTimefree(program, autoPlay = false)
+                    },
+                    backToLive = playerViewModel::returnToLive,
+                )
+            }
+
             NowPlayingSheet(
                 isVisible = nowPlayingState.isVisible,
                 playerState = playerState,
@@ -325,6 +345,8 @@ fun HomeScreen(
                     stationListViewModel.updateSearchQuery("")
                     nowPlayingViewModel.hide()
                 },
+                replayActions = replayActions,
+                onRequestProgramSongs = nowPlayingViewModel::loadProgramSongs,
             )
 
             // 完整节目表叠在播放页上面，从右边滑进来；返回时回到播放页。
@@ -346,6 +368,12 @@ fun HomeScreen(
                     isLoading = nowPlayingState.isLoadingSchedule,
                     onSelectDay = nowPlayingViewModel::selectDay,
                     onBack = nowPlayingViewModel::hideSchedule,
+                    replayActions = replayActions,
+                    onOpenOnAir = {
+                        // 点了正在播的那一档：回到直播播放页。回听中的话切回直播。
+                        nowPlayingViewModel.hideSchedule()
+                        if (playerState.mode is PlaybackMode.Timefree) playerViewModel.returnToLive()
+                    },
                 )
             }
 

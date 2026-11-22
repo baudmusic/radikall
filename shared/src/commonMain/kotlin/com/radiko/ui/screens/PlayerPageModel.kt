@@ -4,6 +4,7 @@ import com.radiko.program.ProgramStatus
 import com.radiko.program.broadcastClock
 import com.radiko.program.broadcastDayKey
 import com.radiko.program.parseTokyoCompactTimestamp
+import com.radiko.program.progressAt
 import com.radiko.program.statusAt
 import com.radiko.program.tokyoCompactTimestamp
 import com.radiko.station.OnAirSong
@@ -62,6 +63,16 @@ internal fun songTicks(program: ProgramEntry, songs: List<OnAirSong>): List<Floa
     }
 }
 
+/** 回听位置 [at] 正在放的那首：开始时刻不晚于 [at] 的最后一首（[songs] 从早到晚）。 */
+internal fun songAt(songs: List<OnAirSong>, at: Instant): OnAirSong? =
+    songs.lastOrNull { song -> song.startInstant?.let { it <= at } == true }
+
+/** 「HH:mm:ss」，按日历写法。回听时的位置精确到秒。 */
+internal fun calendarClockWithSeconds(at: Instant): String {
+    val compact = tokyoCompactTimestamp(at)
+    return "${compact.substring(8, 10)}:${compact.substring(10, 12)}:${compact.substring(12, 14)}"
+}
+
 /** 从 [now] 到 [compactTimestamp] 还有几分钟（向上取整，不小于 0）。 */
 internal fun minutesUntil(compactTimestamp: String, now: Instant): Long? {
     val at = parseTokyoCompactTimestamp(compactTimestamp) ?: return null
@@ -89,6 +100,8 @@ internal data class LogProgram(
 /**
  * 播出日志只显示现在前后几档：往前 [before] 档、正在播的这档、往后 [after] 档。
  * 现在正好没有节目（节目表有空档）时，以现在之前最近的一档为准。
+ *
+ * 回听时传 [replayingStartAt]：从正在回听的那一档开始，往后 [after] 档（不再往前看）。
  */
 internal fun broadcastLogPrograms(
     programs: List<ProgramEntry>,
@@ -96,12 +109,16 @@ internal fun broadcastLogPrograms(
     now: Instant,
     before: Int = 1,
     after: Int = 2,
+    replayingStartAt: String? = null,
 ): List<LogProgram> {
     val sorted = programs.distinctBy { it.stationId + it.startAt }.sortedBy { it.startAt }
     if (sorted.isEmpty()) return emptyList()
     val nowCompact = tokyoCompactTimestamp(now)
+    val replayIndex = replayingStartAt?.let { start -> sorted.indexOfFirst { it.startAt == start } } ?: -1
     val anchor = sorted.indexOfLast { it.startAt <= nowCompact }
-    val window = if (anchor < 0) {
+    val window = if (replayIndex >= 0) {
+        sorted.subList(replayIndex, (replayIndex + after + 1).coerceAtMost(sorted.size))
+    } else if (anchor < 0) {
         sorted.take(after)
     } else {
         // 空档时 anchor 本身就是「往前那一档」。
@@ -208,6 +225,45 @@ internal fun weekBlocks(dayKey: String, programs: List<ProgramEntry>): List<Week
         val bottom = (end - dayStart).inWholeMinutes.toInt().coerceIn(0, BROADCAST_DAY_MINUTES)
         if (bottom <= top) null else WeekBlock(program, top, bottom - top)
     }
+}
+
+// ---------------------------------------------------------------- 回听
+
+/**
+ * 回听状态下舞台上要显示的内容：「11/22 周日 · 13:00 – 14:00 · 回听」、回听位置、
+ * 已播出的范围（播完的节目是整档，正在播的那一档到现在为止）、回听位置正在放的那首。
+ */
+internal fun replayHeroModel(
+    program: ProgramEntry,
+    songs: List<OnAirSong>,
+    position: Instant,
+    now: Instant,
+    strings: com.radiko.i18n.AppStrings,
+): HeroModel {
+    val onAir = program.statusAt(now) == ProgramStatus.OnAir
+    val programSongs = songsIn(program, songs, if (onAir) now else null)
+    val date = dayKeyDate(program.startAt.take(8))
+    val meta = listOfNotNull(
+        date?.let { strings.monthDayWeekday(it.monthNumber, it.dayOfMonth, it.dayOfWeek) },
+        "${calendarClock(program.startAt)} – ${calendarClock(program.endAt)}",
+        strings.replayLabel,
+    ).joinToString(" · ")
+    val positionLabel = calendarClockWithSeconds(position)
+    val song = songAt(programSongs, position)
+    return HeroModel(
+        meta = meta,
+        title = program.title.takeIf { it.isNotBlank() } ?: strings.programTitleUnavailable,
+        performer = program.performer,
+        imageUrl = program.imageUrl,
+        progress = program.progressAt(position),
+        available = if (onAir) program.progressAt(now) else 1f,
+        ticks = songTicks(program, programSongs),
+        startLabel = positionLabel,
+        endLabel = calendarClock(program.endAt),
+        valueText = "$positionLabel, ${strings.replayLabel}",
+        recentSong = song,
+        recentSongSubtitle = song?.let { "${it.artist} · ${strings.songFrom(calendarClock(it.startCompact))}" },
+    )
 }
 
 /** 节目属于哪个播出日（节目表分天、日期条都按它）。 */
