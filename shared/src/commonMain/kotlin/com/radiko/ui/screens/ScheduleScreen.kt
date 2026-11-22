@@ -1,0 +1,811 @@
+package com.radiko.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.radiko.i18n.AppStrings
+import com.radiko.i18n.appStrings
+import com.radiko.platform.openUrl
+import com.radiko.program.ProgramStatus
+import com.radiko.program.broadcastClock
+import com.radiko.program.broadcastDayKey
+import com.radiko.program.groupByBroadcastDay
+import com.radiko.program.oldestReplayableDay
+import com.radiko.program.progressAt
+import com.radiko.program.statusAt
+import com.radiko.station.ProgramEntry
+import com.radiko.station.Station
+import com.radiko.ui.theme.radikoPalette
+import kotlinx.datetime.Instant
+
+/**
+ * 完整节目表：按 radiko 播出日（05:00 换日）分天，深夜写成 24:00、25:00。日期范围就是周节目表里的全部播出日
+ * （往前 7 天到之后 6 天）。手机一天一页，分早上 / 白天 / 晚上 / 深夜四组；宽屏（≥980dp）是八列周视图加详情面板。
+ *
+ * 每档节目按 [statusAt] 分四种状态：可回听（▶，字浅一级）、不可回听（字最浅，点了完全没反应）、
+ * 正在播（红点 + 红色进度线，点了回到播放页）、未播出（⌄，点了展开详情）。
+ * 点可回听的节目：回听开关打开后进入回听页、停在开头、不自动播放；开关关着时只展开详情。
+ */
+@Composable
+fun ScheduleScreen(
+    station: Station?,
+    subtitle: String?,
+    programs: List<ProgramEntry>,
+    scheduleDays: List<String>,
+    selectedDayKey: String?,
+    isLoading: Boolean,
+    onSelectDay: (Int) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    replayActions: ReplayActions? = null,
+) {
+    val palette = radikoPalette()
+    val now = rememberNow(15_000L)
+    val actions = replayActions.activeReplayActions()
+    val byDay = remember(programs) { programs.groupByBroadcastDay().associate { it.dayKey to it.programs } }
+    val title = listOfNotNull(station?.name, subtitle).joinToString(" · ")
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(palette.page),
+    ) {
+        if (maxWidth >= WideLayoutBreakpoint) {
+            WeekSchedule(
+                title = title,
+                byDay = byDay,
+                scheduleDays = scheduleDays,
+                isLoading = isLoading,
+                now = now,
+                onBack = onBack,
+                onOpenReplay = actions?.openProgram,
+            )
+        } else {
+            DaySchedule(
+                title = title,
+                byDay = byDay,
+                scheduleDays = scheduleDays,
+                selectedDayKey = selectedDayKey,
+                isLoading = isLoading,
+                now = now,
+                onSelectDay = onSelectDay,
+                onBack = onBack,
+                onOpenReplay = actions?.openProgram,
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 共用
+
+/** 点一档节目会怎样：null 表示完全没反应（不可回听、停播）。 */
+private fun programClick(
+    status: ProgramStatus,
+    program: ProgramEntry,
+    onOpenReplay: ((ProgramEntry) -> Unit)?,
+    onBack: () -> Unit,
+    onShowDetail: () -> Unit,
+): (() -> Unit)? = when (status) {
+    ProgramStatus.NotReplayable -> null
+    ProgramStatus.OnAir -> onBack
+    ProgramStatus.Replayable -> onOpenReplay?.let { open -> { open(program) } } ?: onShowDetail
+    ProgramStatus.Upcoming -> onShowDetail
+}
+
+/** 「11/22 周日」；今天写「今天 11/22 周日」。 */
+private fun dayDateLabel(dayKey: String, todayKey: String, strings: AppStrings): String {
+    val date = dayKeyDate(dayKey) ?: return dayKey
+    return if (dayKey == todayKey) {
+        strings.todayWithDate(date.monthNumber, date.dayOfMonth, date.dayOfWeek)
+    } else {
+        strings.monthDayWeekday(date.monthNumber, date.dayOfMonth, date.dayOfWeek)
+    }
+}
+
+private fun broadcastRange(program: ProgramEntry): String {
+    val dayKey = program.dayKey
+    return "${broadcastClock(program.startAt, dayKey)} – ${broadcastClock(program.endAt, dayKey)}"
+}
+
+/** 详情里时间下面那一行：未播出写「22 分钟后开始」，正在播写剩余时间，过去的写日期和时段。 */
+private fun detailStatusLine(program: ProgramEntry, status: ProgramStatus, now: Instant, todayKey: String, strings: AppStrings): String =
+    when (status) {
+        ProgramStatus.Upcoming -> minutesUntil(program.startAt, now)?.let(strings::startsIn).orEmpty()
+        ProgramStatus.OnAir -> minutesUntil(program.endAt, now)?.let(strings::onAirTimeLeft).orEmpty()
+        else -> "${dayDateLabel(program.dayKey, todayKey, strings)} · ${broadcastRange(program)}"
+    }
+
+@Composable
+private fun ScheduleHeader(
+    title: String,
+    onBack: () -> Unit,
+    onJumpToNow: () -> Unit,
+    modifier: Modifier = Modifier,
+    middle: @Composable (() -> Unit)? = null,
+) {
+    val strings = appStrings()
+    val palette = radikoPalette()
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (middle != null) 10.dp else 4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onBack)
+                .semantics { contentDescription = strings.backToPlayer },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(PlayerIcons.ChevronLeft, contentDescription = null, tint = palette.ink, modifier = Modifier.size(24.dp))
+        }
+        Column(modifier = if (middle != null) Modifier else Modifier.weight(1f)) {
+            Text(strings.scheduleTitle, style = playerTextStyle(17, FontWeight.SemiBold, lineHeight = 1.3f), color = palette.ink)
+            if (title.isNotBlank()) {
+                Text(title, style = playerTextStyle(12), color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (middle != null) {
+            Box(Modifier.weight(1f))
+            middle()
+        }
+        Box(
+            modifier = Modifier
+                .height(36.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .border(1.dp, palette.lineStrong, RoundedCornerShape(18.dp))
+                .clickable(role = Role.Button, onClick = onJumpToNow)
+                .padding(horizontal = 14.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(strings.jumpToNow, style = playerTextStyle(13, FontWeight.Medium), color = palette.ink)
+        }
+    }
+}
+
+/** 灰底的小提示条（最早一天的过期提醒）。 */
+@Composable
+private fun HintBox(text: String, modifier: Modifier = Modifier) {
+    val palette = radikoPalette()
+    Text(
+        text = text,
+        style = playerTextStyle(12),
+        color = palette.ink2,
+        modifier = modifier
+            .fillMaxWidth()
+            .background(palette.surfaceSunken, RoundedCornerShape(8.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    )
+}
+
+/** 节目图、开播倒计时（或日期时段）、简介 4 行、节目网站。手机里就地展开，宽屏放在右边的面板里。 */
+@Composable
+private fun ProgramDetailBody(
+    program: ProgramEntry,
+    status: ProgramStatus,
+    now: Instant,
+    todayKey: String,
+    station: Station?,
+    descriptionLines: Int,
+    modifier: Modifier = Modifier,
+    showHeading: Boolean = false,
+) {
+    val strings = appStrings()
+    val palette = radikoPalette()
+    val about = remember(program) { programAboutText(program) }
+    val statusLine = detailStatusLine(program, status, now, todayKey, strings)
+    Column(modifier = modifier.fillMaxWidth()) {
+        ProgramCover(imageUrl = program.imageUrl, station = station, panelColor = palette.surfaceSunken)
+        if (showHeading) {
+            Text(
+                text = "${dayDateLabel(program.dayKey, todayKey, strings)} · ${broadcastRange(program)}",
+                style = playerTextStyle(13),
+                color = palette.ink2,
+                modifier = Modifier.padding(top = 14.dp),
+            )
+            Text(
+                text = program.title,
+                style = playerTextStyle(18, FontWeight.SemiBold, lineHeight = 1.4f),
+                color = palette.ink,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            program.performer?.takeIf { it.isNotBlank() }?.let {
+                Text(it, style = playerTextStyle(14), color = palette.ink2, modifier = Modifier.padding(top = 2.dp))
+            }
+            val chip = when (status) {
+                ProgramStatus.Upcoming, ProgramStatus.OnAir -> statusLine
+                ProgramStatus.NotReplayable -> strings.replayUnavailable
+                ProgramStatus.Replayable -> if (REPLAY_UI_ENABLED) strings.replayAvailable else ""
+            }
+            if (chip.isNotBlank()) {
+                Text(
+                    text = chip,
+                    style = playerTextStyle(12),
+                    color = palette.ink2,
+                    modifier = Modifier
+                        .padding(top = 10.dp)
+                        .border(1.dp, palette.lineStrong, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+            }
+        } else if (statusLine.isNotBlank()) {
+            Text(statusLine, style = playerTextStyle(13), color = palette.ink2, modifier = Modifier.padding(top = 10.dp))
+        }
+        if (about.isNotBlank()) {
+            Text(
+                text = about,
+                style = playerTextStyle(14, lineHeight = 1.75f),
+                color = if (showHeading) palette.ink2 else palette.ink,
+                maxLines = descriptionLines,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = if (showHeading) 12.dp else 6.dp),
+            )
+        }
+        program.url?.takeIf { it.isNotBlank() }?.let { url ->
+            TextAction(
+                text = strings.programWebsite,
+                icon = PlayerIcons.ExternalLink,
+                height = 40.dp,
+                onClick = { openUrl(url) },
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 手机：一天一页
+
+private sealed interface DayListItem {
+    val key: String
+
+    data class Hint(val text: String) : DayListItem {
+        override val key: String get() = "hint"
+    }
+
+    data class Empty(val text: String) : DayListItem {
+        override val key: String get() = "empty"
+    }
+
+    data class Header(val part: DayPart) : DayListItem {
+        override val key: String get() = "part-${part.name}"
+    }
+
+    data class Row(val row: ScheduleRow) : DayListItem {
+        override val key: String get() = "row-${row.startAt}"
+    }
+}
+
+@Composable
+private fun DaySchedule(
+    title: String,
+    byDay: Map<String, List<ProgramEntry>>,
+    scheduleDays: List<String>,
+    selectedDayKey: String?,
+    isLoading: Boolean,
+    now: Instant,
+    onSelectDay: (Int) -> Unit,
+    onBack: () -> Unit,
+    onOpenReplay: ((ProgramEntry) -> Unit)?,
+) {
+    val strings = appStrings()
+    val palette = radikoPalette()
+    val todayKey = broadcastDayKey(now)
+    val dayKey = selectedDayKey ?: todayKey
+    val listState = rememberLazyListState()
+    var expanded by remember(dayKey) { mutableStateOf(emptySet<String>()) }
+    var jumpRequest by remember { mutableIntStateOf(0) }
+
+    val items = remember(dayKey, byDay, isLoading) {
+        buildList {
+            if (REPLAY_UI_ENABLED && dayKey == oldestReplayableDay(now) && dayKey != todayKey) {
+                add(DayListItem.Hint(strings.oldestReplayDayHint))
+            }
+            val sections = scheduleSections(dayKey, byDay[dayKey].orEmpty())
+            if (sections.isEmpty()) {
+                add(DayListItem.Empty(if (isLoading) strings.loading else strings.noScheduleAvailable))
+            }
+            sections.forEach { section ->
+                add(DayListItem.Header(section.part))
+                section.rows.forEach { add(DayListItem.Row(it)) }
+            }
+        }
+    }
+
+    // 打开时、换到今天、点「回到现在」时滚到正在播的那档。
+    LaunchedEffect(dayKey, jumpRequest, items.size) {
+        if (dayKey != todayKey) {
+            listState.scrollToItem(0)
+            return@LaunchedEffect
+        }
+        val index = items.indexOfFirst { item ->
+            item is DayListItem.Row && item.row is ScheduleRow.Program && item.row.program.statusAt(now) == ProgramStatus.OnAir
+        }
+        if (index >= 0) listState.scrollToItem((index - 1).coerceAtLeast(0))
+    }
+
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+        ScheduleHeader(
+            title = title,
+            onBack = onBack,
+            onJumpToNow = {
+                val todayIndex = scheduleDays.indexOf(todayKey)
+                if (todayIndex >= 0 && dayKey != todayKey) onSelectDay(todayIndex)
+                jumpRequest++
+            },
+            modifier = Modifier.padding(start = 8.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+        )
+        DateStrip(
+            days = scheduleDays,
+            selectedDayKey = dayKey,
+            todayKey = todayKey,
+            onSelectDay = onSelectDay,
+        )
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(bottom = 32.dp),
+        ) {
+            items(items, key = { it.key }) { item ->
+                when (item) {
+                    is DayListItem.Hint -> HintBox(item.text, Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp))
+                    is DayListItem.Empty -> Text(
+                        text = item.text,
+                        style = playerTextStyle(13),
+                        color = palette.ink2,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
+                    )
+                    is DayListItem.Header -> DayPartHeader(item.part)
+                    is DayListItem.Row -> when (val row = item.row) {
+                        is ScheduleRow.OffAir -> OffAirRow(row, dayKey)
+                        is ScheduleRow.Program -> {
+                            val program = row.program
+                            val key = program.startAt
+                            ScheduleProgramRow(
+                                program = program,
+                                dayKey = dayKey,
+                                todayKey = todayKey,
+                                now = now,
+                                expanded = key in expanded,
+                                onOpenReplay = onOpenReplay,
+                                onBack = onBack,
+                                onToggle = { expanded = if (key in expanded) expanded - key else expanded + key },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Box(Modifier.navigationBarsPadding())
+    }
+}
+
+/** 日期条：从往前 7 天到之后 6 天，今天写「今天」，选中的那天下面一条韓紅花。 */
+@Composable
+private fun DateStrip(
+    days: List<String>,
+    selectedDayKey: String,
+    todayKey: String,
+    onSelectDay: (Int) -> Unit,
+) {
+    val strings = appStrings()
+    val palette = radikoPalette()
+    val state = rememberLazyListState()
+    val selectedIndex = days.indexOf(selectedDayKey)
+    LaunchedEffect(selectedIndex, days.size) {
+        if (selectedIndex >= 0) state.animateScrollToItem((selectedIndex - 3).coerceAtLeast(0))
+    }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        LazyRow(
+            state = state,
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = strings.scheduleDateTabs },
+        ) {
+            itemsIndexed(days, key = { _, day -> day }) { index, day ->
+                val date = dayKeyDate(day)
+                val selected = day == selectedDayKey
+                val color = if (day < todayKey) palette.ink2 else palette.ink
+                Column(
+                    modifier = Modifier
+                        .width(52.dp)
+                        .height(56.dp)
+                        .clickable(role = Role.Tab) { onSelectDay(index) }
+                        .semantics { this.selected = selected },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            text = if (day == todayKey) strings.todayLabel else date?.let { strings.weekdayShort(it.dayOfWeek) }.orEmpty(),
+                            style = playerTextStyle(11),
+                            color = color,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = date?.dayOfMonth?.toString() ?: day,
+                            style = playerTextStyle(17, if (selected) FontWeight.SemiBold else FontWeight.Normal, lineHeight = 1.3f),
+                            color = color,
+                        )
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(if (selected) palette.accent else Color.Transparent),
+                    )
+                }
+            }
+        }
+        HorizontalDivider(thickness = 1.dp, color = palette.line)
+    }
+}
+
+@Composable
+private fun DayPartHeader(part: DayPart) {
+    val strings = appStrings()
+    val palette = radikoPalette()
+    val name = when (part) {
+        DayPart.Morning -> strings.dayPartMorning
+        DayPart.Daytime -> strings.dayPartDaytime
+        DayPart.Evening -> strings.dayPartEvening
+        DayPart.LateNight -> strings.dayPartLateNight
+    }
+    val range = buildString {
+        append("${part.startHour.toString().padStart(2, '0')}:00 – ${part.endHour}:00")
+        if (part == DayPart.LateNight) append(" · ${strings.lateNightNote}")
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(name, style = playerTextStyle(13, FontWeight.SemiBold), color = palette.ink)
+        Text(range, style = playerTextStyle(12), color = palette.ink2)
+    }
+}
+
+@Composable
+private fun OffAirRow(row: ScheduleRow.OffAir, dayKey: String) {
+    val strings = appStrings()
+    val palette = radikoPalette()
+    val start = broadcastClock(row.startAt, dayKey)
+    val end = broadcastClock(row.endAt, dayKey)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(start, style = playerTextStyle(13), color = palette.ink2, modifier = Modifier.width(44.dp))
+            Text("${strings.offAir} · $start – $end", style = playerTextStyle(13), color = palette.ink2)
+        }
+        HorizontalDivider(thickness = 1.dp, color = palette.line)
+    }
+}
+
+@Composable
+private fun ScheduleProgramRow(
+    program: ProgramEntry,
+    dayKey: String,
+    todayKey: String,
+    now: Instant,
+    expanded: Boolean,
+    onOpenReplay: ((ProgramEntry) -> Unit)?,
+    onBack: () -> Unit,
+    onToggle: () -> Unit,
+) {
+    val strings = appStrings()
+    val palette = radikoPalette()
+    val status = program.statusAt(now)
+    val onAir = status == ProgramStatus.OnAir
+    val ink = when (status) {
+        ProgramStatus.NotReplayable -> palette.ink3
+        ProgramStatus.Replayable -> palette.ink2
+        else -> palette.ink
+    }
+    val subColor = if (status == ProgramStatus.NotReplayable) palette.ink3 else palette.ink2
+    val onClick = programClick(status, program, onOpenReplay, onBack, onShowDetail = onToggle)
+    val canExpand = status == ProgramStatus.Upcoming || (status == ProgramStatus.Replayable && onOpenReplay == null)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+                .semantics {
+                    if (canExpand) stateDescription = if (expanded) strings.collapse else strings.readMore
+                },
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(modifier = Modifier.width(44.dp)) {
+                    Text(broadcastClock(program.startAt, dayKey), style = playerTextStyle(15, FontWeight.SemiBold), color = ink)
+                    Text(broadcastClock(program.endAt, dayKey), style = playerTextStyle(12), color = subColor)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        if (onAir) Box(Modifier.size(7.dp).background(palette.accent, CircleShape))
+                        Text(
+                            text = program.title,
+                            style = playerTextStyle(15, if (onAir) FontWeight.SemiBold else FontWeight.Medium),
+                            color = ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    program.performer?.takeIf { it.isNotBlank() }?.let {
+                        Text(
+                            text = it,
+                            style = playerTextStyle(13),
+                            color = subColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 1.dp),
+                        )
+                    }
+                    if (onAir) {
+                        minutesUntil(program.endAt, now)?.let {
+                            Text(strings.onAirTimeLeft(it), style = playerTextStyle(12), color = palette.ink2, modifier = Modifier.padding(top = 3.dp))
+                        }
+                    }
+                }
+                when (status) {
+                    ProgramStatus.Replayable -> Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .border(1.dp, palette.lineStrong, CircleShape)
+                            .semantics { contentDescription = strings.replayAvailable },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(PlayerIcons.Play, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(12.dp))
+                    }
+                    ProgramStatus.NotReplayable -> Text(
+                        text = strings.replayUnavailable,
+                        style = playerTextStyle(11),
+                        color = palette.ink3,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                    ProgramStatus.Upcoming -> Icon(
+                        if (expanded) PlayerIcons.ChevronUp else PlayerIcons.ChevronDown,
+                        contentDescription = null,
+                        tint = palette.ink2,
+                        modifier = Modifier.padding(top = 2.dp).size(18.dp),
+                    )
+                    ProgramStatus.OnAir -> Unit
+                }
+            }
+            if (onAir) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth(program.progressAt(now).coerceIn(0.01f, 1f))
+                        .height(2.dp)
+                        .background(palette.accent),
+                )
+            }
+        }
+        if (expanded && canExpand) {
+            ProgramDetailBody(
+                program = program,
+                status = status,
+                now = now,
+                todayKey = todayKey,
+                station = null,
+                descriptionLines = 4,
+                modifier = Modifier.padding(start = 78.dp, end = 20.dp, bottom = 14.dp),
+            )
+        }
+        HorizontalDivider(thickness = 1.dp, color = palette.line)
+    }
+}
+
+// ---------------------------------------------------------------- 宽屏：八列周视图
+
+/** 一屏显示几天：默认是过去 7 天加今天。 */
+private const val WEEK_COLUMNS = 8
+
+@Composable
+private fun WeekSchedule(
+    title: String,
+    byDay: Map<String, List<ProgramEntry>>,
+    scheduleDays: List<String>,
+    isLoading: Boolean,
+    now: Instant,
+    onBack: () -> Unit,
+    onOpenReplay: ((ProgramEntry) -> Unit)?,
+) {
+    val strings = appStrings()
+    val palette = radikoPalette()
+    val todayKey = broadcastDayKey(now)
+    val todayIndex = scheduleDays.indexOf(todayKey)
+    val defaultStart = if (todayIndex >= 0) {
+        (todayIndex - (WEEK_COLUMNS - 1)).coerceAtLeast(0)
+    } else {
+        (scheduleDays.size - WEEK_COLUMNS).coerceAtLeast(0)
+    }
+    val maxStart = (scheduleDays.size - WEEK_COLUMNS).coerceAtLeast(0)
+    var windowStart by remember(scheduleDays.size, todayIndex) { mutableIntStateOf(defaultStart) }
+    val windowDays = scheduleDays.drop(windowStart).take(WEEK_COLUMNS)
+    val onAirProgram = byDay[todayKey]?.firstOrNull { it.statusAt(now) == ProgramStatus.OnAir }
+    var selected by remember(onAirProgram?.stationId) { mutableStateOf(onAirProgram) }
+    var jumpRequest by remember { mutableIntStateOf(0) }
+
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+        ScheduleHeader(
+            title = title,
+            onBack = onBack,
+            onJumpToNow = {
+                windowStart = defaultStart
+                selected = onAirProgram
+                jumpRequest++
+            },
+            modifier = Modifier.padding(start = 16.dp, end = 24.dp, top = 10.dp, bottom = 10.dp),
+            middle = {
+                WeekPager(
+                    windowDays = windowDays,
+                    isDefault = windowStart == defaultStart && todayIndex >= 0,
+                    canGoEarlier = windowStart > 0,
+                    canGoLater = windowStart < maxStart,
+                    onEarlier = { windowStart = (windowStart - (WEEK_COLUMNS - 1)).coerceAtLeast(0) },
+                    onLater = { windowStart = (windowStart + (WEEK_COLUMNS - 1)).coerceAtMost(maxStart) },
+                )
+            },
+        )
+        HorizontalDivider(thickness = 1.dp, color = palette.line)
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 24.dp, top = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                WeekLegend(oldestDay = scheduleDays.firstOrNull(), todayKey = todayKey, now = now)
+                if (windowDays.isEmpty()) {
+                    Text(
+                        text = if (isLoading) strings.loading else strings.noScheduleAvailable,
+                        style = playerTextStyle(13),
+                        color = palette.ink2,
+                        modifier = Modifier.padding(vertical = 24.dp),
+                    )
+                } else {
+                    WeekGrid(
+                        days = windowDays,
+                        byDay = byDay,
+                        todayKey = todayKey,
+                        now = now,
+                        selected = selected,
+                        jumpRequest = jumpRequest,
+                        onClickProgram = { program, status ->
+                            programClick(status, program, onOpenReplay, onBack, onShowDetail = { selected = program })?.invoke()
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+            selected?.let { program ->
+                Column(
+                    modifier = Modifier
+                        .width(300.dp)
+                        .padding(bottom = 24.dp)
+                        .border(1.dp, palette.line, RoundedCornerShape(16.dp))
+                        .padding(16.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(strings.programDetailLabel, style = playerTextStyle(12), color = palette.ink2, modifier = Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .size(32.dp)
+                                .clip(CircleShape)
+                                .clickable(role = Role.Button) { selected = null }
+                                .semantics { contentDescription = strings.closeDetail },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(PlayerIcons.Close, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    ProgramDetailBody(
+                        program = program,
+                        status = program.statusAt(now),
+                        now = now,
+                        todayKey = todayKey,
+                        station = null,
+                        descriptionLines = 5,
+                        showHeading = true,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WeekPager(
+    windowDays: List<String>,
+    isDefault: Boolean,
+    canGoEarlier: Boolean,
+    canGoLater: Boolean,
+    onEarlier: () -> Unit,
+    onLater: () -> Unit,
+) {
+    val strings = appStrings()
+    val palette = radikoPalette()
+    fun short(day: String) = dayKeyDate(day)?.let { "${it.monthNumber}/${it.dayOfMonth}" } ?: day
+    val range = if (windowDays.isEmpty()) "" else "${short(windowDays.first())} – ${short(windowDays.last())}"
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        PagerButton(PlayerIcons.ChevronLeft, strings.earlierDays, canGoEarlier, onEarlier)
+        Text(
+            text = if (isDefault) "$range · ${strings.pastWeekAndToday}" else range,
+            style = playerTextStyle(14, FontWeight.Medium),
+            color = palette.ink,
+        )
+        PagerButton(PlayerIcons.ChevronRight, strings.laterDays, canGoLater, onLater)
+    }
+}
+
+@Composable
+private fun PagerButton(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = radikoPalette().ink.copy(alpha = if (enabled) 1f else 0.35f),
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}

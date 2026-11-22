@@ -55,6 +55,7 @@ fun main() = application {
                 bringToFrontTrigger++
             },
             onChooseStation = {
+                nowPlayingViewModel.hideSchedule()
                 nowPlayingViewModel.hide()
                 isSettingsVisible = false
                 isWindowVisible = true
