@@ -20,9 +20,18 @@ import java.net.ServerSocket
 import java.net.URLDecoder
 import java.net.URLEncoder
 
+/**
+ * 给 VLC 用的本地 HLS 代理：VLC 没法给请求加 radiko 的认证头，所以 master 播放列表经这里转发。
+ *
+ * - URL 里带 `.m3u8` 的（master）会改写里面的地址，让下一级的 medialist 也走代理；
+ * - 其它（medialist、分片）原样转发。medialist 里的分片地址不改写，VLC 直接去 smartstream 拉分片，分片不需要请求头。
+ * - 上游的状态码原样带回去（以前一律回 200，会话失效后的 404 在 VLC 看来是一份坏掉的列表）。
+ * - 每份经过这里的播放列表（master 和 medialist）都交给 [onPlaylist] 看一眼，播放器用它读出 `EXT-X-PROGRAM-DATE-TIME`。
+ */
 class LocalHlsProxy(
     private val httpClient: HttpClient,
     private val getHeaders: () -> Map<String, String>,
+    private val onPlaylist: (url: String, text: String) -> Unit = { _, _ -> },
 ) {
     private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
     var port: Int = 0
@@ -49,18 +58,30 @@ class LocalHlsProxy(
                     val response = httpClient.get(decodedUrl) {
                         getHeaders().forEach { (name, value) -> header(name, value) }
                     }
+                    val contentType = response.contentType()
 
                     if (decodedUrl.contains(".m3u8")) {
                         val playlist = response.bodyAsText()
+                        onPlaylist(decodedUrl, playlist)
                         val rewritten = rewritePlaylist(playlist = playlist, currentUrl = decodedUrl)
                         call.respondText(
                             text = rewritten,
                             contentType = ContentType.parse("application/vnd.apple.mpegurl"),
+                            status = response.status,
+                        )
+                    } else if (contentType != null && contentType.isHlsPlaylist()) {
+                        val playlist = response.bodyAsText()
+                        onPlaylist(decodedUrl, playlist)
+                        call.respondText(
+                            text = playlist,
+                            contentType = contentType,
+                            status = response.status,
                         )
                     } else {
                         call.respondBytes(
                             bytes = response.body(),
-                            contentType = response.contentType() ?: ContentType.Application.OctetStream,
+                            contentType = contentType ?: ContentType.Application.OctetStream,
+                            status = response.status,
                         )
                     }
                 }
@@ -97,3 +118,8 @@ class LocalHlsProxy(
         socket.localPort
     }
 }
+
+/** radiko 的 medialist 回的是 `application/x-mpegURL`。 */
+private fun ContentType.isHlsPlaylist(): Boolean =
+    contentSubtype.equals("x-mpegurl", ignoreCase = true) ||
+        contentSubtype.equals("vnd.apple.mpegurl", ignoreCase = true)
