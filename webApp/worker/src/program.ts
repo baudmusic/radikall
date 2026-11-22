@@ -113,6 +113,14 @@ export async function buildScheduleResponse(stationId: string): Promise<Schedule
   };
 }
 
+/**
+ * 周节目表里起止时间正好是 ft / to 的那一档（精简过，和节目表里的一样）。回听会话用它确认请求的是一档真实的节目。
+ */
+export async function findScheduledProgram(stationId: string, ft: string, to: string): Promise<ProgramEntry | null> {
+  const program = (await fetchWeeklyPrograms(stationId)).find((item) => item.startAt === ft && item.endAt === to);
+  return program == null ? null : compactScheduleProgram(program);
+}
+
 /** 某段时间里播过的歌（回听时用）。from / to 是东京时间 yyyyMMddHHmmss。 */
 export async function buildSongsResponse(stationId: string, from: string, to: string): Promise<SongsResponse> {
   return { stationId, songs: await fetchSongsBetween(stationId, from, to) };

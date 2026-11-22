@@ -7,6 +7,8 @@ import type {
   ScheduleResponse,
   SongsResponse,
   StationSummary,
+  TimefreeSessionRequest,
+  TimefreeSessionResponse,
 } from "../types";
 
 async function request<T>(input: RequestInfo | URL, init?: RequestInit): Promise<T> {
@@ -65,6 +67,13 @@ export const api = {
   },
   createLiveSession(payload: LiveSessionRequest): Promise<LiveSessionResponse> {
     return request("/api/playback/live-session", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+  /** 回听会话。只接受节目表里能回听的节目，否则 403。 */
+  createTimefreeSession(payload: TimefreeSessionRequest): Promise<TimefreeSessionResponse> {
+    return request("/api/playback/timefree-session", {
       method: "POST",
       body: JSON.stringify(payload),
     });

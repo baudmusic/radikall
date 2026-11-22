@@ -11,6 +11,7 @@ import {
   tokyoCompactTimestamp,
   useNowOnAirPrograms,
 } from "./nowOnAir";
+import { parseTokyoCompactTimestamp } from "./broadcastDay";
 import { NowPlayingPage } from "./nowPlaying/NowPlayingPage";
 import { SchedulePage } from "./schedule/SchedulePage";
 import { StationCard } from "./StationCard";
@@ -33,10 +34,11 @@ import {
   unsupportedPlaybackCopy,
 } from "./installGuide";
 import {
-  attachLiveStream,
+  attachStream,
   buildPlaybackCandidates,
   cleanupAudio,
   playAudioElement,
+  playbackDateMillis,
   UnsupportedPlaybackError,
 } from "./player";
 import type {
@@ -45,6 +47,7 @@ import type {
   NowPlayingResponse,
   PlaybackState,
   ProgramEntry,
+  TimefreeSessionResponse,
   ScheduleResponse,
   StationSummary,
   ThemeMode,
@@ -71,6 +74,7 @@ type SwipeGestureState = {
 const DEFAULT_PLAYBACK_STATE: PlaybackState = {
   currentStation: null,
   currentProgram: null,
+  replay: null,
   isLoading: false,
   isPlaying: false,
   resolvedAreaId: "JP13",
@@ -93,6 +97,11 @@ export default function App() {
   const reconnectRef = useRef<() => void>(() => undefined);
   const reconnectingRef = useRef(false);
   const playbackAttemptRef = useRef(0);
+  // 回听：当前这一档的会话（拖动时只换 seek，不重新认证）、最后播到的位置、ended 事件的处理。
+  const replaySessionRef = useRef<TimefreeSessionResponse | null>(null);
+  const replayPositionRef = useRef(0);
+  const replayRef = useRef<PlaybackState["replay"]>(null);
+  const replayEndedRef = useRef<() => void>(() => undefined);
   const nowPlayingPanelRef = useRef<HTMLElement | null>(null);
   const homeSwipeRef = useRef<SwipeGestureState | null>(null);
   const nowPlayingSwipeRef = useRef<SwipeGestureState | null>(null);
@@ -232,6 +241,30 @@ export default function App() {
   }, [playback.currentStation]);
 
   useEffect(() => {
+    replayRef.current = playback.replay;
+  }, [playback.replay]);
+
+  // 回听时每秒读一次播放器的 PROGRAM-DATE-TIME，算出播到节目里的哪一刻。
+  const replayPlaying = playback.replay != null && playback.isPlaying;
+  useEffect(() => {
+    if (!replayPlaying) {
+      return;
+    }
+    const timerId = window.setInterval(() => {
+      const audio = audioRef.current;
+      const position = audio == null ? null : playbackDateMillis(audio, hlsRef.current);
+      if (position == null) {
+        return;
+      }
+      replayPositionRef.current = position;
+      setPlayback((previous) =>
+        previous.replay == null ? previous : { ...previous, replay: { ...previous.replay, positionMillis: position } },
+      );
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [replayPlaying]);
+
+  useEffect(() => {
     currentAreaRef.current = selectedAreaId;
   }, [selectedAreaId]);
 
@@ -322,17 +355,22 @@ export default function App() {
     const handleError = (): void => {
       reconnectRef.current();
     };
+    const handleEnded = (): void => {
+      replayEndedRef.current();
+    };
 
     audio.addEventListener("playing", handlePlaying);
     audio.addEventListener("pause", handlePause);
     audio.addEventListener("waiting", handleWaiting);
     audio.addEventListener("error", handleError);
+    audio.addEventListener("ended", handleEnded);
 
     return () => {
       audio.removeEventListener("playing", handlePlaying);
       audio.removeEventListener("pause", handlePause);
       audio.removeEventListener("waiting", handleWaiting);
       audio.removeEventListener("error", handleError);
+      audio.removeEventListener("ended", handleEnded);
     };
   }, []);
 
@@ -524,6 +562,60 @@ export default function App() {
       ?? currentAreaRef.current;
   }
 
+  /** 把串流接到 <audio> 上并开始播放。被更新的一次请求取代时返回 false，调用方什么都不用做。 */
+  async function attachAndPlay(
+    audio: HTMLAudioElement,
+    requestId: number,
+    streamUrl: string,
+    fromWindowStart: boolean,
+  ): Promise<boolean> {
+    let attachedPlayer = hlsRef.current;
+    let playbackError: unknown = null;
+
+    for (const candidateUrl of buildPlaybackCandidates(audio, streamUrl)) {
+      try {
+        attachedPlayer = await attachStream(audio, candidateUrl, attachedPlayer, () => {
+          reconnectRef.current();
+        }, { fromWindowStart });
+
+        if (requestId !== playbackAttemptRef.current) {
+          return false;
+        }
+
+        await playAudioElement(audio);
+        playbackError = null;
+        break;
+      } catch (error) {
+        playbackError = error;
+        attachedPlayer = cleanupAudio(audio, attachedPlayer);
+      }
+    }
+
+    if (playbackError != null) {
+      throw playbackError;
+    }
+    hlsRef.current = attachedPlayer;
+    return requestId === playbackAttemptRef.current;
+  }
+
+  /** 播放失败：清掉播放器，显示错误。被新请求打断、浏览器自己中断的错误不算。 */
+  function handlePlaybackFailure(audio: HTMLAudioElement, station: StationSummary, error: unknown): void {
+    if (isIgnorablePlaybackError(error)) {
+      return;
+    }
+    hlsRef.current = cleanupAudio(audio, hlsRef.current);
+    setPlayback((previous) => ({
+      ...previous,
+      currentStation: station,
+      currentProgram: previous.replay == null ? null : previous.currentProgram,
+      isLoading: false,
+      isPlaying: false,
+      error: error instanceof UnsupportedPlaybackError
+        ? unsupportedPlaybackCopy(language)
+        : getErrorMessage(error) || t(language, "playbackFailed"),
+    }));
+  }
+
   async function startPlayback(station: StationSummary): Promise<void> {
     const audio = audioRef.current;
     if (audio == null) {
@@ -532,11 +624,13 @@ export default function App() {
 
     const requestId = ++playbackAttemptRef.current;
     const preferredAreaId = pickPreferredAreaId(station);
+    replaySessionRef.current = null;
 
     setPlayback((previous) => ({
       ...previous,
       currentStation: station,
       currentProgram: previous.currentProgram,
+      replay: null,
       isLoading: true,
       error: null,
     }));
@@ -549,37 +643,7 @@ export default function App() {
       if (requestId !== playbackAttemptRef.current) {
         return;
       }
-
-      let attachedPlayer = hlsRef.current;
-      let playbackError: unknown = null;
-      const candidates = buildPlaybackCandidates(audio, session.streamUrl);
-
-      for (const candidateUrl of candidates) {
-        try {
-          attachedPlayer = await attachLiveStream(audio, candidateUrl, attachedPlayer, () => {
-            reconnectRef.current();
-          });
-
-          if (requestId !== playbackAttemptRef.current) {
-            return;
-          }
-
-          await playAudioElement(audio);
-          playbackError = null;
-          break;
-        } catch (error) {
-          playbackError = error;
-          attachedPlayer = cleanupAudio(audio, attachedPlayer);
-        }
-      }
-
-      if (playbackError != null) {
-        throw playbackError;
-      }
-
-      hlsRef.current = attachedPlayer;
-
-      if (requestId !== playbackAttemptRef.current) {
+      if (!(await attachAndPlay(audio, requestId, session.streamUrl, false))) {
         return;
       }
 
@@ -587,6 +651,7 @@ export default function App() {
       setPlayback({
         currentStation: station,
         currentProgram: session.currentProgram,
+        replay: null,
         isLoading: false,
         isPlaying: true,
         resolvedAreaId: session.resolvedAreaId,
@@ -603,24 +668,99 @@ export default function App() {
             },
       );
     } catch (error) {
-      if (requestId !== playbackAttemptRef.current && isIgnorablePlaybackError(error)) {
-        return;
+      handlePlaybackFailure(audio, station, error);
+    }
+  }
+
+  /**
+   * 回听某一档，从 positionMillis（那一刻的真实时间）开始。
+   * autoPlay 为 false 时只切到回听状态、停在那里不出声（从节目表进来时，要用户自己按播放）。
+   * 同一档已经有会话时，拖动只是让 master 换个 seek，不重新认证；会话快过期或者用旧会话失败时，再建一个新的。
+   */
+  async function startReplay(
+    station: StationSummary,
+    program: ProgramEntry,
+    positionMillis: number,
+    autoPlay: boolean,
+  ): Promise<void> {
+    const audio = audioRef.current;
+    if (audio == null) {
+      return;
+    }
+
+    const requestId = ++playbackAttemptRef.current;
+    replayPositionRef.current = positionMillis;
+    const previousSession = replaySessionRef.current;
+    if (previousSession == null || previousSession.stationId !== station.id || previousSession.program.startAt !== program.startAt) {
+      replaySessionRef.current = null;
+    }
+    if (!autoPlay) {
+      hlsRef.current = cleanupAudio(audio, hlsRef.current);
+    }
+    setPlayback((previous) => ({
+      ...previous,
+      currentStation: station,
+      replay: { program, positionMillis },
+      isLoading: autoPlay,
+      isPlaying: false,
+      error: null,
+    }));
+    if (!autoPlay) {
+      return;
+    }
+
+    const seek = tokyoCompactTimestamp(new Date(positionMillis));
+    const playFrom = (session: TimefreeSessionResponse) =>
+      attachAndPlay(audio, requestId, `${session.streamUrl}?seek=${seek}`, true);
+
+    try {
+      let session = replaySessionRef.current;
+      let played = false;
+      if (session != null && Date.now() < session.expiresAtEpochMillis - 60_000) {
+        try {
+          played = await playFrom(session);
+        } catch (error) {
+          if (isIgnorablePlaybackError(error) || requestId !== playbackAttemptRef.current) {
+            return;
+          }
+          // 旧会话不能用了（token 过期、上游 401 等），下面换一个新会话再试一次。
+          session = null;
+        }
+      } else {
+        session = null;
       }
-      if (isIgnorablePlaybackError(error)) {
+
+      if (session == null) {
+        session = await api.createTimefreeSession({
+          stationId: station.id,
+          preferredAreaId: pickPreferredAreaId(station),
+          ft: program.startAt,
+          to: program.endAt,
+          seek,
+        });
+        if (requestId !== playbackAttemptRef.current) {
+          return;
+        }
+        replaySessionRef.current = session;
+        played = await playFrom(session);
+      }
+      if (!played) {
         return;
       }
 
-      hlsRef.current = cleanupAudio(audio, hlsRef.current);
+      const resolvedAreaId = session.resolvedAreaId;
+      playbackAreaRef.current = resolvedAreaId;
       setPlayback((previous) => ({
         ...previous,
         currentStation: station,
-        currentProgram: null,
+        replay: { program, positionMillis: replayPositionRef.current },
         isLoading: false,
-        isPlaying: false,
-        error: error instanceof UnsupportedPlaybackError
-          ? unsupportedPlaybackCopy(language)
-          : getErrorMessage(error) || t(language, "playbackFailed"),
+        isPlaying: true,
+        resolvedAreaId,
+        error: null,
       }));
+    } catch (error) {
+      handlePlaybackFailure(audio, station, error);
     }
   }
 
@@ -639,7 +779,13 @@ export default function App() {
     }));
 
     try {
-      await startPlayback(station);
+      // 回听断线时从最后播到的位置重建，不跳回直播。
+      const replay = replayRef.current;
+      if (replay != null) {
+        await startReplay(station, replay.program, replayPositionRef.current, true);
+      } else {
+        await startPlayback(station);
+      }
     } finally {
       reconnectingRef.current = false;
     }
@@ -649,14 +795,33 @@ export default function App() {
     void reconnectCurrentStation();
   };
 
+  // 回听播到节目结尾（播放列表出现 ENDLIST、audio 触发 ended）：停在结尾，不自动接下一档。
+  replayEndedRef.current = () => {
+    const replay = replayRef.current;
+    if (replay == null) {
+      return;
+    }
+    replayPositionRef.current = parseTokyoCompactTimestamp(replay.program.endAt) ?? replayPositionRef.current;
+    stopPlayback();
+  };
+
+  /** 停止。回听时等于暂停：先记下播到哪里，继续播放时从这里重建会话。 */
   function stopPlayback(): void {
+    const audio = audioRef.current;
+    if (replayRef.current != null && audio != null && !audio.ended) {
+      const position = playbackDateMillis(audio, hlsRef.current);
+      if (position != null) {
+        replayPositionRef.current = position;
+      }
+    }
     playbackAttemptRef.current += 1;
     reconnectingRef.current = false;
-    if (audioRef.current != null) {
-      hlsRef.current = cleanupAudio(audioRef.current, hlsRef.current);
+    if (audio != null) {
+      hlsRef.current = cleanupAudio(audio, hlsRef.current);
     }
     setPlayback((previous) => ({
       ...previous,
+      replay: previous.replay == null ? null : { ...previous.replay, positionMillis: replayPositionRef.current },
       isLoading: false,
       isPlaying: false,
       error: null,
@@ -692,17 +857,17 @@ export default function App() {
       stopPlayback();
       return;
     }
+    // 回听暂停后继续：从记下的位置重建会话。
+    if (playback.currentStation?.id === station.id && playback.replay != null) {
+      void startReplay(station, playback.replay.program, replayPositionRef.current, true);
+      return;
+    }
     void startPlayback(station);
   }
 
   function togglePlaybackFromBar(): void {
-    if (playback.currentStation == null) {
-      return;
-    }
-    if (playback.isPlaying) {
-      stopPlayback();
-    } else {
-      void startPlayback(playback.currentStation);
+    if (playback.currentStation != null) {
+      togglePlayback(playback.currentStation);
     }
   }
 

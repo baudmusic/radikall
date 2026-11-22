@@ -132,6 +132,31 @@ export interface LiveSessionResponse {
   expiresAtEpochMillis: number;
 }
 
+/**
+ * POST /api/playback/timefree-session：回听（タイムフリー）会话。
+ * ft / to 是节目的起止时间（东京时间 yyyyMMddHHmmss，取自节目表），seek 是从哪个时刻开始播，省略时从 ft 开始。
+ * 只接受节目表里能回听的节目：已经播完、在回听期限内、radiko 没标记不能回听；正在播的节目可以从开头「追着听」。
+ */
+export interface TimefreeSessionRequest {
+  stationId: string;
+  preferredAreaId: string;
+  ft: string;
+  to: string;
+  seek?: string | null;
+}
+
+export interface TimefreeSessionResponse {
+  sessionId: string;
+  stationId: string;
+  resolvedAreaId: string;
+  /** master 播放列表；拖动时在后面加 `?seek=yyyyMMddHHmmss` 重新加载，不用重新认证。 */
+  streamUrl: string;
+  program: ProgramEntry;
+  /** 实际开始的时刻（请求的 seek 夹到节目范围里以后）。 */
+  seek: string;
+  expiresAtEpochMillis: number;
+}
+
 export interface WebSettings {
   language: LanguageCode;
   themeMode: ThemeMode;
@@ -142,9 +167,17 @@ export interface WebSettings {
   drivingModeEnabled: boolean;
 }
 
+/** 正在回听的节目和位置。位置是「播到的那一刻」的时间戳（毫秒），从播放器的 PROGRAM-DATE-TIME 算出来。 */
+export interface ReplayState {
+  program: ProgramEntry;
+  positionMillis: number;
+}
+
 export interface PlaybackState {
   currentStation: StationSummary | null;
   currentProgram: ProgramEntry | null;
+  /** null 是直播；不为 null 时在回听这一档。颜色就是模式：直播蓝色舞台，回听韓紅花。 */
+  replay: ReplayState | null;
   isLoading: boolean;
   isPlaying: boolean;
   resolvedAreaId: string;

@@ -37,11 +37,18 @@ export function buildPlaybackCandidates(
   return [trimmedPrimary];
 }
 
-export async function attachLiveStream(
+/**
+ * 把 HLS 流接到 <audio> 上（直播和回听共用）。
+ *
+ * 回听的播放列表也是一个随真实时间往前滑的短窗口（l=15，约 3 段），播放器会当成直播；
+ * fromWindowStart 为 true 时从窗口开头（也就是请求的 seek 时刻）开始放，而不是默认的离直播点几段。
+ */
+export async function attachStream(
   audio: HTMLAudioElement,
   streamUrl: string,
   currentHls: Hls | null,
   onFatalError: () => void,
+  options: { fromWindowStart?: boolean } = {},
 ): Promise<Hls | null> {
   currentHls?.destroy();
 
@@ -56,6 +63,7 @@ export async function attachLiveStream(
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
+        ...(options.fromWindowStart ? { startPosition: 0 } : {}),
       });
       let settled = false;
       hls.on(Hls.Events.ERROR, (_, data) => {
@@ -83,6 +91,22 @@ export async function attachLiveStream(
   audio.src = streamUrl;
   audio.load();
   return null;
+}
+
+/**
+ * 正在播的那一刻的真实时间（毫秒），来自播放列表里的 EXT-X-PROGRAM-DATE-TIME。回听时用它算节目里的位置。
+ * hls.js 用 playingDate；Safari 原生 HLS 用 getStartDate() + currentTime。拿不到时返回 null。
+ */
+export function playbackDateMillis(audio: HTMLAudioElement, hls: Hls | null): number | null {
+  if (hls != null) {
+    const date = hls.playingDate;
+    return date == null || Number.isNaN(date.getTime()) ? null : date.getTime();
+  }
+  const start = (audio as HTMLAudioElement & { getStartDate?: () => Date }).getStartDate?.();
+  if (start == null || Number.isNaN(start.getTime()) || !Number.isFinite(audio.currentTime)) {
+    return null;
+  }
+  return start.getTime() + audio.currentTime * 1000;
 }
 
 export function playAudioElement(audio: HTMLAudioElement): Promise<void> {
