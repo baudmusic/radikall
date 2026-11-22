@@ -1,5 +1,8 @@
 package com.radiko.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -314,10 +317,8 @@ fun HomeScreen(
                 playerState = playerState,
                 nowPlayingState = nowPlayingState,
                 onDismiss = { nowPlayingViewModel.hide() },
-                onToggleShowAllSongs = { nowPlayingViewModel.toggleShowAllSongs() },
-                onHistoryModeChange = { mode -> nowPlayingViewModel.setHistoryMode(mode) },
-                onSelectDay = { dayIndex -> nowPlayingViewModel.selectDay(dayIndex) },
                 onTogglePlayback = playerViewModel::togglePlayback,
+                onOpenSchedule = { nowPlayingViewModel.showSchedule() },
                 onSelectArea = { areaId ->
                     // 从详情页跳去某个地区浏览：清掉搜索词，让列表直接显示那个地区。
                     playerViewModel.switchArea(areaId)
@@ -325,6 +326,28 @@ fun HomeScreen(
                     nowPlayingViewModel.hide()
                 },
             )
+
+            // 完整节目表叠在播放页上面，从右边滑进来；返回时回到播放页。
+            AnimatedVisibility(
+                visible = nowPlayingState.isVisible && nowPlayingState.isScheduleVisible,
+                enter = slideInHorizontally(initialOffsetX = { it }),
+                exit = slideOutHorizontally(targetOffsetX = { it }),
+            ) {
+                ScheduleScreen(
+                    station = playerState.currentStation,
+                    subtitle = stationSubtitle(
+                        station = playerState.currentStation,
+                        browsingAreaId = playerState.currentAreaId,
+                        playbackAreaId = playerState.playbackAreaId,
+                    ),
+                    programs = nowPlayingState.weeklyPrograms,
+                    scheduleDays = nowPlayingState.scheduleDays,
+                    selectedDayKey = nowPlayingState.selectedDayKey,
+                    isLoading = nowPlayingState.isLoadingSchedule,
+                    onSelectDay = nowPlayingViewModel::selectDay,
+                    onBack = nowPlayingViewModel::hideSchedule,
+                )
+            }
 
             playerState.pendingMobileDataStationId?.let { stationId ->
                 val stationName = StationRegistry.getStation(stationId)?.name ?: stationId

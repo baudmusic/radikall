@@ -1,0 +1,106 @@
+package com.radiko.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.radiko.i18n.appStrings
+import com.radiko.platform.openUrl
+import com.radiko.station.ProgramEntry
+import com.radiko.ui.theme.radikoPalette
+
+/** 关于本节目：简介默认 3 行，超出时可以展开；有节目网站时右边是「节目网站 ↗」。 */
+@Composable
+internal fun AboutProgram(
+    program: ProgramEntry?,
+    modifier: Modifier = Modifier,
+    wide: Boolean = false,
+) {
+    val strings = appStrings()
+    val palette = radikoPalette()
+    val about = remember(program) { programAboutText(program) }
+    var expanded by remember(program?.stationId, program?.startAt) { mutableStateOf(false) }
+    var overflows by remember(about) { mutableStateOf(false) }
+    val url = program?.url?.takeIf { it.isNotBlank() }
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(strings.aboutProgramTitle, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink)
+        Text(
+            text = about.ifBlank { strings.noProgramDetails },
+            style = playerTextStyle(14, lineHeight = 1.8f),
+            color = if (about.isBlank()) palette.ink2 else palette.ink,
+            maxLines = if (expanded) Int.MAX_VALUE else 3,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { layout -> if (!expanded) overflows = layout.hasVisualOverflow },
+            modifier = Modifier.padding(top = if (wide) 8.dp else 10.dp),
+        )
+        if (overflows || expanded || url != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = if (wide) Arrangement.spacedBy(20.dp) else Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (overflows || expanded) {
+                    TextAction(
+                        text = if (expanded) strings.collapse else strings.readMore,
+                        height = if (wide) 40.dp else 44.dp,
+                        onClick = { expanded = !expanded },
+                    )
+                } else {
+                    Spacer(Modifier)
+                }
+                url?.let {
+                    TextAction(
+                        text = strings.programWebsite,
+                        icon = PlayerIcons.ExternalLink,
+                        height = if (wide) 40.dp else 44.dp,
+                        onClick = { openUrl(it) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 页面里蓝色（info）的文字按钮：「展开全文」「节目网站 ↗」「完整节目表 ›」。 */
+@Composable
+internal fun TextAction(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    height: Dp = 44.dp,
+    textSize: Int = 14,
+) {
+    val color = radikoPalette().info
+    Row(
+        modifier = modifier
+            .height(height)
+            .clickable(role = Role.Button, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(text, style = playerTextStyle(textSize, FontWeight.Medium), color = color)
+        icon?.let { Icon(it, contentDescription = null, tint = color, modifier = Modifier.size(16.dp)) }
+    }
+}

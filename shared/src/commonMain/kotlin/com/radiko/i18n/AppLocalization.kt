@@ -294,6 +294,157 @@ class AppStrings internal constructor(
         "이 날짜의 편성표가 없습니다.",
     )
 
+    // ---- 播放页（直播 / 回听）
+    val collapsePlayer: String get() = text("收起播放页", "收起播放頁", "Close player", "プレーヤーを閉じる", "플레이어 닫기")
+    val liveLabel: String get() = text("直播", "直播", "Live", "ライブ", "라이브")
+    val replayLabel: String get() = text("回听", "回聽", "Replay", "タイムフリー", "다시 듣기")
+    val backToLive: String get() = text("回到直播", "回到直播", "Back to live", "ライブに戻る", "라이브로 돌아가기")
+    val programProgress: String get() = text("节目进度", "節目進度", "Program progress", "番組の進行", "프로그램 진행")
+    val rewind15: String get() = text("后退 15 秒", "後退 15 秒", "Back 15 seconds", "15 秒戻る", "15초 뒤로")
+    val forward30: String get() = text("前进 30 秒", "前進 30 秒", "Forward 30 seconds", "30 秒進む", "30초 앞으로")
+
+    /** 「还剩 22 分钟」「还剩 1 小时 5 分钟」。 */
+    fun timeLeft(minutes: Long): String {
+        val h = minutes / 60
+        val m = minutes % 60
+        return when {
+            h == 0L -> text("还剩 $m 分钟", "還剩 $m 分鐘", "$m min left", "残り $m 分", "${m}분 남음")
+            m == 0L -> text("还剩 $h 小时", "還剩 $h 小時", "$h h left", "残り $h 時間", "${h}시간 남음")
+            else -> text("还剩 $h 小时 $m 分钟", "還剩 $h 小時 $m 分鐘", "$h h $m min left", "残り $h 時間 $m 分", "${h}시간 ${m}분 남음")
+        }
+    }
+
+    /** 「22 分钟后开始」「4 小时 22 分钟后开始」。 */
+    fun startsIn(minutes: Long): String {
+        val h = minutes / 60
+        val m = minutes % 60
+        return when {
+            h == 0L -> text("$m 分钟后开始", "$m 分鐘後開始", "Starts in $m min", "$m 分後に開始", "${m}분 후 시작")
+            m == 0L -> text("$h 小时后开始", "$h 小時後開始", "Starts in $h h", "$h 時間後に開始", "${h}시간 후 시작")
+            else -> text("$h 小时 $m 分钟后开始", "$h 小時 $m 分鐘後開始", "Starts in $h h $m min", "$h 時間 $m 分後に開始", "${h}시간 ${m}분 후 시작")
+        }
+    }
+
+    /** 歌曲接口只给开始时间：最近一首写成「14:34 播出」。 */
+    fun songAiredAt(time: String): String = text("$time 播出", "$time 播出", "aired $time", "$time オンエア", "$time 방송")
+
+    /** 歌曲接口只给开始时间：「14:14 起」。 */
+    fun songFrom(time: String): String = text("$time 起", "$time 起", "from $time", "$time〜", "${time}부터")
+    fun playFromSong(time: String): String =
+        text("从 $time 这首开始听", "從 $time 這首開始聽", "Play from the $time song", "$time の曲から聴く", "$time 곡부터 듣기")
+
+    val aboutProgramTitle: String get() = text("关于本节目", "關於本節目", "About this program", "この番組について", "프로그램 소개")
+    val readMore: String get() = text("展开全文", "展開全文", "Read more", "続きを読む", "더 보기")
+    val programWebsite: String get() = text("节目网站", "節目網站", "Program website", "番組サイト", "프로그램 사이트")
+    val broadcastLogTitle: String get() = text("播出日志", "播出日誌", "On-air log", "オンエアログ", "방송 기록")
+
+    /** 「9 首歌」。 */
+    fun songCount(count: Int): String = text("$count 首歌", "$count 首歌", if (count == 1) "1 song" else "$count songs", "$count 曲", "${count}곡")
+
+    /** 播放页底部的入口：「完整节目表 · 今天共 18 个节目」。 */
+    fun fullScheduleEntry(todayCount: Int): String = if (todayCount > 0) {
+        text(
+            "完整节目表 · 今天共 $todayCount 个节目",
+            "完整節目表 · 今天共 $todayCount 個節目",
+            "Full schedule · $todayCount programs today",
+            "番組表 · 今日は $todayCount 番組",
+            "전체 편성표 · 오늘 ${todayCount}개 프로그램",
+        )
+    } else {
+        text("完整节目表", "完整節目表", "Full schedule", "番組表", "전체 편성표")
+    }
+
+    // ---- 可收听地区
+    val serviceAreaTitle: String get() = text("可收听地区", "可收聽地區", "Listening area", "聴取可能エリア", "청취 가능 지역")
+    val areasListenable: String get() = text("个地区可收听", "個地區可收聽", "prefectures", "都道府県で聴取可能", "개 지역에서 청취 가능")
+    val areasNationwide: String get() = text(
+        "个都道府县，全国可收听",
+        "個都道府縣，全國可收聽",
+        "prefectures — all of Japan",
+        "都道府県、全国で聴取可能",
+        "개 도도부현, 전국 청취 가능",
+    )
+    val mapLegendCurrent: String get() = text("当前", "目前", "Current", "現在", "현재")
+    val mapLegendAvailable: String get() = text("可收听", "可收聽", "Available", "聴取可", "청취 가능")
+    val mapLegendUnavailable: String get() = text("收不到", "收不到", "Not available", "エリア外", "청취 불가")
+    val nationwideAreaHint: String get() = text(
+        "全国都能收听，点「全国」打开全国电台总表",
+        "全國都能收聽，點「全國」打開全國電台總表",
+        "Available everywhere. Tap “All Japan” to browse every station.",
+        "全国で聴けます。「全国」で全国の放送局一覧を開きます",
+        "전국에서 들을 수 있습니다. ‘전국’을 누르면 전체 방송국 목록이 열립니다",
+    )
+    val mapFootnote: String get() = text(
+        "地图只用来看覆盖范围；点按钮切换到那个地区浏览电台。",
+        "地圖只用來看覆蓋範圍；點按鈕切換到那個地區瀏覽電台。",
+        "The map shows coverage only. Tap a button to browse stations in that area.",
+        "地図は聴取範囲の目安です。ボタンでその地域の放送局一覧に切り替えます。",
+        "지도는 청취 범위만 보여 줍니다. 버튼을 누르면 그 지역의 방송국을 봅니다.",
+    )
+    val okinawaInsetLabel: String get() = text("冲绳", "沖繩", "Okinawa", "沖縄", "오키나와")
+    fun serviceAreaMapDescription(areaNames: List<String>): String {
+        val names = areaNames.joinToString(if (language == AppLanguage.ENGLISH) ", " else "、")
+        return text("可收听地区地图：$names", "可收聽地區地圖：$names", "Listening area map: $names", "聴取可能エリアの地図：$names", "청취 가능 지역 지도: $names")
+    }
+
+    // ---- 完整节目表
+    val scheduleTitle: String get() = text("节目表", "節目表", "Schedule", "番組表", "편성표")
+    val backToPlayer: String get() = text("返回播放页", "返回播放頁", "Back to player", "プレーヤーに戻る", "플레이어로 돌아가기")
+    val jumpToNow: String get() = text("回到现在", "回到現在", "Now", "現在へ", "지금으로")
+    val todayLabel: String get() = text("今天", "今天", "Today", "今日", "오늘")
+    val scheduleDateTabs: String get() = text("日期", "日期", "Dates", "日付", "날짜")
+    val dayPartMorning: String get() = text("早上", "早上", "Morning", "朝", "아침")
+    val dayPartDaytime: String get() = text("白天", "白天", "Daytime", "昼", "낮")
+    val dayPartEvening: String get() = text("晚上", "晚上", "Evening", "夜", "저녁")
+    val dayPartLateNight: String get() = text("深夜", "深夜", "Late night", "深夜", "심야")
+    val lateNightNote: String get() = text("即次日凌晨 0–5 点", "即次日凌晨 0–5 點", "0–5 a.m. the next day", "翌日 0〜5 時", "다음 날 0~5시")
+    val offAir: String get() = text("停播", "停播", "Off air", "放送休止", "방송 휴지")
+    val replayAvailable: String get() = text("可回听", "可回聽", "Replay available", "タイムフリーで聴ける", "다시 듣기 가능")
+    val replayUnavailable: String get() = text("不可回听", "不可回聽", "No replay", "タイムフリー対象外", "다시 듣기 불가")
+    val replayUnavailableLegend: String get() = text(
+        "不可回听（radiko 标记）",
+        "不可回聽（radiko 標記）",
+        "No replay (marked by radiko)",
+        "タイムフリー対象外（radiko の指定）",
+        "다시 듣기 불가 (radiko 지정)",
+    )
+    val onAirNow: String get() = text("正在播", "正在播", "On air", "放送中", "방송 중")
+    val upcomingLegend: String get() = text("未播出", "未播出", "Upcoming", "放送前", "방송 전")
+    fun onAirTimeLeft(minutes: Long): String = "$onAirNow · ${timeLeft(minutes)}"
+    val oldestReplayDayHint: String get() = text(
+        "这是还能回听的最早一天，明天 05:00 以后就过期了",
+        "這是還能回聽的最早一天，明天 05:00 以後就過期了",
+        "This is the oldest day you can still replay. It expires after 05:00 tomorrow.",
+        "タイムフリーで聴ける最も古い日です。明日 05:00 に期限が切れます",
+        "다시 들을 수 있는 가장 오래된 날입니다. 내일 05:00 이후 만료됩니다",
+    )
+    fun oldestReplayDayExpires(date: String): String = text(
+        "最早的 $date 明天 05:00 后过期",
+        "最早的 $date 明天 05:00 後過期",
+        "$date expires after 05:00 tomorrow",
+        "最も古い $date は明日 05:00 に期限切れ",
+        "가장 오래된 날($date)은 내일 05:00 이후 만료",
+    )
+    val pastWeekAndToday: String get() = text("过去 7 天和今天", "過去 7 天和今天", "past 7 days and today", "過去 7 日間と今日", "지난 7일과 오늘")
+    val earlierDays: String get() = text("更早", "更早", "Earlier", "前へ", "이전")
+    val laterDays: String get() = text("之后几天", "之後幾天", "Later", "次へ", "이후")
+    val programDetailLabel: String get() = text("节目详情", "節目詳情", "Program details", "番組詳細", "프로그램 정보")
+    val closeDetail: String get() = text("关闭详情", "關閉詳情", "Close details", "詳細を閉じる", "정보 닫기")
+
+    /** 「11/22 周日」。 */
+    fun monthDayWeekday(month: Int, day: Int, dayOfWeek: DayOfWeek): String = when (language) {
+        AppLanguage.ENGLISH -> "${weekdayShort(dayOfWeek)} $month/$day"
+        AppLanguage.JAPANESE -> "$month/$day(${weekdayShort(dayOfWeek)})"
+        AppLanguage.KOREAN -> "$month/$day (${weekdayShort(dayOfWeek)})"
+        else -> "$month/$day ${weekdayShort(dayOfWeek)}"
+    }
+
+    /** 「今天 11/22 周日」。 */
+    fun todayWithDate(month: Int, day: Int, dayOfWeek: DayOfWeek): String = when (language) {
+        AppLanguage.ENGLISH -> "Today · ${monthDayWeekday(month, day, dayOfWeek)}"
+        else -> "$todayLabel ${monthDayWeekday(month, day, dayOfWeek)}"
+    }
+
     val rememberLastArea: String get() = text("记忆上次地区", "記住上次地區", "Remember last area", "前回の地域を使う", "지난 지역 기억")
     val fixedArea: String get() = text("固定地区", "固定地區", "Fixed area", "固定の地域", "고정 지역")
     val startupAreaTitle: String get() = text("启动时默认加载区", "啟動時預設載入區", "Startup area", "起動時の地域", "시작 시 지역")

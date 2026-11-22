@@ -39,6 +39,8 @@ data class NowPlayingState(
     val isLoadingSchedule: Boolean = false,
     val showAllSongs: Boolean = false,
     val historyMode: OnAirHistoryMode = OnAirHistoryMode.CURRENT_PROGRAM,
+    /** 完整节目表页是否打开。它叠在播放页上面，关掉后回到播放页。 */
+    val isScheduleVisible: Boolean = false,
 ) {
     val selectedDayIndex: Int
         get() = scheduleDays.indexOf(selectedDayKey).coerceAtLeast(0)
@@ -88,8 +90,20 @@ class NowPlayingViewModel(
                 isVisible = false,
                 isLoadingSongs = false,
                 isLoadingSchedule = false,
+                isScheduleVisible = false,
             )
         }
+    }
+
+    /** 从播放页打开完整节目表，默认显示今天（清掉之前手动选的日期）。 */
+    fun showSchedule() {
+        pinnedDayKey = null
+        _state.update { current -> current.withSchedule(current.weeklyPrograms).copy(isScheduleVisible = true) }
+    }
+
+    /** 关掉完整节目表，回到播放页。 */
+    fun hideSchedule() {
+        _state.update { it.copy(isScheduleVisible = false) }
     }
 
     fun toggleShowAllSongs() {
