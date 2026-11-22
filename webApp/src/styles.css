@@ -160,8 +160,10 @@ a {
   margin: 0 auto;
 }
 
+/* 页面铺满到屏幕最顶上（viewport-fit=cover + 半透明状态栏），顶部要让出状态栏 / 刘海 / 灵动岛：
+   iPhone 竖屏时不让出的话，Logo、设置和地区按钮会压在状态栏底下，看不清也点不到。没有刘海时这个值是 0。 */
 .home-header {
-  padding: 24px 0 18px;
+  padding: calc(24px + env(safe-area-inset-top)) 0 18px;
 }
 
 .brand-row {
@@ -905,7 +907,7 @@ a {
 .settings-panel {
   background: var(--page);
   color: var(--ink);
-  padding: 24px 24px 120px;
+  padding: calc(24px + env(safe-area-inset-top)) 24px 120px;
   opacity: 0;
   transform: translateX(40px);
   transition:
@@ -1179,7 +1181,7 @@ a {
 .now-playing-panel {
   background: var(--stage);
   color: var(--on-stage);
-  padding: 12px 24px 120px;
+  padding: calc(12px + env(safe-area-inset-top)) 24px 120px;
   overflow-x: hidden;
   transform: translateY(calc(100% + var(--sheet-drag-offset, 0px)));
   transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);

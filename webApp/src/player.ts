@@ -10,6 +10,17 @@ export function supportsNativeHls(audio: HTMLAudioElement): boolean {
   return audio.canPlayType("application/vnd.apple.mpegurl") !== "";
 }
 
+/**
+ * Apple 设备（iPhone / iPad / Mac 上的 Safari，以及 iOS 上的所有浏览器——它们都是 WebKit）优先用系统自带的 HLS。
+ *
+ * iOS 17.1 起 Safari 也有了 hls.js 依赖的 MediaSource，于是 hls.js 会被选中；但它在 iOS 上播 radiko 的
+ * HE-AAC 时会丢掉高频（听感明显发闷），系统原生 HLS 没这个问题，锁屏和后台播放也更稳。
+ * 其他浏览器（安卓、Windows 上的 Chrome / Edge / Firefox 等）照旧用 hls.js。
+ */
+export function prefersNativeHls(audio: HTMLAudioElement): boolean {
+  return navigator.vendor.startsWith("Apple") && supportsNativeHls(audio);
+}
+
 export function buildPlaybackCandidates(
   audio: HTMLAudioElement,
   primaryUrl: string,
@@ -40,7 +51,7 @@ export async function attachLiveStream(
     return null;
   }
 
-  if (Hls.isSupported()) {
+  if (!prefersNativeHls(audio) && Hls.isSupported()) {
     return new Promise<Hls>((resolve, reject) => {
       const hls = new Hls({
         enableWorker: true,
@@ -67,12 +78,8 @@ export async function attachLiveStream(
     });
   }
 
-  if (supportsNativeHls(audio)) {
-    audio.src = streamUrl;
-    audio.load();
-    return null;
-  }
-
+  // 系统原生 HLS（Apple 设备优先走这里；其他浏览器只在不支持 hls.js 时才会到这）。
+  // 播放出错时 <audio> 会触发 error 事件，App 那边监听着并自动重连。
   audio.src = streamUrl;
   audio.load();
   return null;
