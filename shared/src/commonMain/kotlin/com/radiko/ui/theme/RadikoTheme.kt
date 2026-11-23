@@ -106,13 +106,16 @@ private fun mix(top: Color, fraction: Float, base: Color): Color = Color(
 )
 
 object RadikoPalettes {
-    /** 浅色：胡粉的白底，瑠璃做轻的细线和淡底，强色留给韓紅花和蓝色舞台。 */
+    /**
+     * 浅色：胡粉的白底，瑠璃做轻的细线，强色留给韓紅花和蓝色舞台。
+     * 下沉一层（搜索框、设置里的选项块）用墨叠出来的暖灰：冷的淡蓝衬在偏暖的胡粉上发脏。
+     */
     val Light = RadikoPalette(
         isDark = false,
         page = NipponColors.Gofun,
         surface = NipponColors.Gofun,
-        surfaceSunken = mix(NipponColors.Ruri, 0.05f, NipponColors.Gofun),
-        panel = mix(NipponColors.Ruri, 0.05f, NipponColors.Gofun),
+        surfaceSunken = mix(NipponColors.Sumi, 0.05f, NipponColors.Gofun),
+        panel = mix(NipponColors.Sumi, 0.05f, NipponColors.Gofun),
         line = NipponColors.Ruri.copy(alpha = 0.15f),
         lineStrong = NipponColors.Ruri.copy(alpha = 0.30f),
         lineHover = NipponColors.Ruri.copy(alpha = 0.62f),
@@ -272,6 +275,8 @@ fun RadikoTheme(
         AppThemeMode.LIGHT -> false
         AppThemeMode.DARK -> true
     }
+    // Noto Sans JP，界面文案里它缺的简体字已经从 Noto Sans SC 按同样的字重补进这三个文件（tools/merge_noto_sans_sc.py），
+    // 简体字不再退回系统字体、忽粗忽细。许可见 licenses/OFL-Noto-Sans.txt。
     val notoSansJP = FontFamily(
         Font(Res.font.noto_sans_jp_regular, FontWeight.Normal),
         Font(Res.font.noto_sans_jp_medium, FontWeight.Medium),

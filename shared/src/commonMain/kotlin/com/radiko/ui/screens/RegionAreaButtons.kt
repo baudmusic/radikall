@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -37,6 +39,9 @@ import com.radiko.ui.theme.radikoPalette
 /**
  * 「可收听地区」整块：标题、地图（左上角叠着数量和图例）、按地方分组的按钮、说明。
  * 当前地区优先用正在浏览的地区，不在这个台的范围里时用实际认证的地区。
+ *
+ * @param sideBySide 宽屏方案 C 里放在日志下面：上面一条细线，左边地图（340 宽），
+ * 右边标题、数量和图例、按钮、说明，整块横着排。
  */
 @Composable
 internal fun ServiceAreaSection(
@@ -46,6 +51,7 @@ internal fun ServiceAreaSection(
     onSelectArea: (String) -> Unit,
     modifier: Modifier = Modifier,
     wide: Boolean = false,
+    sideBySide: Boolean = false,
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
@@ -53,22 +59,54 @@ internal fun ServiceAreaSection(
     val areaIds = StationCatalog.sortedAreaIds(station)
     val currentAreaId = browsingAreaId.takeIf { it in station.areaIds } ?: playbackAreaId?.takeIf { it in station.areaIds }
 
+    val map: @Composable () -> Unit = {
+        ServiceAreaMap(
+            availableAreaIds = station.areaIds.toSet(),
+            currentAreaId = currentAreaId,
+            okinawaLabel = strings.okinawaInsetLabel,
+            contentDescription = strings.serviceAreaMapDescription(
+                if (nationwide) listOf(strings.allAreas) else areaIds.map(strings::areaLabel),
+            ),
+        )
+    }
+    val count = if (nationwide) PrefectureData.allPrefectures.size else areaIds.size
+    val countText = if (nationwide) strings.areasNationwide else strings.areasListenable
+
+    if (sideBySide) {
+        Column(modifier = modifier.fillMaxWidth()) {
+            HorizontalDivider(thickness = 1.dp, color = palette.line)
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(32.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Box(modifier = Modifier.width(340.dp)) { map() }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(strings.serviceAreaTitle, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink)
+                    MapOverlay(count = count, countText = countText, wide = wide, modifier = Modifier.padding(top = 12.dp))
+                    RegionAreaButtons(
+                        station = station,
+                        currentAreaId = currentAreaId ?: browsingAreaId,
+                        onSelectArea = onSelectArea,
+                        wide = wide,
+                    )
+                    Text(
+                        text = strings.mapFootnote,
+                        style = playerTextStyle(12),
+                        color = palette.ink2,
+                        modifier = Modifier.padding(top = 12.dp),
+                    )
+                }
+            }
+        }
+        return
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
         Text(strings.serviceAreaTitle, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink)
         Box(modifier = Modifier.fillMaxWidth().padding(top = if (wide) 12.dp else 14.dp)) {
-            ServiceAreaMap(
-                availableAreaIds = station.areaIds.toSet(),
-                currentAreaId = currentAreaId,
-                okinawaLabel = strings.okinawaInsetLabel,
-                contentDescription = strings.serviceAreaMapDescription(
-                    if (nationwide) listOf(strings.allAreas) else areaIds.map(strings::areaLabel),
-                ),
-            )
-            MapOverlay(
-                count = if (nationwide) PrefectureData.allPrefectures.size else areaIds.size,
-                countText = if (nationwide) strings.areasNationwide else strings.areasListenable,
-                wide = wide,
-            )
+            map()
+            MapOverlay(count = count, countText = countText, wide = wide, modifier = Modifier.fillMaxWidth(0.62f))
         }
         RegionAreaButtons(
             station = station,
@@ -85,13 +123,13 @@ internal fun ServiceAreaSection(
     }
 }
 
-/** 地图左上角：「7 个地区可收听」和三种颜色的图例。 */
+/** 「7 个地区可收听」和三种颜色的图例：平时叠在地图左上角，方案 C 里放在地图右边。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MapOverlay(count: Int, countText: String, wide: Boolean) {
+private fun MapOverlay(count: Int, countText: String, wide: Boolean, modifier: Modifier = Modifier) {
     val strings = appStrings()
     val palette = radikoPalette()
-    Column(modifier = Modifier.fillMaxWidth(0.62f)) {
+    Column(modifier = modifier) {
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(count.toString(), style = playerTextStyle(if (wide) 26 else 30, FontWeight.SemiBold, lineHeight = 1f), color = palette.ink)
             Text(countText, style = playerTextStyle(if (wide) 12 else 13), color = palette.ink2)

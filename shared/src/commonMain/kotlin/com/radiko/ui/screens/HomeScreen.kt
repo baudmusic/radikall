@@ -6,6 +6,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -140,7 +142,9 @@ fun HomeScreen(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            // 桌面宽屏（驾驶模式除外）：海报卡片，搜索框挪到「东京 · 15 个电台」右边。
+            val wideHome = maxWidth >= WideLayoutBreakpoint && !drivingModeEnabled
             Column(modifier = Modifier.fillMaxSize()) {
                 Column(
                     modifier = Modifier
@@ -184,7 +188,32 @@ fun HomeScreen(
                         }
                     }
 
-                    if (!drivingModeEnabled) {
+                    if (wideHome) {
+                        // 桌面宽屏：「东京 · 15 个电台」，搜索框放在这一行的右边，不再横贯整屏。
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = strings.areaLabel(playerState.currentAreaId),
+                                style = playerTextStyle(17, FontWeight.SemiBold),
+                                color = radikoPalette().ink,
+                            )
+                            Text(
+                                text = strings.stationCount(stationState.sections.sumOf { it.stations.size }),
+                                style = playerTextStyle(13),
+                                color = radikoPalette().ink2,
+                                modifier = Modifier.weight(1f),
+                            )
+                            StationSearchField(
+                                query = stationState.searchQuery,
+                                onQueryChange = stationListViewModel::updateSearchQuery,
+                                placeholder = strings.searchStationsPlaceholder,
+                                modifier = Modifier.width(340.dp),
+                            )
+                        }
+                    } else if (!drivingModeEnabled) {
                         OutlinedTextField(
                             modifier = Modifier.fillMaxWidth(),
                             value = stationState.searchQuery,
@@ -249,10 +278,17 @@ fun HomeScreen(
                                     },
                                 ),
                             state = stationGridState,
-                            columns = GridCells.Adaptive(minSize = if (drivingModeEnabled) 340.dp else 300.dp),
+                            // 桌面宽屏是海报卡片（每列至少 240，窗口越宽列数越多）；手机和驾驶模式是横向卡片。
+                            columns = GridCells.Adaptive(
+                                minSize = when {
+                                    wideHome -> 240.dp
+                                    drivingModeEnabled -> 340.dp
+                                    else -> 300.dp
+                                },
+                            ),
                             contentPadding = PaddingValues(if (drivingModeEnabled) 28.dp else 24.dp),
-                            horizontalArrangement = Arrangement.spacedBy(if (drivingModeEnabled) 18.dp else 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(if (drivingModeEnabled) 18.dp else 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (wideHome) 16.dp else if (drivingModeEnabled) 18.dp else 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (wideHome) 16.dp else if (drivingModeEnabled) 18.dp else 14.dp),
                         ) {
                             stationState.sections.forEachIndexed { sectionIndex, section ->
                                 strings.stationSectionTitle(section)?.let { title ->
@@ -271,26 +307,43 @@ fun HomeScreen(
                                 // 每个电台在所有分组里只出现一次，所以台号可以直接当 key。
                                 items(section.stations, key = { it.id }, contentType = { "station" }) { station ->
                                     val program = nowPrograms[station.id].programAt(clockNow)
-                                    StationCard(
-                                        station = station,
-                                        isActive = playerState.currentStation?.id == station.id,
-                                        onClick = { playerViewModel.playStation(station.id) },
-                                        program = program,
-                                        isPlaying = playerState.isPlaying && playerState.currentStation?.id == station.id,
-                                        programState = when {
-                                            program != null -> StationProgramState.READY
-                                            station.id in settledStationIds -> StationProgramState.UNAVAILABLE
-                                            else -> StationProgramState.LOADING
-                                        },
-                                        progress = program?.progressAt(clockNow) ?: 0f,
-                                        endLabel = program?.let { strings.untilTime(it.endAt) },
-                                        emphasized = drivingModeEnabled,
-                                        areaLabel = if (section.showsCoverage) {
-                                            strings.coverageLabel(StationCatalog.coverage(station))
-                                        } else {
-                                            null
-                                        },
-                                    )
+                                    val isActive = playerState.currentStation?.id == station.id
+                                    val programState = when {
+                                        program != null -> StationProgramState.READY
+                                        station.id in settledStationIds -> StationProgramState.UNAVAILABLE
+                                        else -> StationProgramState.LOADING
+                                    }
+                                    val areaLabel = if (section.showsCoverage) {
+                                        strings.coverageLabel(StationCatalog.coverage(station))
+                                    } else {
+                                        null
+                                    }
+                                    if (wideHome) {
+                                        StationTile(
+                                            station = station,
+                                            isActive = isActive,
+                                            onClick = { playerViewModel.playStation(station.id) },
+                                            program = program,
+                                            isPlaying = playerState.isPlaying && isActive,
+                                            programState = programState,
+                                            progress = program?.progressAt(clockNow) ?: 0f,
+                                            endLabel = program?.let { strings.untilTime(it.endAt) },
+                                            areaLabel = areaLabel,
+                                        )
+                                    } else {
+                                        StationCard(
+                                            station = station,
+                                            isActive = isActive,
+                                            onClick = { playerViewModel.playStation(station.id) },
+                                            program = program,
+                                            isPlaying = playerState.isPlaying && isActive,
+                                            programState = programState,
+                                            progress = program?.progressAt(clockNow) ?: 0f,
+                                            endLabel = program?.let { strings.untilTime(it.endAt) },
+                                            emphasized = drivingModeEnabled,
+                                            areaLabel = areaLabel,
+                                        )
+                                    }
                                 }
                             }
                         }

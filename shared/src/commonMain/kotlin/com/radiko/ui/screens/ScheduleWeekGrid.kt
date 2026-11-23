@@ -58,9 +58,17 @@ import com.radiko.station.ProgramEntry
 import com.radiko.ui.theme.radikoPalette
 import kotlinx.datetime.Instant
 
-/** 周视图里 1 分钟画多高：一小时 60dp，一个播出日 05:00–29:00 一共 1440dp。 */
-private val MinuteHeight = 1.dp
-private val TimeAxisWidth = 56.dp
+/**
+ * 周视图里 1 分钟画多高：一小时 120dp，一个播出日 05:00–29:00 一共 2880dp（在格子里上下滚动）。
+ * 草案里的 1dp / 分钟只够画 J-WAVE 那种一档一小时的电台；TOKYO FM 之类 10 分钟、30 分钟的节目很多，
+ * 那样画出来只剩一条条看不清的细缝。
+ */
+private const val MINUTE_DP = 2f
+private val MinuteHeight = MINUTE_DP.dp
+internal val TimeAxisWidth = 56.dp
+
+/** 一列至少这么宽才放得下标题；窗口不够宽时少显示几天，用左右箭头翻。 */
+internal val MinDayColumnWidth = 104.dp
 
 /** 图例：四种方块，右边是最早那天的过期提醒（回听开关打开后才显示）。 */
 @OptIn(ExperimentalLayoutApi::class)
@@ -162,7 +170,8 @@ internal fun WeekGrid(
         ?: 0
 
     LaunchedEffect(jumpRequest) {
-        val target = with(density) { (MinuteHeight * (nowMinute - 120).coerceAtLeast(0)).roundToPx() }
+        // 「现在」放在可见区域靠上的地方，前面还能看到一个小时。
+        val target = with(density) { (MinuteHeight * (nowMinute - 60).coerceAtLeast(0)).roundToPx() }
         scroll.scrollTo(target)
     }
 
@@ -281,6 +290,14 @@ private fun DayColumn(
                 var y = 0f
                 while (y < size.height) {
                     drawLine(line, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+                    // 半点画一条淡淡的虚线，短节目多的时候好对时间。
+                    drawLine(
+                        line.copy(alpha = line.alpha * 0.5f),
+                        Offset(0f, y + hour / 2f),
+                        Offset(size.width, y + hour / 2f),
+                        strokeWidth = 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())),
+                    )
                     y += hour
                 }
             },
@@ -324,10 +341,13 @@ private fun WeekBlockView(
     val palette = radikoPalette()
     val program = block.program
     val offAir = program.isOffAir()
-    val height = (block.durationMinutes - 2).coerceAtLeast(6)
-    val tiny = height < 34
-    val showPerformer = !tiny && height >= 80 && !program.performer.isNullOrBlank()
-    val lines = ((height - 8 - 15 - if (showPerformer) 16 else 0) / 16).coerceIn(1, 4)
+    // 方块高度（dp）：节目时长 × 每分钟的高度，上下各留 1dp 缝。
+    val height = (block.durationMinutes * MINUTE_DP - 2f).coerceAtLeast(4f)
+    // 太矮（不到 8 分钟左右）的方块放不下一行字，只画色块；点它在右边看详情。
+    val bare = height < 16f
+    val tiny = !bare && height < 40f
+    val showPerformer = !bare && !tiny && height >= 96f && !program.performer.isNullOrBlank()
+    val lines = ((height - 8f - 15f - if (showPerformer) 16f else 0f) / 17f).toInt().coerceIn(1, 5)
     val blocked = status == ProgramStatus.NotReplayable
     // 字色三档：正在播 / 未播出最深，可回听浅一级，不可回听（和停播）最浅。
     val titleColor = when {
@@ -352,7 +372,7 @@ private fun WeekBlockView(
             .padding(horizontal = 3.dp)
             .fillMaxWidth()
             .offset(y = MinuteHeight * block.startMinute)
-            .height(MinuteHeight * height)
+            .height(height.dp)
             .clip(shape)
             .background(background)
             .then(
@@ -367,9 +387,11 @@ private fun WeekBlockView(
             )
             .then(if (clickable) Modifier.clickable(role = Role.Button) { onClick(program, status) } else Modifier)
             .semantics { this.selected = selected }
-            .padding(if (tiny) PaddingValues(horizontal = 6.dp) else PaddingValues(horizontal = 7.dp, vertical = 4.dp)),
+            .padding(if (tiny || bare) PaddingValues(horizontal = 6.dp) else PaddingValues(horizontal = 7.dp, vertical = 4.dp)),
     ) {
-        if (tiny) {
+        if (bare) {
+            // 只有色块。
+        } else if (tiny) {
             Text(
                 text = buildAnnotatedString {
                     withStyle(SpanStyle(color = timeColor)) { append(time) }

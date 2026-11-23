@@ -61,29 +61,43 @@ fun AreaSelector(
     modifier: Modifier = Modifier,
     /** 在菜单顶部提供「全国」（[ALL_AREAS_ID]）。只用于浏览，设置里选固定地区时不提供。 */
     includeAllAreas: Boolean = false,
+    /** 设置页里的样子：和其他下拉框一样的细边框方块，不是红色胶囊。 */
+    outlined: Boolean = false,
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
     var expanded by remember { mutableStateOf(false) }
-    val pillShape = RoundedCornerShape(999.dp)
+    val pillShape = if (outlined) RoundedCornerShape(8.dp) else RoundedCornerShape(999.dp)
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
     val isHovered = PlatformEnvironment.supportsPointerHover && hovered
 
     val scale by animateFloatAsState(
-        targetValue = if (isHovered) 1.02f else 1f,
+        targetValue = if (isHovered && !outlined) 1.02f else 1f,
         label = "area_selector_scale",
     )
     val containerColor by animateColorAsState(
-        targetValue = if (isHovered) palette.surface else palette.accent,
+        targetValue = when {
+            outlined -> palette.page
+            isHovered -> palette.surface
+            else -> palette.accent
+        },
         label = "area_selector_container",
     )
     val borderColor by animateColorAsState(
-        targetValue = palette.accent,
+        targetValue = when {
+            !outlined -> palette.accent
+            isHovered -> palette.lineHover
+            else -> palette.lineStrong
+        },
         label = "area_selector_border",
     )
     val contentColor by animateColorAsState(
-        targetValue = if (isHovered) palette.accent else palette.onAccent,
+        targetValue = when {
+            outlined -> palette.ink
+            isHovered -> palette.accent
+            else -> palette.onAccent
+        },
         label = "area_selector_content",
     )
     val hoverModifier = if (PlatformEnvironment.supportsPointerHover) {
@@ -108,8 +122,8 @@ fun AreaSelector(
                     onClick = { expanded = true },
                 )
                 .padding(
-                    horizontal = AreaSelectorHorizontalPadding,
-                    vertical = AreaSelectorVerticalPadding,
+                    horizontal = if (outlined) 12.dp else AreaSelectorHorizontalPadding,
+                    vertical = if (outlined) 8.dp else AreaSelectorVerticalPadding,
                 ),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {

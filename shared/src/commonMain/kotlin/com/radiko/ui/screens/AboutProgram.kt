@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,18 +31,25 @@ import com.radiko.platform.openUrl
 import com.radiko.station.ProgramEntry
 import com.radiko.ui.theme.radikoPalette
 
-/** 关于本节目：简介默认 3 行，超出时可以展开；有节目网站时右边是「节目网站 ↗」。 */
+/**
+ * 关于本节目：简介默认 3 行，超出时可以展开；有节目网站时右边是「节目网站 ↗」。
+ *
+ * @param scrollable 桌面宽屏里调用方会限制它的最大高度（中间一栏的一部分）：展开全文后简介在自己里面滚动，
+ * 标题和「收起」一直看得到，下面的日志也不会被挤没。
+ */
 @Composable
 internal fun AboutProgram(
     program: ProgramEntry?,
     modifier: Modifier = Modifier,
     wide: Boolean = false,
+    scrollable: Boolean = false,
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
     val about = remember(program) { programAboutText(program) }
     var expanded by remember(program?.stationId, program?.startAt) { mutableStateOf(false) }
     var overflows by remember(about) { mutableStateOf(false) }
+    val textScroll = rememberScrollState()
     val url = program?.url?.takeIf { it.isNotBlank() }
 
     Column(modifier = modifier.fillMaxWidth()) {
@@ -52,7 +61,9 @@ internal fun AboutProgram(
             maxLines = if (expanded) Int.MAX_VALUE else 3,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = { layout -> if (!expanded) overflows = layout.hasVisualOverflow },
-            modifier = Modifier.padding(top = if (wide) 8.dp else 10.dp),
+            modifier = Modifier
+                .padding(top = if (wide) 8.dp else 10.dp)
+                .then(if (scrollable) Modifier.weight(1f, fill = false).verticalScroll(textScroll) else Modifier),
         )
         if (overflows || expanded || url != null) {
             Row(

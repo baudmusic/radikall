@@ -1,5 +1,6 @@
 package com.radiko.ui.screens
 
+import androidx.compose.ui.unit.dp
 import com.radiko.i18n.AppLocalizer
 import com.radiko.program.ProgramStatus
 import com.radiko.program.parseTokyoCompactTimestamp
@@ -82,6 +83,35 @@ class PlayerPageModelTest {
         assertEquals(1, log[0].songs.size)
         assertEquals(1, log[1].songs.size)
         assertTrue(log[2].songs.isEmpty())
+    }
+
+    @Test
+    fun tallerDesktopLogListsMoreFollowingPrograms() {
+        // 手机（没量高度）照旧往后两档；桌面宽屏栏越高列得越多，有上限。
+        assertEquals(2, logFollowingCount(0.dp))
+        assertEquals(2, logFollowingCount(80.dp))
+        assertEquals(9, logFollowingCount(480.dp))
+        assertEquals(20, logFollowingCount(3000.dp))
+
+        val programs = (8..20).map { hour ->
+            val h = hour.toString().padStart(2, '0')
+            val next = (hour + 1).toString().padStart(2, '0')
+            program("20261122${h}0000", "20261122${next}0000")
+        }
+        val log = broadcastLogPrograms(programs, emptyList(), at("20261122103000"), after = logFollowingCount(480.dp))
+        // 往前一档、正在播的、往后 9 档。
+        assertEquals(11, log.size)
+        assertEquals("0900", log.first().program.startAt.substring(8, 12))
+        assertEquals("1900", log.last().program.startAt.substring(8, 12))
+    }
+
+    @Test
+    fun wideColumnsGrowWithTheWindow() {
+        // 刚够三栏时和原来一样（400 / 300），窗口越宽舞台卡片和地图越大，到上限为止。
+        assertEquals(WideColumns(hero = 400.dp, areas = 300.dp, gap = 30.dp), wideColumns(1200.dp, threeColumns = true))
+        assertEquals(WideColumns(hero = 440.dp, areas = 500.dp, gap = 40.dp), wideColumns(1600.dp, threeColumns = true))
+        assertEquals(WideColumns(hero = 520.dp, areas = 560.dp, gap = 48.dp), wideColumns(2560.dp, threeColumns = true))
+        assertEquals(360.dp, wideColumns(1000.dp, threeColumns = false).hero)
     }
 
     @Test

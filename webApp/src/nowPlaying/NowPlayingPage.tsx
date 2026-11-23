@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { broadcastDayKeyAt, groupByBroadcastDay, parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } from "../broadcastDay";
-import { useClock } from "../hooks";
+import { useClock, useElementHeight, useMediaQuery } from "../hooks";
 import { localizeText, t } from "../i18n";
 import type { StationCatalog } from "../stationCatalog";
 import type { BootstrapResponse, LanguageCode, NowPlayingResponse, OnAirSong, ProgramEntry, ReplayState, StationSummary } from "../types";
@@ -12,7 +12,7 @@ import { programDescriptionBlocks } from "./programText";
 import { ProgressScrubber } from "./ProgressScrubber";
 import { RecentSongStrip } from "./RecentSongStrip";
 import { RegionAreaButtons } from "./RegionAreaButtons";
-import { ServiceAreaMap } from "./ServiceAreaMap";
+import { AreaMapSummary, ServiceAreaMap } from "./ServiceAreaMap";
 import { clockOf, dayLabel, fractionWithin, isOffAirTitle, minutesUntil, songStamp, songsWithin } from "./time";
 import { TransportRow } from "./TransportRow";
 import { useSongsBetween } from "./useSongsBetween";
@@ -20,6 +20,14 @@ import { useSongsBetween } from "./useSongsBetween";
 const ALL_PREFECTURE_IDS = Array.from({ length: 47 }, (_, index) => `JP${index + 1}`);
 /** 拖到离直播点这么近（占节目长度的比例）就当成「回到直播」。 */
 const LIVE_EDGE = 0.005;
+/** 三栏的宽度门槛，和 styles.css 一致。 */
+const THREE_COLUMN_LAYOUT = "(min-width: 1200px)";
+/**
+ * 正文区（顶栏以下，含上下内边距 20 + 16）至少这么高时改用方案 C：
+ * 三栏在矮窗口里三栏差不多高，最合适；窗口高到舞台卡片下面空出一大截，就换成
+ * 「左：卡片 + 简介，右：日志 + 地区」。和 Compose 的 TallLayoutMinHeight 一致。
+ */
+const TALL_LAYOUT_MIN_HEIGHT = 740 + 36;
 
 export interface NowPlayingPageProps {
   language: LanguageCode;
@@ -48,7 +56,8 @@ export interface NowPlayingPageProps {
 }
 
 /**
- * 正在播放页。版式见 canvas「方案四 · 日志（第二版）」：手机单列，桌面 ≥980px 三栏。
+ * 正在播放页。版式见 canvas「方案四 · 日志（第二版）」和「桌面宽屏 · 第三轮」：
+ * 手机单列；980–1199px 两栏；≥1200px 窗口矮时三栏，窗口高时方案 C（左：卡片 + 简介，右：日志 + 地区）。
  * 颜色就是模式：直播是蓝色舞台；回听是韓紅花舞台，顶栏右边换成「● 回到直播」。
  */
 export function NowPlayingPage({
@@ -74,6 +83,10 @@ export function NowPlayingPage({
 }: NowPlayingPageProps) {
   const copy = playerCopy(language);
   const nowMillis = useClock(replay != null ? 5_000 : 15_000).getTime();
+  const threeColumns = useMediaQuery(THREE_COLUMN_LAYOUT);
+  // 正文区的高度只由窗口决定（页面是整屏高的竖排，正文区占满剩下的），换布局不会反过来改变它。
+  const [layoutHeight, layoutRef] = useElementHeight<HTMLDivElement>();
+  const tallLayout = threeColumns && layoutHeight >= TALL_LAYOUT_MIN_HEIGHT;
   const programs = useMemo(
     () => [...schedulePrograms].sort((a, b) => a.startAt.localeCompare(b.startAt)),
     [schedulePrograms],
@@ -220,6 +233,112 @@ export function NowPlayingPage({
     onReplay(program, Math.min(Math.max(target, start), end - 10_000), true);
   };
 
+  if (station == null) {
+    return (
+      <div className="player-page" data-mode={replay != null ? "replay" : "live"}>
+        <PlayerTopBar copy={copy} station={station} subtitle={subtitle} onClose={onClose} onReturnToLive={replay != null ? onReturnToLive : null} />
+        <p className="player-helper">{t(language, "chooseStation")}</p>
+      </div>
+    );
+  }
+
+  // 同一套部件，按窗口摆成三栏或方案 C（见 TALL_LAYOUT_MIN_HEIGHT）。
+  const hero = (
+    <PlayerHero station={station} program={program} meta={meta}>
+      {program != null ? (
+        <ProgressScrubber
+          position={position}
+          available={available}
+          ticks={ticks}
+          leftLabel={leftLabel}
+          rightLabel={clockOf(program.endAt)}
+          label={copy.progressLabel}
+          valueText={leftLabel}
+          onSeek={handleSeek}
+          describe={describe}
+        />
+      ) : null}
+      <TransportRow
+        copy={copy}
+        replay={replay != null}
+        isPlaying={isPlaying}
+        isLoading={isLoading}
+        onToggle={onTogglePlay}
+        onBack={canSeek ? () => skip(-15) : null}
+        // 前进 30 秒只在回听时有意义（直播已经在最前面）。
+        onForward={canSeek && replay != null ? () => skip(30) : null}
+      />
+      {stripSong != null ? (
+        <RecentSongStrip
+          song={stripSong}
+          note={stripStamp == null ? null : replay != null ? copy.from(clockOf(stripStamp)) : copy.airedAt(clockOf(stripStamp))}
+        />
+      ) : null}
+    </PlayerHero>
+  );
+  const about = <AboutProgram copy={copy} blocks={descriptionBlocks} url={detailedProgram?.url ?? null} />;
+  const log = (
+    <>
+      {program != null ? (
+        <BroadcastLog
+          copy={copy}
+          language={language}
+          stationId={station.id}
+          programs={programs}
+          anchor={program}
+          replaying={replay != null}
+          anchorSongs={programSongs}
+          liveSongs={liveSongs}
+          activeSongStamp={replay != null ? stripStamp : null}
+          nowMillis={nowMillis}
+          todayProgramCount={todayProgramCount}
+          columns={tallLayout}
+          onPlaySong={onReplay == null
+            ? null
+            : (songProgram, song) => {
+                const epoch = parseTokyoCompactTimestamp(songStamp(song) ?? "");
+                if (epoch != null) {
+                  onReplay(songProgram, epoch, true);
+                }
+              }}
+          onPlayProgram={onReplay == null
+            ? null
+            : (logProgram) => {
+                const start = parseTokyoCompactTimestamp(logProgram.startAt);
+                if (start != null) {
+                  onReplay(logProgram, start, true);
+                }
+              }}
+          onOpenSchedule={onOpenSchedule}
+        />
+      ) : detailsLoading ? (
+        <p className="player-helper">{t(language, "loadingDetails")}</p>
+      ) : null}
+      {detailsError ? <p className="player-helper">{detailsError}</p> : null}
+    </>
+  );
+  const map = (showSummary: boolean) => (
+    <ServiceAreaMap
+      copy={copy}
+      areaIds={areaIds}
+      currentAreaId={currentAreaId}
+      nationwide={nationwide}
+      areaNames={orderedAreaIds.map(areaName)}
+      showSummary={showSummary}
+    />
+  );
+  const areaButtons = bootstrap != null ? (
+    <RegionAreaButtons
+      copy={copy}
+      language={language}
+      bootstrap={bootstrap}
+      areaIds={areaIds}
+      currentAreaId={currentAreaId}
+      nationwide={nationwide}
+      onSelect={onBrowseArea}
+    />
+  ) : null;
+
   return (
     <div className="player-page" data-mode={replay != null ? "replay" : "live"}>
       <PlayerTopBar
@@ -230,97 +349,47 @@ export function NowPlayingPage({
         onReturnToLive={replay != null ? onReturnToLive : null}
       />
 
-      {station == null ? (
-        <p className="player-helper">{t(language, "chooseStation")}</p>
-      ) : (
-        <div className="player-layout">
-          <PlayerHero station={station} program={program} meta={meta}>
-            {program != null ? (
-              <ProgressScrubber
-                position={position}
-                available={available}
-                ticks={ticks}
-                leftLabel={leftLabel}
-                rightLabel={clockOf(program.endAt)}
-                label={copy.progressLabel}
-                valueText={leftLabel}
-                onSeek={handleSeek}
-                describe={describe}
-              />
+      <div ref={layoutRef} className={`player-layout ${tallLayout ? "tall" : ""}`}>
+        {tallLayout ? (
+          <>
+            {/* 方案 C：左边卡片 + 简介（一起滚动），右边日志占满、地区横排在最底下。 */}
+            <div className="player-left">
+              {hero}
+              {about}
+            </div>
+            <div className="player-right">
+              {log}
+              {bootstrap != null ? (
+                <section className="player-areas-row" aria-label={copy.areasTitle}>
+                  {map(false)}
+                  <div className="player-areas-info">
+                    <h2 className="section-title">{copy.areasTitle}</h2>
+                    <AreaMapSummary copy={copy} count={areaIds.size} nationwide={nationwide} />
+                    {areaButtons}
+                    <p className="area-note">{copy.mapNote}</p>
+                  </div>
+                </section>
+              ) : null}
+            </div>
+          </>
+        ) : (
+          <>
+            {hero}
+            <div className="player-main">
+              {about}
+              {log}
+            </div>
+            {bootstrap != null ? (
+              <aside className="player-areas">
+                <h2 className="section-title">{copy.areasTitle}</h2>
+                {map(true)}
+                {areaButtons}
+                <p className="area-note">{copy.mapNote}</p>
+              </aside>
             ) : null}
-            <TransportRow
-              copy={copy}
-              replay={replay != null}
-              isPlaying={isPlaying}
-              isLoading={isLoading}
-              onToggle={onTogglePlay}
-              onBack={canSeek ? () => skip(-15) : null}
-              // 前进 30 秒只在回听时有意义（直播已经在最前面）。
-              onForward={canSeek && replay != null ? () => skip(30) : null}
-            />
-            {stripSong != null ? (
-              <RecentSongStrip
-                song={stripSong}
-                note={stripStamp == null ? null : replay != null ? copy.from(clockOf(stripStamp)) : copy.airedAt(clockOf(stripStamp))}
-              />
-            ) : null}
-          </PlayerHero>
-
-          <div className="player-main">
-            <AboutProgram copy={copy} blocks={descriptionBlocks} url={detailedProgram?.url ?? null} />
-            {program != null ? (
-              <BroadcastLog
-                copy={copy}
-                language={language}
-                stationId={station.id}
-                programs={programs}
-                anchor={program}
-                replaying={replay != null}
-                anchorSongs={programSongs}
-                liveSongs={liveSongs}
-                activeSongStamp={replay != null ? stripStamp : null}
-                nowMillis={nowMillis}
-                todayProgramCount={todayProgramCount}
-                onPlaySong={onReplay == null
-                  ? null
-                  : (songProgram, song) => {
-                      const epoch = parseTokyoCompactTimestamp(songStamp(song) ?? "");
-                      if (epoch != null) {
-                        onReplay(songProgram, epoch, true);
-                      }
-                    }}
-                onOpenSchedule={onOpenSchedule}
-              />
-            ) : detailsLoading ? (
-              <p className="player-helper">{t(language, "loadingDetails")}</p>
-            ) : null}
-            {detailsError ? <p className="player-helper">{detailsError}</p> : null}
-          </div>
-
-          {bootstrap != null ? (
-            <aside className="player-areas">
-              <h2 className="section-title">{copy.areasTitle}</h2>
-              <ServiceAreaMap
-                copy={copy}
-                areaIds={areaIds}
-                currentAreaId={currentAreaId}
-                nationwide={nationwide}
-                areaNames={orderedAreaIds.map(areaName)}
-              />
-              <RegionAreaButtons
-                copy={copy}
-                language={language}
-                bootstrap={bootstrap}
-                areaIds={areaIds}
-                currentAreaId={currentAreaId}
-                nationwide={nationwide}
-                onSelect={onBrowseArea}
-              />
-              <p className="area-note">{copy.mapNote}</p>
-            </aside>
-          ) : null}
-        </div>
-      )}
+          </>
+        )}
+      </div>
     </div>
   );
 }

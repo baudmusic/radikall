@@ -4,7 +4,8 @@ import type { PlayerCopy } from "./copy";
 /**
  * 可收听地区地图：真实轮廓，可收听的都道府县填色，当前地区用韓紅花。
  * 冲绳在右下角放大 2 倍的虚线小框里；北方四岛只画虚线轮廓，不填色。
- * 左上角是「7 个地区可收听」和图例（日本海那一块是空的）。
+ * 默认左上角叠着「7 个地区可收听」和图例（日本海那一块是空的）；
+ * 宽屏方案 C 里地图和说明左右分开，这时 showSummary 为 false，说明由 AreaMapSummary 另外放。
  */
 export function ServiceAreaMap({
   copy,
@@ -12,6 +13,7 @@ export function ServiceAreaMap({
   currentAreaId,
   nationwide,
   areaNames,
+  showSummary = true,
 }: {
   copy: PlayerCopy;
   areaIds: ReadonlySet<string>;
@@ -19,6 +21,7 @@ export function ServiceAreaMap({
   nationwide: boolean;
   /** 读屏用的地区名，已按顺序排好。 */
   areaNames: readonly string[];
+  showSummary?: boolean;
 }) {
   const inset = JAPAN_MAP.okinawaInset;
   return (
@@ -42,17 +45,36 @@ export function ServiceAreaMap({
           {copy.okinawa}
         </text>
       </svg>
-      <div className="area-map-summary">
-        <div className="area-map-count">
-          <span className="tnum">{areaIds.size}</span>
-          <span>{nationwide ? copy.nationwideCount : copy.areaCount}</span>
+      {showSummary ? (
+        <div className="area-map-summary">
+          <AreaMapSummary copy={copy} count={areaIds.size} nationwide={nationwide} />
         </div>
-        <div className="area-map-legend">
-          <span><i className="cur" />{copy.legendCurrent}</span>
-          <span><i className="on" />{copy.legendOn}</span>
-          <span><i className="off" />{copy.legendOff}</span>
-        </div>
-      </div>
+      ) : null}
     </div>
+  );
+}
+
+/** 「7 个地区可收听」和三种颜色的图例。 */
+export function AreaMapSummary({
+  copy,
+  count,
+  nationwide,
+}: {
+  copy: PlayerCopy;
+  count: number;
+  nationwide: boolean;
+}) {
+  return (
+    <>
+      <div className="area-map-count">
+        <span className="tnum">{count}</span>
+        <span>{nationwide ? copy.nationwideCount : copy.areaCount}</span>
+      </div>
+      <div className="area-map-legend">
+        <span><i className="cur" />{copy.legendCurrent}</span>
+        <span><i className="on" />{copy.legendOn}</span>
+        <span><i className="off" />{copy.legendOff}</span>
+      </div>
+    </>
   );
 }

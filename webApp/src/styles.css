@@ -1,3 +1,7 @@
+/*
+ * Noto Sans JP；界面文案里它缺的简体字已经从 Noto Sans SC 按同样的字重补进这三个文件
+ * （tools/merge_noto_sans_sc.py，和 App 用的是同一份），简体字不再退回系统字体、忽粗忽细。
+ */
 @font-face {
   font-family: "Noto Sans JP Web";
   src: url("/fonts/noto_sans_jp_regular.ttf") format("truetype");
@@ -40,10 +44,13 @@
   --nc-wasurenagusa: #7db9de; /* 勿忘草 */
   --nc-suou: #8e354a; /* 蘇芳 */
 
-  /* 浅色：胡粉的白底，蓝色只做轻的细线和淡底，强色留给韓紅花和蓝色舞台。 */
+  /*
+   * 浅色：胡粉的白底，蓝色只做轻的细线，强色留给韓紅花和蓝色舞台。
+   * 下沉一层（搜索框、设置里的选项块）用墨叠出来的暖灰：冷的淡蓝衬在偏暖的胡粉上发脏。
+   */
   --page: var(--nc-gofun);
   --surface: var(--nc-gofun);
-  --surface-sunken: color-mix(in srgb, var(--nc-ruri) 5%, var(--nc-gofun));
+  --surface-sunken: color-mix(in srgb, var(--nc-sumi) 5%, var(--nc-gofun));
   --line: color-mix(in srgb, var(--nc-ruri) 15%, transparent);
   --line-strong: color-mix(in srgb, var(--nc-ruri) 30%, transparent);
   --line-hover: color-mix(in srgb, var(--nc-ruri) 62%, transparent);
@@ -154,10 +161,11 @@ a {
   color: var(--ink);
 }
 
+/* 和播放页一样最宽 1800px：大窗口不再是中间一小块、四周大片白边。 */
 .home-header,
 .status-banner,
 .station-stage {
-  width: min(1240px, calc(100% - 48px));
+  width: min(1800px, calc(100% - 48px));
   margin: 0 auto;
 }
 
@@ -389,6 +397,183 @@ a {
 .home-divider {
   height: 1px;
   background: var(--line);
+}
+
+/*
+ * 桌面宽屏的首页（≥980px，驾驶模式除外）：顶部一行收紧；搜索框挪到「东京 · 15 个电台」右边；
+ * 卡片换成海报式（StationCard variant="tile"）：上面 16:9 节目图，下面台名、节目名、时间和主持人。
+ * 字号和横向卡片一样，窗口越宽列数越多，多出来的空间给图，不给字。
+ */
+.home-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.home-toolbar-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.home-toolbar-count {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.home-search {
+  position: relative;
+  width: 340px;
+  margin-left: auto;
+}
+
+.home-search svg {
+  position: absolute;
+  left: 12px;
+  top: 11px;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-2);
+  pointer-events: none;
+}
+
+.home-search input {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px 0 36px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--surface-sunken);
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.home-search input::placeholder {
+  color: var(--ink-2);
+}
+
+.home-search input:focus {
+  box-shadow: inset 0 0 0 1px var(--ink-3);
+}
+
+@media (min-width: 980px) {
+  .home-header {
+    padding-top: calc(14px + env(safe-area-inset-top));
+    padding-bottom: 14px;
+  }
+
+  .brand-logo {
+    width: auto;
+    height: 34px;
+  }
+
+  .app-shell:not(.driving) .station-grid {
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 16px;
+  }
+}
+
+.station-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  transition:
+    border-color 160ms ease,
+    transform 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.station-tile:hover {
+  transform: translateY(-1px);
+  border-color: var(--line-hover);
+  box-shadow: var(--shadow-soft);
+}
+
+.station-tile.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.tile-media {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  background: var(--plate);
+}
+
+.tile-cover {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tile-solo {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tile-logo {
+  position: absolute;
+  left: 10px;
+  bottom: 12px;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--plate);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--nc-sumi) 18%, transparent);
+}
+
+.tile-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: color-mix(in srgb, var(--nc-gofun) 60%, transparent);
+}
+
+.tile-progress i {
+  display: block;
+  height: 100%;
+  background: var(--progress);
+}
+
+.station-tile.active .tile-progress i {
+  background: var(--accent);
+}
+
+.tile-copy {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px 12px;
+}
+
+.tile-copy .station-program-title {
+  min-height: calc(0.92rem * 1.42 * 2);
+}
+
+.station-tile.active .station-eyebrow {
+  color: var(--accent);
 }
 
 .install-guide-card {
@@ -916,10 +1101,15 @@ a {
   will-change: transform, opacity;
 }
 
+/*
+ * 设置：版式见 canvas「设置 · 桌面（左侧目录）」。
+ * 桌面（≥980px）左边固定目录，右边每节一个标题和一句说明，下面一块面板，一行一项：左说明，右控件；
+ * 手机只有顶栏和各节，分段按钮放到说明下面一行。只有一层框；悬停只改控件自己的颜色，整行没有灰底。
+ */
 .settings-panel {
   background: var(--page);
   color: var(--ink);
-  padding: calc(24px + env(safe-area-inset-top)) 24px 120px;
+  padding: 0;
   opacity: 0;
   transform: translateX(40px);
   transition:
@@ -932,242 +1122,334 @@ a {
   transform: translateX(0);
 }
 
-.settings-shell {
-  width: min(1240px, 100%);
-  margin: 0 auto;
-  display: grid;
-  gap: 18px;
-}
-
 .settings-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   display: flex;
   align-items: center;
-  gap: 16px;
-}
-
-.settings-heading h2 {
-  margin: 0;
-  font-size: 1.9rem;
-  line-height: 1.25;
-}
-
-.settings-heading p {
-  margin: 4px 0 0;
-  color: var(--ink-2);
-  line-height: 1.6;
-}
-
-.settings-banner {
-  padding: 12px 16px;
-  border-radius: 18px;
-  border: 1px solid var(--line);
-  background: var(--surface-sunken);
-  color: var(--info);
-  box-shadow: var(--shadow-soft);
-}
-
-.settings-section-card {
-  display: grid;
-  gap: 16px;
-  padding: 20px;
-  border: 1px solid var(--line);
-  border-radius: 24px;
-  background: var(--surface);
-}
-
-.settings-section-card > h3 {
-  margin: 0;
-  font-size: 1.3rem;
-  line-height: 1.35;
-}
-
-.settings-section-card > p {
-  margin: 0;
-  color: var(--ink-2);
-  line-height: 1.7;
-}
-
-.settings-section-body {
-  display: grid;
-  gap: 16px;
-}
-
-.settings-choice-group,
-.settings-toggle-card,
-.settings-note-card,
-.settings-select-card {
-  display: grid;
-  gap: 10px;
-  padding: 16px;
-  border-radius: 18px;
-  background: var(--surface-sunken);
-}
-
-.settings-row-copy {
-  display: grid;
   gap: 4px;
+  padding: calc(10px + env(safe-area-inset-top)) 24px 10px 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--page);
 }
 
-.settings-row-copy strong,
-.settings-select-card > strong,
-.settings-note-card strong {
+.settings-back {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: transparent;
   color: var(--ink);
-  font-size: 1rem;
+  cursor: pointer;
+}
+
+.settings-back svg {
+  width: 22px;
+  height: 22px;
+}
+
+.settings-title {
+  margin: 0;
+  font-size: 17px;
   font-weight: 600;
 }
 
-.settings-row-copy span,
-.settings-row-copy em,
-.settings-note-card p,
-.settings-select-card > span {
+.settings-layout {
+  display: flex;
+  align-items: flex-start;
+  min-height: 100%;
+}
+
+.settings-nav {
+  position: sticky;
+  top: 0;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 260px;
+  height: 100vh;
+  height: 100dvh;
+  padding: calc(8px + env(safe-area-inset-top)) 12px 24px;
+  border-right: 1px solid var(--line);
+  background: var(--surface-sunken);
+}
+
+.settings-nav-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 52px;
+  margin-bottom: 4px;
+}
+
+.settings-nav-item {
+  height: 38px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   color: var(--ink-2);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-nav-item:hover {
+  color: var(--ink);
+}
+
+.settings-nav-item.on {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.settings-shell {
+  flex: 1;
+  min-width: 0;
+  max-width: 760px;
+  margin: 28px auto 0;
+  padding: 0 20px 120px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 40px;
+}
+
+@media (min-width: 980px) {
+  .settings-shell {
+    margin: 32px 0 0;
+    padding: 0 56px 120px;
+    box-sizing: content-box;
+  }
+}
+
+.settings-banner {
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--surface-sunken);
+  color: var(--info);
+  font-size: 14px;
+}
+
+.settings-section {
+  scroll-margin-top: 28px;
+}
+
+.settings-section > h3 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.settings-section > p {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
   line-height: 1.6;
 }
 
-.settings-row-copy em,
-.settings-select-card > span {
-  font-style: normal;
-  font-size: 0.9rem;
-}
-
-.settings-pill-row {
-  display: flex;
-  flex-wrap: nowrap;
-  gap: 10px;
-  overflow-x: auto;
-  padding-bottom: 4px;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-}
-
-.settings-pill-row::-webkit-scrollbar {
-  display: none;
-}
-
-.pill-button {
+.settings-box {
+  margin-top: 14px;
   border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 10px 16px;
-  background: var(--surface);
+  border-radius: 12px;
+  background: var(--page);
+}
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  min-height: 64px;
+  padding: 12px 20px;
+}
+
+.settings-box > * + * {
+  border-top: 1px solid var(--line);
+}
+
+.settings-row-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.settings-row-copy strong {
   color: var(--ink);
+  font-size: 15px;
   font-weight: 500;
-  transition:
-    transform 160ms ease,
-    background-color 160ms ease,
-    border-color 160ms ease,
-    color 160ms ease;
 }
 
-.pill-button:hover,
-.pill-button.selected {
-  transform: scale(1.02);
-  border-color: var(--accent);
+.settings-row-copy span {
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.settings-row-control {
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+
+@media (max-width: 760px) {
+  .settings-row.stack {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 16px;
+  }
+
+  .settings-row.stack .settings-row-control {
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+
+/* 分段按钮：浅灰底槽里一排选项，选中的白底浮起、字加粗。 */
+.segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+
+.segmented button {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.segmented button:hover {
+  color: var(--ink);
+}
+
+.segmented button[aria-checked="true"] {
+  background: var(--page);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow:
+    0 1px 2px color-mix(in srgb, var(--nc-sumi) 14%, transparent),
+    0 0 0 1px var(--line);
+}
+
+:root[data-theme="dark"] .segmented button[aria-checked="true"] {
+  background: color-mix(in srgb, var(--ink) 16%, transparent);
+}
+
+/* 开关：关是中性灰，开是韓紅花，白色圆钮。 */
+.switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ink) 20%, transparent);
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+
+.switch span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--nc-gofun);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--nc-sumi) 30%, transparent);
+  transition: transform 160ms ease;
+}
+
+.switch[aria-checked="true"] {
   background: var(--accent);
-  color: var(--on-accent);
 }
 
-.pill-button.disabled {
-  cursor: not-allowed;
-  opacity: 0.76;
+.switch[aria-checked="true"] span {
+  transform: translateX(16px);
 }
 
-.pill-button.disabled:hover {
+.switch:focus-visible,
+.segmented button:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.settings-button {
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.settings-button:hover {
+  border-color: var(--line-hover);
+}
+
+/* 固定地区：和其他下拉框一样的细边框方块，不是红色胶囊。 */
+.settings-area-picker .area-pill-button,
+.settings-area-picker .area-pill-button:hover {
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
   transform: none;
   box-shadow: none;
 }
 
-.settings-toggle-card {
-  grid-template-columns: 1fr auto;
-  align-items: center;
-}
-
-.settings-toggle-card.disabled,
-.settings-select-card:has(select:disabled) {
-  opacity: 0.76;
-}
-
-.settings-toggle-card input {
-  inline-size: 22px;
-  block-size: 22px;
-}
-
-.settings-select-card select {
-  width: 100%;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  padding: 14px 16px;
-  background: var(--surface);
-  color: var(--ink);
-}
-
-.settings-area-pill {
-  width: fit-content;
-}
-
-.settings-area-picker .area-menu-panel {
-  left: 0;
-  right: auto;
-}
-
-.settings-area-picker .area-pill-button {
-  padding: 10px 16px;
-  font-weight: 600;
+.settings-area-picker .area-pill-button:hover {
+  border-color: var(--line-hover);
 }
 
 .settings-area-picker .area-pill-button span {
-  font-size: 0.98rem;
-  font-weight: 600;
   color: inherit;
+  font-size: 14px;
+  font-weight: 500;
 }
 
-.settings-action-card {
-  display: grid;
-  gap: 0;
-  width: 100%;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: var(--surface-sunken);
-  color: inherit;
-  text-align: left;
+.settings-area-picker .area-menu-panel {
+  left: auto;
+  right: 0;
 }
 
-.settings-action-card span {
-  color: var(--ink-2);
-  line-height: 1.6;
-}
-
-.settings-about-card {
-  display: grid;
-  gap: 14px;
-  padding: 18px;
-  border-radius: 18px;
-  background: var(--surface-sunken);
-}
-
-.settings-about-title {
-  font-size: 1rem;
-  font-weight: 700;
-  color: var(--ink);
-}
-
-.settings-about-version,
-.settings-about-note,
-.settings-about-block p {
-  margin: 0;
-  color: var(--ink-2);
-  line-height: 1.7;
-}
-
+/* 关于：每一块一行，标题、说明，后面跟着链接。 */
 .settings-about-block {
   display: grid;
   gap: 4px;
+  padding: 14px 20px;
 }
 
 .settings-about-block strong {
   color: var(--ink);
-  font-size: 0.96rem;
-  font-weight: 700;
+  font-size: 15px;
+  font-weight: 500;
 }
 
 .settings-about-block.accent-red strong {
@@ -1178,15 +1460,43 @@ a {
   color: var(--info);
 }
 
-.settings-about-link {
-  width: fit-content;
-  color: var(--info);
-  font-weight: 600;
-  text-decoration: underline;
+.settings-about-block p {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.7;
 }
 
-.settings-pill-row .pill-button {
-  flex: 0 0 auto;
+.settings-about-block .settings-about-note {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.settings-about-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-top: 4px;
+}
+
+.settings-about-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--info);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.settings-about-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.settings-about-link svg {
+  width: 14px;
+  height: 14px;
 }
 
 /* ===== 小工具 ===== */
@@ -1878,6 +2188,33 @@ a {
   cursor: default;
 }
 
+.log-play:not(:disabled):hover {
+  border-color: var(--line-hover);
+}
+
+/* 已经播完、可以回听的节目：节目名本身也是按钮，右边一个 ▶（和歌的 ▶ 同一个样子），点了从这一档开头回听。 */
+.log-program-open {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.log-program-open:hover .log-program-title {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--line-strong);
+}
+
+.log-program-play {
+  margin-top: -6px;
+}
+
 .log-now .log-time {
   padding-top: 4px;
 }
@@ -2112,14 +2449,36 @@ a {
     color: var(--on-replay);
   }
 
-  .player-layout {
+  /*
+   * 桌面宽屏：整页正好填满窗口，不再整页滚动。
+   * 中间一栏是「关于本节目」加播出日志，日志占满剩下的高度、在里面滚动（随窗口变高变矮）。
+   * 两栏（980–1199px）时地区放到舞台卡片下面；三栏（≥1200px）时地区单独一栏。
+   * 窗口越宽，舞台卡片、地图和栏间距一起变大（见下面 ≥1200px 的栏宽），最宽 1800px，不留大片白边。
+   */
+  .now-playing-panel {
+    overflow: hidden;
+  }
+
+  .player-page {
     display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    gap: 28px;
-    max-width: 1240px;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    padding-bottom: 0;
+  }
+
+  .player-layout {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    max-width: 1800px;
     margin: 0 auto;
-    padding: 24px;
+    padding: 24px 24px 20px;
+    display: grid;
+    grid-template-columns: 360px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    column-gap: clamp(28px, 2.5vw, 48px);
+    overflow: hidden;
   }
 
   .player-helper {
@@ -2127,10 +2486,9 @@ a {
   }
 
   .player-hero {
-    position: sticky;
-    top: 24px;
-    flex: 1 1 340px;
-    max-width: 400px;
+    grid-column: 1;
+    grid-row: 1;
+    align-self: start;
     padding: 20px;
     border-radius: 20px;
   }
@@ -2140,7 +2498,11 @@ a {
   }
 
   .player-main {
-    flex: 999 1 440px;
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
     padding: 0;
   }
 
@@ -2148,9 +2510,50 @@ a {
     margin-top: 8px;
   }
 
+  /*
+   * 展开全文后，简介最多占中间一栏的 45%，在自己里面滚动；
+   * 「收起」和下面的日志、「完整节目表」一直看得到。
+   */
+  .player-main .about {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: 45%;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .player-main .about > :not(.about-text) {
+    flex-shrink: 0;
+  }
+
+  .player-main .about-text.expanded {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
   .log {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
     margin-top: 16px;
     padding-top: 18px;
+    padding-bottom: 0;
+  }
+
+  /* 条目不够填满时只占自己的高度，「完整节目表」跟在最后一档下面，不会隔着一大片空白贴在窗口底。 */
+  .log-rows {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  /* 条目比栏高时只压缩条目那一块，标题和「完整节目表」保持原样。 */
+  .log-head,
+  .log-schedule-link {
+    flex-shrink: 0;
   }
 
   .log-row {
@@ -2163,9 +2566,11 @@ a {
   }
 
   .player-areas {
-    flex: 1 1 280px;
-    max-width: 320px;
-    margin: 0;
+    grid-column: 1;
+    grid-row: 2;
+    min-height: 0;
+    overflow-y: auto;
+    margin: 28px 0 0;
     padding: 0;
     border-top: 0;
   }
@@ -2196,6 +2601,141 @@ a {
     height: 34px;
     padding: 0 11px;
     font-size: 13px;
+  }
+}
+
+@media (min-width: 1200px) {
+  /* 舞台卡片 400→520、地区（地图）300→560，跟着窗口宽度长；中间的日志拿剩下的。和 Compose 的 wideColumns 同一套算法。 */
+  .player-layout {
+    grid-template-columns:
+      clamp(400px, calc(20vw + 120px), 520px)
+      minmax(0, 1fr)
+      clamp(300px, calc(50vw - 300px), 560px);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  /* 三栏（窗口矮时）：舞台卡片和地区都按自然高度，不拉伸；放不下时在各自那栏里滚动。 */
+  .player-hero {
+    max-height: 100%;
+    overflow-y: auto;
+  }
+
+  .player-main {
+    grid-row: 1;
+  }
+
+  .player-areas {
+    grid-column: 3;
+    grid-row: 1;
+    margin: 0;
+  }
+
+  /*
+   * 方案 C（窗口高时，NowPlayingPage 量出正文区够高才加 .tall）：
+   * 左边舞台卡片 + 关于本节目，一起滚动；右边日志占满高度、排成对齐的几列，可收听地区横排在最底下。
+   */
+  .player-layout.tall {
+    display: flex;
+    gap: 48px;
+    padding: 20px 32px 16px 24px;
+  }
+
+  .player-left {
+    width: 440px;
+    flex: none;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .player-left .player-hero {
+    max-height: none;
+    overflow: visible;
+  }
+
+  .player-left .about {
+    margin-top: 24px;
+    padding-bottom: 8px;
+  }
+
+  .player-right {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .player-right .log {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .player-areas-row {
+    flex: none;
+    display: flex;
+    align-items: flex-start;
+    gap: 32px;
+    margin-top: 16px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+  }
+
+  .player-areas-row .area-map {
+    width: 340px;
+    flex: none;
+    margin-top: 0;
+  }
+
+  .player-areas-info {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .player-areas-info .area-map-count {
+    margin-top: 12px;
+  }
+
+  /* 宽日志：节目名 / 歌名 | 主持人 / 歌手 | N 首歌 | ▶，各占一列对齐，把横向空间用上。 */
+  .log.columns .log-body.log-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 260px) 76px 32px;
+    column-gap: 16px;
+    align-items: center;
+  }
+
+  .log.columns .log-program .log-body {
+    padding: 11px 0 9px;
+  }
+
+  .log-title-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .log.columns .log-title-cell .log-badge {
+    flex: none;
+    margin-top: 0;
+  }
+
+  .log.columns .log-program-performer {
+    margin-top: 0;
+  }
+
+  .log.columns .log-song-artist {
+    font-size: 13px;
+  }
+
+  .log-cell-count {
+    justify-self: end;
+  }
+
+  .log.columns .log-count,
+  .log.columns .log-program-play {
+    margin-top: 0;
   }
 }
 
@@ -2776,10 +3316,21 @@ button.schedule-row:hover {
   font-weight: 600;
 }
 
+/* 每分钟 2px：整点一条线，半点一条更淡的线，短节目多的时候好对时间。 */
 .week-column {
   position: relative;
   border-left: 1px solid var(--line);
-  background-image: repeating-linear-gradient(to bottom, var(--line) 0, var(--line) 1px, transparent 1px, transparent 60px);
+  background-image:
+    repeating-linear-gradient(to bottom, var(--line) 0, var(--line) 1px, transparent 1px, transparent 120px),
+    repeating-linear-gradient(
+      to bottom,
+      transparent 0,
+      transparent 60px,
+      color-mix(in srgb, var(--line) 50%, transparent) 60px,
+      color-mix(in srgb, var(--line) 50%, transparent) 61px,
+      transparent 61px,
+      transparent 120px
+    );
 }
 
 .week-block {
@@ -2809,6 +3360,11 @@ button.week-block:hover {
   display: flex;
   align-items: center;
   padding: 0 6px;
+}
+
+/* 太矮放不下字的方块：只画色块，鼠标悬停看标题。 */
+.week-block.bare {
+  padding: 0;
 }
 
 .week-block.replayable {
@@ -3004,7 +3560,7 @@ button.week-block:hover {
     grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
   }
 
-  .settings-panel {
+  .settings-shell {
     padding-inline: 16px;
   }
 

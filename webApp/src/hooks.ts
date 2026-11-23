@@ -11,6 +11,35 @@ export function useClock(intervalMs: number): Date {
   return now;
 }
 
+/** 元素当前的宽度（px），随大小变化更新；还没挂上时是 0。 */
+export function useElementWidth<T extends Element>(): [number, (element: T | null) => void] {
+  return useElementSize<T>("width");
+}
+
+/** 元素当前的高度（px），随大小变化更新；还没挂上时是 0。 */
+export function useElementHeight<T extends Element>(): [number, (element: T | null) => void] {
+  return useElementSize<T>("height");
+}
+
+function useElementSize<T extends Element>(dimension: "width" | "height"): [number, (element: T | null) => void] {
+  const [size, setSize] = useState(0);
+  const [element, setElement] = useState<T | null>(null);
+  useEffect(() => {
+    if (element == null) {
+      return;
+    }
+    setSize(element.getBoundingClientRect()[dimension]);
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+    // 和上面第一次量的一样，按边框盒（含内边距）算，前后口径一致。
+    const observer = new ResizeObserver((entries) => setSize(entries[0]?.target.getBoundingClientRect()[dimension] ?? 0));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element, dimension]);
+  return [size, setElement];
+}
+
 /** CSS 媒体查询当前是否成立，随窗口变化更新（播放页、节目表按 980px 切换手机 / 桌面布局）。 */
 export function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);

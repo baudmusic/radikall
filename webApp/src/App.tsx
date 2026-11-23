@@ -1,9 +1,9 @@
 import { startTransition, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import type Hls from "hls.js";
 import { api } from "./api/client";
 import { languageLabels, localizeText, t } from "./i18n";
-import { useClock } from "./hooks";
+import { useClock, useMediaQuery } from "./hooks";
 import {
   findSlotAt,
   NowOnAirStore,
@@ -13,7 +13,9 @@ import {
 } from "./nowOnAir";
 import { parseTokyoCompactTimestamp } from "./broadcastDay";
 import { REPLAY_UI_ENABLED } from "./features";
+import { useMediaSession } from "./mediaSession";
 import { playerCopy } from "./nowPlaying/copy";
+import { ChevronIcon, ExternalIcon } from "./nowPlaying/icons";
 import { NowPlayingPage } from "./nowPlaying/NowPlayingPage";
 import { SchedulePage } from "./schedule/SchedulePage";
 import { StationCard } from "./StationCard";
@@ -128,6 +130,13 @@ export default function App() {
   const deferredSearch = useDeferredValue(searchInput);
   const language = settings?.language ?? "en";
   const extra = settingsCopy(language);
+  const settingsSections = [
+    { id: "settings-language", title: extra.languageSectionTitle },
+    { id: "settings-region", title: extra.regionSectionTitle },
+    { id: "settings-appearance", title: extra.appearanceSectionTitle },
+    { id: "settings-general", title: extra.generalSectionTitle },
+    { id: "settings-about", title: extra.aboutTitle },
+  ];
   const detailStation = playback.currentStation ?? findStation(bootstrap, settings?.lastStationId ?? null);
   const detailRequestStation = overlay === "now-playing" ? detailStation : null;
   const activeProgram = nowPlaying?.currentProgram ?? playback.currentProgram;
@@ -940,6 +949,25 @@ export default function App() {
     }
   }
 
+  // 锁屏、通知栏、媒体键：回听时还有可拖动的进度条（见 mediaSession.ts）。
+  useMediaSession({
+    playback,
+    liveProgramTitle: playback.currentStation != null ? playingSlot?.title ?? activeProgram?.title ?? null : null,
+    replayLabel: playerCopy(language).replay,
+    onToggle: togglePlaybackFromBar,
+    onStop: stopPlayback,
+    onSeek: (station, program, positionMillis) => {
+      void startReplay(station, program, positionMillis, true);
+    },
+  });
+
+  // 桌面宽屏的首页（驾驶模式除外）：海报卡片，搜索框放到「东京 · 15 个电台」右边。
+  const wideLayout = useMediaQuery("(min-width: 980px)");
+  const wideHome = wideLayout && !(settings?.drivingModeEnabled ?? false);
+  // 设置在桌面宽屏左边有固定目录，点了滚到那一节；面板本身就是滚动容器。
+  const wideSettings = wideLayout;
+  const settingsPanelRef = useRef<HTMLElement | null>(null);
+
   if (bootstrapError && bootstrap == null) {
     return (
       <div className="boot-error">
@@ -976,7 +1004,27 @@ export default function App() {
           </div>
         </div>
 
-        {!settings?.drivingModeEnabled ? (
+        {wideHome ? (
+          <div className="home-toolbar">
+            <h1 className="home-toolbar-title">{areaLabel(bootstrap, selectedAreaId, language)}</h1>
+            <span className="home-toolbar-count tnum">
+              {playerCopy(language).stationCount(stationSections.reduce((sum, section) => sum + section.stations.length, 0))}
+            </span>
+            <label className="home-search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="6.5" />
+                <path d="M16 16l4.5 4.5" />
+              </svg>
+              <input
+                type="search"
+                aria-label={t(language, "searchPlaceholder")}
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                placeholder={t(language, "searchPlaceholder")}
+              />
+            </label>
+          </div>
+        ) : !settings?.drivingModeEnabled ? (
           <label className="search-strip">
             <input
               type="search"
@@ -1063,6 +1111,7 @@ export default function App() {
                       : null
                   }
                   emphasized={settings?.drivingModeEnabled ?? false}
+                  variant={wideHome ? "tile" : "row"}
                   onSelect={() => void startPlayback(station)}
                 />
               );
@@ -1106,163 +1155,127 @@ export default function App() {
       {overlay === "settings" ? (
         <div className="overlay-shell" data-overlay-view="settings" data-overlay-stage={overlayStage}>
           <div className="overlay-backdrop" onClick={() => hideOverlay()} />
-          <section className="overlay-panel settings-panel">
-            <div className="settings-shell">
+          <section ref={settingsPanelRef} className="overlay-panel settings-panel">
+            {/* 版式见 canvas「设置 · 桌面（左侧目录）」：桌面左边固定目录，右边每节一块面板，一行一项；手机只有顶栏和各节。 */}
+            {!wideSettings ? (
               <header className="settings-topbar">
-                <button type="button" className="icon-circle-button" onClick={() => hideOverlay()}>
+                <button type="button" className="settings-back" aria-label={t(language, "close")} onClick={() => hideOverlay()}>
                   <BackArrowIcon />
                 </button>
-                <div className="settings-heading">
-                  <h2>{t(language, "settingsTitle")}</h2>
-                  {t(language, "settingsSubtitle") ? <p>{t(language, "settingsSubtitle")}</p> : null}
-                </div>
+                <h2 className="settings-title">{t(language, "settingsTitle")}</h2>
               </header>
+            ) : null}
+            <div className="settings-layout">
+              {wideSettings ? (
+                <SettingsNav
+                  title={t(language, "settingsTitle")}
+                  backLabel={t(language, "close")}
+                  onBack={() => hideOverlay()}
+                  sections={settingsSections}
+                  scroller={settingsPanelRef}
+                />
+              ) : null}
+              <div className="settings-shell">
+                {cacheClearMessage ? <div className="settings-banner">{cacheClearMessage}</div> : null}
 
-              {cacheClearMessage ? <div className="settings-banner">{cacheClearMessage}</div> : null}
+                <SettingsSectionCard id="settings-language" title={extra.languageSectionTitle} description={extra.languageSectionDescription}>
+                  <SettingsRow title={extra.interfaceLanguage} stack>
+                    <Segmented
+                      label={extra.interfaceLanguage}
+                      options={Object.entries(languageLabels).map(([value, label]) => ({
+                        label,
+                        selected: settings?.language === value,
+                        onSelect: () => updateSettings((previous) => ({ ...previous, language: value as LanguageCode })),
+                      }))}
+                    />
+                  </SettingsRow>
+                </SettingsSectionCard>
 
-              <SettingsSectionCard title={extra.languageSectionTitle} description={extra.languageSectionDescription}>
-                <SettingsChoiceGroup title={t(language, "language")} subtitle="">
-                  {Object.entries(languageLabels).map(([value, label]) => (
-                    <PillButton
-                      key={value}
-                      selected={settings?.language === value}
-                      onClick={() =>
+                <SettingsSectionCard id="settings-region" title={extra.regionSectionTitle} description={extra.regionSectionDescription}>
+                  <SettingsRow title={t(language, "startupArea")} stack>
+                    <Segmented
+                      label={t(language, "startupArea")}
+                      options={[
+                        {
+                          label: t(language, "rememberLastArea"),
+                          selected: settings?.startupAreaMode === "remember-last",
+                          onSelect: () => updateSettings((previous) => ({ ...previous, startupAreaMode: "remember-last" })),
+                        },
+                        {
+                          label: t(language, "fixedArea"),
+                          selected: settings?.startupAreaMode === "fixed",
+                          onSelect: () => updateSettings((previous) => ({ ...previous, startupAreaMode: "fixed" })),
+                        },
+                      ]}
+                    />
+                  </SettingsRow>
+                  {settings?.startupAreaMode === "fixed" ? (
+                    <SettingsRow title={t(language, "fixedArea")}>
+                      <AreaPicker
+                        bootstrap={bootstrap}
+                        className="settings-area-picker"
+                        currentLabel={fixedArea ? localizeText(fixedArea.names, language) : settings.fixedAreaId}
+                        language={language}
+                        value={settings.fixedAreaId}
+                        onSelect={(nextAreaId) =>
+                          updateSettings((previous) => ({
+                            ...previous,
+                            fixedAreaId: nextAreaId,
+                          }))}
+                      />
+                    </SettingsRow>
+                  ) : null}
+                </SettingsSectionCard>
+
+                <SettingsSectionCard id="settings-appearance" title={extra.appearanceSectionTitle} description={extra.appearanceSectionDescription}>
+                  <SettingsRow title={t(language, "theme")} stack>
+                    <Segmented
+                      label={t(language, "theme")}
+                      options={(["system", "light", "dark"] as ThemeMode[]).map((mode) => ({
+                        label: t(language, mode),
+                        selected: settings?.themeMode === mode,
+                        onSelect: () => updateSettings((previous) => ({ ...previous, themeMode: mode })),
+                      }))}
+                    />
+                  </SettingsRow>
+                  <SettingsRow title={t(language, "drivingMode")}>
+                    <SettingsSwitch
+                      label={t(language, "drivingMode")}
+                      checked={settings?.drivingModeEnabled ?? false}
+                      onChange={(checked) =>
                         updateSettings((previous) => ({
                           ...previous,
-                          language: value as LanguageCode,
-                        }))}
-                    >
-                      {label}
-                    </PillButton>
-                  ))}
-                </SettingsChoiceGroup>
-              </SettingsSectionCard>
-
-              <SettingsSectionCard title={extra.regionSectionTitle} description={extra.regionSectionDescription}>
-                <SettingsChoiceGroup title={t(language, "startupArea")} subtitle="">
-                  <PillButton
-                    selected={settings?.startupAreaMode === "remember-last"}
-                    onClick={() =>
-                      updateSettings((previous) => ({
-                        ...previous,
-                        startupAreaMode: "remember-last",
-                      }))}
-                  >
-                    {t(language, "rememberLastArea")}
-                  </PillButton>
-                  <PillButton
-                    selected={settings?.startupAreaMode === "fixed"}
-                    onClick={() =>
-                      updateSettings((previous) => ({
-                        ...previous,
-                        startupAreaMode: "fixed",
-                      }))}
-                  >
-                    {t(language, "fixedArea")}
-                  </PillButton>
-                </SettingsChoiceGroup>
-
-                {settings?.startupAreaMode === "fixed" ? (
-                  <SettingsSelectCard title={t(language, "fixedArea")}>
-                    <AreaPicker
-                      bootstrap={bootstrap}
-                      className="settings-area-picker"
-                      currentLabel={fixedArea ? localizeText(fixedArea.names, language) : settings.fixedAreaId}
-                      language={language}
-                      value={settings.fixedAreaId}
-                      onSelect={(nextAreaId) =>
-                        updateSettings((previous) => ({
-                          ...previous,
-                          fixedAreaId: nextAreaId,
+                          drivingModeEnabled: checked,
                         }))}
                     />
-                  </SettingsSelectCard>
-                ) : null}
-              </SettingsSectionCard>
+                  </SettingsRow>
+                </SettingsSectionCard>
 
-              <SettingsSectionCard title={extra.appearanceSectionTitle} description={extra.appearanceSectionDescription}>
-                <SettingsChoiceGroup title={t(language, "theme")} subtitle="">
-                  <PillButton
-                    selected={settings?.themeMode === "system"}
-                    onClick={() =>
-                      updateSettings((previous) => ({
-                        ...previous,
-                        themeMode: "system" as ThemeMode,
-                      }))}
-                  >
-                    {t(language, "system")}
-                  </PillButton>
-                  <PillButton
-                    selected={settings?.themeMode === "light"}
-                    onClick={() =>
-                      updateSettings((previous) => ({
-                        ...previous,
-                        themeMode: "light" as ThemeMode,
-                      }))}
-                  >
-                    {t(language, "light")}
-                  </PillButton>
-                  <PillButton
-                    selected={settings?.themeMode === "dark"}
-                    onClick={() =>
-                      updateSettings((previous) => ({
-                        ...previous,
-                        themeMode: "dark" as ThemeMode,
-                      }))}
-                  >
-                    {t(language, "dark")}
-                  </PillButton>
-                </SettingsChoiceGroup>
+                <SettingsSectionCard id="settings-general" title={extra.generalSectionTitle} description={extra.generalSectionDescription}>
+                  <SettingsRow title={extra.clearCacheTitle}>
+                    <button type="button" className="settings-button" onClick={() => void clearLocalCaches()}>
+                      {extra.clearAction}
+                    </button>
+                  </SettingsRow>
+                </SettingsSectionCard>
 
-                <SettingsToggleCard
-                  title={t(language, "drivingMode")}
-                  subtitle=""
-                  checked={settings?.drivingModeEnabled ?? false}
-                  onChange={(checked) =>
-                    updateSettings((previous) => ({
-                      ...previous,
-                      drivingModeEnabled: checked,
-                    }))}
-                />
-              </SettingsSectionCard>
-
-              <SettingsSectionCard title={extra.generalSectionTitle} description={extra.generalSectionDescription}>
-                <button type="button" className="settings-action-card" onClick={() => void clearLocalCaches()}>
-                  <strong>{extra.clearCacheTitle}</strong>
-                </button>
-                <article className="settings-about-card">
-                  <strong className="settings-about-title">{extra.aboutTitle}</strong>
-                  <p className="settings-about-version">{extra.aboutBody}</p>
-
-                  <SettingsAboutBlock
-                    title={extra.aboutOpenSourceLabel}
-                    body={extra.aboutOpenSourceBody}
-                    accent="red"
-                  />
-                  <SettingsAboutLink href={extra.aboutRepoUrl}>{extra.aboutRepoLabel}</SettingsAboutLink>
-                  <SettingsAboutLink href={extra.aboutCheckUpdateUrl}>{extra.aboutCheckUpdate}</SettingsAboutLink>
-
-                  <SettingsAboutBlock
-                    title={extra.aboutSiteLabel}
-                    body={extra.aboutSiteBody}
-                  />
-                  <SettingsAboutLink href={extra.aboutSiteUrl}>baudstudio.com</SettingsAboutLink>
-
-                  <SettingsAboutBlock
-                    title={extra.aboutCreditsLabel}
-                    body={extra.aboutCreditsBody}
-                  />
-                  <SettingsAboutLink href={extra.aboutCreditsUrl}>jackyzy823/rajiko</SettingsAboutLink>
-
-                  <p className="settings-about-note">{extra.aboutFontNotice}</p>
-
-                  <SettingsAboutBlock
-                    title={extra.aboutDisclaimerLabel}
-                    body={extra.aboutDisclaimerBody}
-                    accent="blue"
-                  />
-                </article>
-              </SettingsSectionCard>
+                {/* 关于：版本写在说明里，下面每一块一行，链接跟在说明后面。 */}
+                <SettingsSectionCard id="settings-about" title={extra.aboutTitle} description={extra.aboutBody}>
+                  <SettingsAboutBlock title={extra.aboutOpenSourceLabel} body={extra.aboutOpenSourceBody} accent="red">
+                    <SettingsAboutLink href={extra.aboutRepoUrl}>{extra.aboutRepoLabel}</SettingsAboutLink>
+                    <SettingsAboutLink href={extra.aboutCheckUpdateUrl}>{extra.aboutCheckUpdate}</SettingsAboutLink>
+                  </SettingsAboutBlock>
+                  <SettingsAboutBlock title={extra.aboutSiteLabel} body={extra.aboutSiteBody}>
+                    <SettingsAboutLink href={extra.aboutSiteUrl}>baudstudio.com</SettingsAboutLink>
+                  </SettingsAboutBlock>
+                  <SettingsAboutBlock title={extra.aboutCreditsLabel} body={extra.aboutCreditsBody}>
+                    <SettingsAboutLink href={extra.aboutCreditsUrl}>jackyzy823/rajiko</SettingsAboutLink>
+                  </SettingsAboutBlock>
+                  <SettingsAboutBlock title={extra.aboutDisclaimerLabel} body={extra.aboutDisclaimerBody} accent="blue">
+                    <p className="settings-about-note">{extra.aboutFontNotice}</p>
+                  </SettingsAboutBlock>
+                </SettingsSectionCard>
+              </div>
             </div>
           </section>
         </div>
@@ -1436,101 +1449,162 @@ function useAnimatedPresence(isOpen: boolean, durationMs: number) {
   return { isMounted, stage };
 }
 
+/** 一节：标题、一句说明，下面一块面板（细边框，行与行之间一条细线）。 */
 function SettingsSectionCard({
+  id,
   title,
   description,
   children,
 }: {
+  id: string;
   title: string;
   description: string;
   children: ReactNode;
 }) {
   return (
-    <section className="settings-section-card">
+    <section id={id} className="settings-section">
       <h3>{title}</h3>
       {description ? <p>{description}</p> : null}
-      <div className="settings-section-body">{children}</div>
+      <div className="settings-box">{children}</div>
     </section>
   );
 }
 
-function SettingsChoiceGroup({
+/** 一行一项：左边标题和说明，右边控件。stack：手机上控件放到说明下面一行。 */
+function SettingsRow({
   title,
   subtitle,
+  stack = false,
   children,
 }: {
   title: string;
-  subtitle: string;
+  subtitle?: string;
+  stack?: boolean;
   children: ReactNode;
 }) {
   return (
-    <div className="settings-choice-group">
+    <div className={`settings-row ${stack ? "stack" : ""}`}>
       <div className="settings-row-copy">
         <strong>{title}</strong>
         {subtitle ? <span>{subtitle}</span> : null}
       </div>
-      <div className="settings-pill-row">{children}</div>
+      <div className="settings-row-control">{children}</div>
     </div>
   );
 }
 
-function SettingsToggleCard({
-  title,
-  subtitle,
+/** 分段按钮：浅灰底槽里一排选项，选中的白底浮起。 */
+function Segmented({
+  label,
+  options,
+}: {
+  label: string;
+  options: Array<{ label: string; selected: boolean; onSelect: () => void }>;
+}) {
+  return (
+    <div className="segmented" role="radiogroup" aria-label={label}>
+      {options.map((option) => (
+        <button key={option.label} type="button" role="radio" aria-checked={option.selected} onClick={option.onSelect}>
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** 开关：关是中性灰，开是韓紅花。 */
+function SettingsSwitch({
+  label,
   checked,
-  disabled = false,
-  note,
   onChange,
 }: {
-  title: string;
-  subtitle: string;
+  label: string;
   checked: boolean;
-  disabled?: boolean;
-  note?: string;
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <label className={`settings-toggle-card ${disabled ? "disabled" : ""}`}>
-      <div className="settings-row-copy">
-        <strong>{title}</strong>
-        {subtitle ? <span>{subtitle}</span> : null}
-        {note ? <em>{note}</em> : null}
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} className="switch" onClick={() => onChange(!checked)}>
+      <span />
+    </button>
+  );
+}
+
+/** 桌面左边的目录：返回 + 「设置」，下面每节一项；滚动时高亮当前那一节，点了滚过去。 */
+function SettingsNav({
+  title,
+  backLabel,
+  onBack,
+  sections,
+  scroller,
+}: {
+  title: string;
+  backLabel: string;
+  onBack: () => void;
+  sections: Array<{ id: string; title: string }>;
+  scroller: RefObject<HTMLElement | null>;
+}) {
+  const [current, setCurrent] = useState(sections[0]?.id ?? "");
+  // 点了目录：一直高亮点的那一节（最后几节太短，滚不到顶上），直到用户自己再滚动。
+  const pinned = useRef<string | null>(null);
+  useEffect(() => {
+    const panel = scroller.current;
+    if (panel == null) {
+      return;
+    }
+    const release = () => {
+      pinned.current = null;
+    };
+    const update = () => {
+      if (pinned.current != null) {
+        setCurrent(pinned.current);
+        return;
+      }
+      const top = panel.getBoundingClientRect().top;
+      let active = sections[0]?.id ?? "";
+      for (const section of sections) {
+        const element = document.getElementById(section.id);
+        if (element != null && element.getBoundingClientRect().top - top <= 64) {
+          active = section.id;
+        }
+      }
+      setCurrent(active);
+    };
+    update();
+    panel.addEventListener("scroll", update, { passive: true });
+    panel.addEventListener("wheel", release, { passive: true });
+    panel.addEventListener("touchstart", release, { passive: true });
+    panel.addEventListener("keydown", release);
+    return () => {
+      panel.removeEventListener("scroll", update);
+      panel.removeEventListener("wheel", release);
+      panel.removeEventListener("touchstart", release);
+      panel.removeEventListener("keydown", release);
+    };
+  }, [scroller, sections]);
+  return (
+    <nav className="settings-nav" aria-label={title}>
+      <div className="settings-nav-head">
+        <button type="button" className="settings-back" aria-label={backLabel} onClick={onBack}>
+          <BackArrowIcon />
+        </button>
+        <h2 className="settings-title">{title}</h2>
       </div>
-      <input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
-    </label>
-  );
-}
-
-function SettingsNoteCard({
-  title,
-  body,
-}: {
-  title: string;
-  body: string;
-}) {
-  return (
-    <article className="settings-note-card">
-      <strong>{title}</strong>
-      <p>{body}</p>
-    </article>
-  );
-}
-
-function SettingsSelectCard({
-  title,
-  description,
-  children,
-}: {
-  title: string;
-  description?: string;
-  children: ReactNode;
-}) {
-  return (
-    <div className="settings-select-card">
-      <strong>{title}</strong>
-      {description ? <span>{description}</span> : null}
-      {children}
-    </div>
+      {sections.map((section) => (
+        <button
+          key={section.id}
+          type="button"
+          className={`settings-nav-item ${current === section.id ? "on" : ""}`}
+          aria-current={current === section.id ? "true" : undefined}
+          onClick={() => {
+            pinned.current = section.id;
+            setCurrent(section.id);
+            document.getElementById(section.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+          }}
+        >
+          {section.title}
+        </button>
+      ))}
+    </nav>
   );
 }
 
@@ -1538,15 +1612,19 @@ function SettingsAboutBlock({
   title,
   body,
   accent,
+  children,
 }: {
   title: string;
   body: string;
   accent?: "blue" | "red";
+  /** 跟在说明后面的链接。 */
+  children?: ReactNode;
 }) {
   return (
     <div className={`settings-about-block ${accent != null ? `accent-${accent}` : ""}`}>
       <strong>{title}</strong>
       <p>{body}</p>
+      {children != null ? <div className="settings-about-links">{children}</div> : null}
     </div>
   );
 }
@@ -1561,6 +1639,7 @@ function SettingsAboutLink({
   return (
     <a className="settings-about-link" href={href} target="_blank" rel="noreferrer">
       {children}
+      <ExternalIcon />
     </a>
   );
 }
@@ -1696,29 +1775,6 @@ function AreaPicker({
   );
 }
 
-function PillButton({
-  children,
-  selected,
-  disabled = false,
-  onClick,
-}: {
-  children: ReactNode;
-  selected: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className={`pill-button ${selected ? "selected" : ""} ${disabled ? "disabled" : ""}`}
-      disabled={disabled}
-      onClick={onClick}
-    >
-      {children}
-    </button>
-  );
-}
-
 function SettingsIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -1804,15 +1860,17 @@ function isSwipeVertical(deltaX: number, deltaY: number): boolean {
 function settingsCopy(language: LanguageCode) {
   const table = {
     "zh-CN": {
-      languageSectionTitle: "0. 语言",
+      languageSectionTitle: "语言",
       languageSectionDescription: "",
-      regionSectionTitle: "1. 地域与解锁",
+      regionSectionTitle: "地域与解锁",
       regionSectionDescription: "",
-      appearanceSectionTitle: "5. 外观与交互",
+      appearanceSectionTitle: "外观与交互",
       appearanceSectionDescription: "",
-      generalSectionTitle: "7. 系统常规",
+      generalSectionTitle: "系统常规",
       generalSectionDescription: "",
       clearCacheTitle: "清除缓存",
+      interfaceLanguage: "界面语言",
+      clearAction: "清除",
       cacheCleared: "Web 缓存已清除。",
       cacheClearFailed: "清除 Web 缓存失败。",
       aboutTitle: "关于 / 开源许可",
@@ -1829,20 +1887,22 @@ function settingsCopy(language: LanguageCode) {
       aboutCreditsLabel: "致谢",
       aboutCreditsBody: "本项目受益于 jackyzy823/rajiko 的思路与逆向工程工作。",
       aboutCreditsUrl: "https://github.com/jackyzy823/rajiko",
-      aboutFontNotice: "界面使用 Noto Sans JP 字体，并遵循 SIL Open Font License 1.1 (OFL)。",
+      aboutFontNotice: "界面使用 Noto Sans JP 字体，并补入了 Noto Sans SC 的简体字；两者均遵循 SIL Open Font License 1.1 (OFL)。",
       aboutDisclaimerLabel: "免责声明",
       aboutDisclaimerBody: "Radikall 是非官方第三方客户端，与 Radiko Co., Ltd. 及其广播合作伙伴没有任何关联。仅供个人学习与技术研究使用。",
     },
     "zh-TW": {
-      languageSectionTitle: "0. 語言",
+      languageSectionTitle: "語言",
       languageSectionDescription: "",
-      regionSectionTitle: "1. 地域與解鎖",
+      regionSectionTitle: "地域與解鎖",
       regionSectionDescription: "",
-      appearanceSectionTitle: "5. 外觀與互動",
+      appearanceSectionTitle: "外觀與互動",
       appearanceSectionDescription: "",
-      generalSectionTitle: "7. 系統常規",
+      generalSectionTitle: "系統常規",
       generalSectionDescription: "",
       clearCacheTitle: "清除快取",
+      interfaceLanguage: "介面語言",
+      clearAction: "清除",
       cacheCleared: "Web 快取已清除。",
       cacheClearFailed: "清除 Web 快取失敗。",
       aboutTitle: "關於 / 開源授權",
@@ -1859,20 +1919,22 @@ function settingsCopy(language: LanguageCode) {
       aboutCreditsLabel: "致謝",
       aboutCreditsBody: "本專案受益於 jackyzy823/rajiko 的構想與逆向工程工作。",
       aboutCreditsUrl: "https://github.com/jackyzy823/rajiko",
-      aboutFontNotice: "介面使用 Noto Sans JP 字體，並遵循 SIL Open Font License 1.1 (OFL)。",
+      aboutFontNotice: "介面使用 Noto Sans JP 字體，並補入了 Noto Sans SC 的簡體字；兩者均遵循 SIL Open Font License 1.1 (OFL)。",
       aboutDisclaimerLabel: "免責聲明",
       aboutDisclaimerBody: "Radikall 是非官方第三方客戶端，與 Radiko Co., Ltd. 及其廣播合作夥伴沒有任何關聯。僅供個人學習與技術研究使用。",
     },
     en: {
-      languageSectionTitle: "0. Language",
+      languageSectionTitle: "Language",
       languageSectionDescription: "",
-      regionSectionTitle: "1. Region & Unlock",
+      regionSectionTitle: "Region & Unlock",
       regionSectionDescription: "",
-      appearanceSectionTitle: "5. Appearance & Interaction",
+      appearanceSectionTitle: "Appearance & Interaction",
       appearanceSectionDescription: "",
-      generalSectionTitle: "7. General",
+      generalSectionTitle: "General",
       generalSectionDescription: "",
       clearCacheTitle: "Clear cache",
+      interfaceLanguage: "Interface language",
+      clearAction: "Clear",
       cacheCleared: "Web cache cleared.",
       cacheClearFailed: "Unable to clear Web cache.",
       aboutTitle: "About / Open-source notices",
@@ -1889,20 +1951,22 @@ function settingsCopy(language: LanguageCode) {
       aboutCreditsLabel: "Credits",
       aboutCreditsBody: "This project builds on the ideas and reverse-engineering work of jackyzy823/rajiko.",
       aboutCreditsUrl: "https://github.com/jackyzy823/rajiko",
-      aboutFontNotice: "The interface uses Noto Sans JP under the SIL Open Font License 1.1 (OFL).",
+      aboutFontNotice: "The interface uses Noto Sans JP, with Simplified Chinese characters added from Noto Sans SC. Both are licensed under the SIL Open Font License 1.1 (OFL).",
       aboutDisclaimerLabel: "Disclaimer",
       aboutDisclaimerBody: "Radikall is an unofficial third-party client, unaffiliated with Radiko Co., Ltd. or its broadcasting partners. For personal study and technical research only.",
     },
     ja: {
-      languageSectionTitle: "0. 言語",
+      languageSectionTitle: "言語",
       languageSectionDescription: "",
-      regionSectionTitle: "1. 地域と解放",
+      regionSectionTitle: "地域と解放",
       regionSectionDescription: "",
-      appearanceSectionTitle: "5. 外観と操作",
+      appearanceSectionTitle: "外観と操作",
       appearanceSectionDescription: "",
-      generalSectionTitle: "7. 一般",
+      generalSectionTitle: "一般",
       generalSectionDescription: "",
       clearCacheTitle: "キャッシュを削除",
+      interfaceLanguage: "表示言語",
+      clearAction: "削除",
       cacheCleared: "Web キャッシュを削除しました。",
       cacheClearFailed: "Web キャッシュを削除できませんでした。",
       aboutTitle: "情報 / オープンソース表記",
@@ -1919,20 +1983,22 @@ function settingsCopy(language: LanguageCode) {
       aboutCreditsLabel: "クレジット",
       aboutCreditsBody: "このプロジェクトは jackyzy823/rajiko の発想とリバースエンジニアリング作業に基づいています。",
       aboutCreditsUrl: "https://github.com/jackyzy823/rajiko",
-      aboutFontNotice: "UI では Noto Sans JP を使用し、SIL Open Font License 1.1 (OFL) に従っています。",
+      aboutFontNotice: "UI では Noto Sans JP を使用し、簡体字は Noto Sans SC から補っています。いずれも SIL Open Font License 1.1 (OFL) に従っています。",
       aboutDisclaimerLabel: "免責事項",
       aboutDisclaimerBody: "Radikall は非公式の第三者クライアントであり、Radiko Co., Ltd. およびその放送パートナーとは一切関係ありません。個人利用と技術研究のみを想定しています。",
     },
     ko: {
-      languageSectionTitle: "0. 언어",
+      languageSectionTitle: "언어",
       languageSectionDescription: "",
-      regionSectionTitle: "1. 지역 및 해제",
+      regionSectionTitle: "지역 및 해제",
       regionSectionDescription: "",
-      appearanceSectionTitle: "5. 외관 및 상호작용",
+      appearanceSectionTitle: "외관 및 상호작용",
       appearanceSectionDescription: "",
-      generalSectionTitle: "7. 일반",
+      generalSectionTitle: "일반",
       generalSectionDescription: "",
       clearCacheTitle: "캐시 지우기",
+      interfaceLanguage: "표시 언어",
+      clearAction: "지우기",
       cacheCleared: "Web 캐시를 지웠습니다.",
       cacheClearFailed: "Web 캐시를 지울 수 없습니다.",
       aboutTitle: "정보 / 오픈소스 안내",
@@ -1949,7 +2015,7 @@ function settingsCopy(language: LanguageCode) {
       aboutCreditsLabel: "크레딧",
       aboutCreditsBody: "이 프로젝트는 jackyzy823/rajiko의 아이디어와 리버스 엔지니어링 작업을 바탕으로 합니다.",
       aboutCreditsUrl: "https://github.com/jackyzy823/rajiko",
-      aboutFontNotice: "인터페이스는 Noto Sans JP를 사용하며 SIL Open Font License 1.1 (OFL)을 따릅니다.",
+      aboutFontNotice: "인터페이스는 Noto Sans JP를 사용하며, 간체자는 Noto Sans SC에서 보충했습니다. 두 글꼴 모두 SIL Open Font License 1.1 (OFL)을 따릅니다.",
       aboutDisclaimerLabel: "면책 조항",
       aboutDisclaimerBody: "Radikall은 비공식 서드파티 클라이언트이며 Radiko Co., Ltd. 및 방송 파트너와 아무 관련이 없습니다. 개인 학습과 기술 연구 용도만을 전제로 합니다.",
     },

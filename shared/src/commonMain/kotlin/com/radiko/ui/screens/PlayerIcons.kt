@@ -58,6 +58,7 @@ internal object PlayerIcons {
     val ChevronLeft = strokeIcon("ChevronLeft", "M15 6l-6 6 6 6")
     val ChevronRight = strokeIcon("ChevronRight", "M9 6l6 6-6 6")
     val Close = strokeIcon("Close", "M6 6l12 12M18 6L6 18")
+    val Search = strokeIcon("Search", "M11 4.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 0 1 0-13z", "M16 16l4.5 4.5")
     val ExternalLink = strokeIcon(
         "ExternalLink",
         "M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4",

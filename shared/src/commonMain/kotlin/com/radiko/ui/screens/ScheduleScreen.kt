@@ -653,8 +653,21 @@ private fun ScheduleProgramRow(
 
 // ---------------------------------------------------------------- 宽屏：八列周视图
 
-/** 一屏显示几天：默认是过去 7 天加今天。 */
+/** 一屏最多显示几天：默认是过去 7 天加今天。窗口不够宽时少显示几天（见 [weekColumnsFor]）。 */
 private const val WEEK_COLUMNS = 8
+
+/** 详情面板的宽度加上和格子之间的间距。 */
+private val DetailPaneWidth = 300.dp
+private val DetailPaneGap = 24.dp
+
+/**
+ * 窗口放得下几列：每列至少 [MinDayColumnWidth]，3 到 8 列。
+ * 详情面板的位置一直留着（默认就选中正在播的那档），开关详情时列数不会跟着跳。
+ */
+internal fun weekColumnsFor(width: androidx.compose.ui.unit.Dp): Int {
+    val forGrid = width - 48.dp - DetailPaneWidth - DetailPaneGap - TimeAxisWidth
+    return (forGrid / MinDayColumnWidth).toInt().coerceIn(3, WEEK_COLUMNS)
+}
 
 @Composable
 private fun WeekSchedule(
@@ -667,106 +680,112 @@ private fun WeekSchedule(
     onOpenReplay: ((ProgramEntry) -> Unit)?,
     onOpenOnAir: () -> Unit,
 ) {
-    val strings = appStrings()
-    val palette = radikoPalette()
-    val todayKey = broadcastDayKey(now)
-    val todayIndex = scheduleDays.indexOf(todayKey)
-    val defaultStart = if (todayIndex >= 0) {
-        (todayIndex - (WEEK_COLUMNS - 1)).coerceAtLeast(0)
-    } else {
-        (scheduleDays.size - WEEK_COLUMNS).coerceAtLeast(0)
-    }
-    val maxStart = (scheduleDays.size - WEEK_COLUMNS).coerceAtLeast(0)
-    var windowStart by remember(scheduleDays.size, todayIndex) { mutableIntStateOf(defaultStart) }
-    val windowDays = scheduleDays.drop(windowStart).take(WEEK_COLUMNS)
-    val onAirProgram = byDay[todayKey]?.firstOrNull { it.statusAt(now) == ProgramStatus.OnAir }
-    var selected by remember(onAirProgram?.stationId) { mutableStateOf(onAirProgram) }
-    var jumpRequest by remember { mutableIntStateOf(0) }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val columns = weekColumnsFor(maxWidth)
+        val strings = appStrings()
+        val palette = radikoPalette()
+        val todayKey = broadcastDayKey(now)
+        val todayIndex = scheduleDays.indexOf(todayKey)
+        // 默认最右边一列是今天，往左是过去几天。
+        val defaultStart = if (todayIndex >= 0) {
+            (todayIndex - (columns - 1)).coerceAtLeast(0)
+        } else {
+            (scheduleDays.size - columns).coerceAtLeast(0)
+        }
+        val maxStart = (scheduleDays.size - columns).coerceAtLeast(0)
+        val step = if (columns > 3) columns - 1 else columns
+        var windowStart by remember(scheduleDays.size, todayIndex, columns) { mutableIntStateOf(defaultStart) }
+        val windowDays = scheduleDays.drop(windowStart).take(columns)
+        val onAirProgram = byDay[todayKey]?.firstOrNull { it.statusAt(now) == ProgramStatus.OnAir }
+        var selected by remember(onAirProgram?.stationId) { mutableStateOf(onAirProgram) }
+        var jumpRequest by remember { mutableIntStateOf(0) }
 
-    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
-        ScheduleHeader(
-            title = title,
-            onBack = onBack,
-            onJumpToNow = {
-                windowStart = defaultStart
-                selected = onAirProgram
-                jumpRequest++
-            },
-            modifier = Modifier.padding(start = 16.dp, end = 24.dp, top = 10.dp, bottom = 10.dp),
-            middle = {
-                WeekPager(
-                    windowDays = windowDays,
-                    isDefault = windowStart == defaultStart && todayIndex >= 0,
-                    canGoEarlier = windowStart > 0,
-                    canGoLater = windowStart < maxStart,
-                    onEarlier = { windowStart = (windowStart - (WEEK_COLUMNS - 1)).coerceAtLeast(0) },
-                    onLater = { windowStart = (windowStart + (WEEK_COLUMNS - 1)).coerceAtMost(maxStart) },
-                )
-            },
-        )
-        HorizontalDivider(thickness = 1.dp, color = palette.line)
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(start = 24.dp, end = 24.dp, top = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                WeekLegend(oldestDay = scheduleDays.firstOrNull(), todayKey = todayKey, now = now)
-                if (windowDays.isEmpty()) {
-                    Text(
-                        text = if (isLoading) strings.loading else strings.noScheduleAvailable,
-                        style = playerTextStyle(13),
-                        color = palette.ink2,
-                        modifier = Modifier.padding(vertical = 24.dp),
+        Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+            ScheduleHeader(
+                title = title,
+                onBack = onBack,
+                onJumpToNow = {
+                    windowStart = defaultStart
+                    selected = onAirProgram
+                    jumpRequest++
+                },
+                modifier = Modifier.padding(start = 16.dp, end = 24.dp, top = 10.dp, bottom = 10.dp),
+                middle = {
+                    WeekPager(
+                        windowDays = windowDays,
+                        // 「过去 7 天和今天」只在八列都放得下、停在默认位置时写。
+                        isDefault = columns == WEEK_COLUMNS && windowStart == defaultStart && todayIndex >= 0,
+                        canGoEarlier = windowStart > 0,
+                        canGoLater = windowStart < maxStart,
+                        onEarlier = { windowStart = (windowStart - step).coerceAtLeast(0) },
+                        onLater = { windowStart = (windowStart + step).coerceAtMost(maxStart) },
                     )
-                } else {
-                    WeekGrid(
-                        days = windowDays,
-                        byDay = byDay,
-                        todayKey = todayKey,
-                        now = now,
-                        selected = selected,
-                        jumpRequest = jumpRequest,
-                        onClickProgram = { program, status ->
-                            programClick(status, program, onOpenReplay, onOpenOnAir, onShowDetail = { selected = program })?.invoke()
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-            selected?.let { program ->
-                Column(
-                    modifier = Modifier
-                        .width(300.dp)
-                        .padding(bottom = 24.dp)
-                        .border(1.dp, palette.line, RoundedCornerShape(16.dp))
-                        .padding(16.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(strings.programDetailLabel, style = playerTextStyle(12), color = palette.ink2, modifier = Modifier.weight(1f))
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .clickable(role = Role.Button) { selected = null }
-                                .semantics { contentDescription = strings.closeDetail },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(PlayerIcons.Close, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(16.dp))
-                        }
+                },
+            )
+            HorizontalDivider(thickness = 1.dp, color = palette.line)
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(DetailPaneGap),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    WeekLegend(oldestDay = scheduleDays.firstOrNull(), todayKey = todayKey, now = now)
+                    if (windowDays.isEmpty()) {
+                        Text(
+                            text = if (isLoading) strings.loading else strings.noScheduleAvailable,
+                            style = playerTextStyle(13),
+                            color = palette.ink2,
+                            modifier = Modifier.padding(vertical = 24.dp),
+                        )
+                    } else {
+                        WeekGrid(
+                            days = windowDays,
+                            byDay = byDay,
+                            todayKey = todayKey,
+                            now = now,
+                            selected = selected,
+                            jumpRequest = jumpRequest,
+                            onClickProgram = { program, status ->
+                                programClick(status, program, onOpenReplay, onOpenOnAir, onShowDetail = { selected = program })?.invoke()
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
-                    ProgramDetailBody(
-                        program = program,
-                        status = program.statusAt(now),
-                        now = now,
-                        todayKey = todayKey,
-                        station = null,
-                        descriptionLines = 5,
-                        showHeading = true,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
+                }
+                selected?.let { program ->
+                    Column(
+                        modifier = Modifier
+                            .width(DetailPaneWidth)
+                            .padding(bottom = 24.dp)
+                            .border(1.dp, palette.line, RoundedCornerShape(16.dp))
+                            .padding(16.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(strings.programDetailLabel, style = playerTextStyle(12), color = palette.ink2, modifier = Modifier.weight(1f))
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .clickable(role = Role.Button) { selected = null }
+                                    .semantics { contentDescription = strings.closeDetail },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(PlayerIcons.Close, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        ProgramDetailBody(
+                            program = program,
+                            status = program.statusAt(now),
+                            now = now,
+                            todayKey = todayKey,
+                            station = null,
+                            descriptionLines = 5,
+                            showHeading = true,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
                 }
             }
         }
