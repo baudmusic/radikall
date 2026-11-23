@@ -3,6 +3,7 @@ package com.radiko.ui.viewmodel
 import com.radiko.auth.AuthSession
 import com.radiko.device.DeviceSpoofing
 import com.radiko.platform.ConnectionType
+import com.radiko.player.PlayerControlRequest
 import com.radiko.player.RadioPlayer
 import com.radiko.player.StreamPlaybackRequest
 import com.radiko.program.parseTokyoCompactTimestamp
@@ -56,6 +57,8 @@ class PlayerViewModelTest {
         override val playbackEnded = ended
         val dateTime = MutableStateFlow<Instant?>(null)
         override val playbackDateTime = dateTime
+        val controls = MutableSharedFlow<PlayerControlRequest>(extraBufferCapacity = 8)
+        override val controlRequests = controls
 
         val requests = mutableListOf<StreamPlaybackRequest>()
         var stopCount = 0
@@ -568,4 +571,47 @@ class PlayerViewModelTest {
     )
 
     private fun instant(compact: String) = parseTokyoCompactTimestamp(compact)!!
+
+    @Test
+    fun systemControlsDuringReplayGoThroughTheSameLogic() = vmTest {
+        vm.playTimefree(past, autoPlay = true)
+        runCurrent()
+        player.startSounding()
+        player.advance(2.minutes)
+        runCurrent()
+
+        // 通知栏拖到 10 分钟：重建会话，从那里开始放。
+        player.controls.tryEmit(PlayerControlRequest.SeekTo(pastStart + 10.minutes))
+        runCurrent()
+        assertEquals(pastStart + 10.minutes, player.requests.last().timefree?.seekAt)
+        player.startSounding()
+        player.advance(5.seconds)
+        runCurrent()
+
+        // 通知栏暂停：记住位置后停止；再按播放从这里继续。
+        val stopsBefore = player.stopCount
+        player.controls.tryEmit(PlayerControlRequest.Pause)
+        runCurrent()
+        assertEquals(stopsBefore + 1, player.stopCount)
+        assertEquals(pastStart + 10.minutes + 5.seconds, timefree.position)
+
+        val requestsBefore = player.requests.size
+        player.controls.tryEmit(PlayerControlRequest.Play)
+        runCurrent()
+        assertEquals(requestsBefore + 1, player.requests.size)
+        assertEquals(pastStart + 10.minutes + 5.seconds, player.requests.last().timefree?.seekAt)
+    }
+
+    @Test
+    fun systemControlRequestsAreIgnoredDuringLive() = vmTest {
+        vm.playStation("TBS")
+        runCurrent()
+        val requestsBefore = player.requests.size
+        player.controls.tryEmit(PlayerControlRequest.SeekTo(pastStart))
+        player.controls.tryEmit(PlayerControlRequest.Pause)
+        runCurrent()
+        assertEquals(PlaybackMode.Live, state.mode)
+        assertEquals(requestsBefore, player.requests.size)
+        assertEquals(0, player.stopCount)
+    }
 }

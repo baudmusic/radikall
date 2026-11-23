@@ -102,6 +102,32 @@ data class LiveSessionResponse(
     val expiresAtEpochMillis: Long,
 )
 
+/**
+ * POST /api/playback/timefree-session（和 Web 端 Worker 同一套接口，见 webApp/src/types.ts）。
+ * ft / to 是节目的起止时间，seek 是从哪个时刻开始播，省略时从 ft 开始。
+ */
+@Serializable
+data class TimefreeSessionRequest(
+    val stationId: String,
+    val preferredAreaId: String,
+    val ft: String,
+    val to: String,
+    val seek: String? = null,
+)
+
+@Serializable
+data class TimefreeSessionResponse(
+    val sessionId: String,
+    val stationId: String,
+    val resolvedAreaId: String,
+    /** master 播放列表；拖动时在后面加 `?seek=yyyyMMddHHmmss` 重新加载，不用重新认证。 */
+    val streamUrl: String,
+    val program: ProgramEntry,
+    /** 实际开始的时刻（请求的 seek 夹到节目范围里以后）。 */
+    val seek: String,
+    val expiresAtEpochMillis: Long,
+)
+
 @Serializable
 data class ErrorResponse(
     val message: String,

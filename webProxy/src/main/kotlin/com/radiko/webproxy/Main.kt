@@ -3,13 +3,16 @@ package com.radiko.webproxy
 import com.radiko.auth.RadikoAuth
 import com.radiko.auth.TokenManager
 import com.radiko.program.ProgramRepository
+import com.radiko.program.ProgramStatus
 import com.radiko.program.broadcastDayKey
 import com.radiko.program.parseTokyoCompactTimestamp
+import com.radiko.program.statusAt
+import com.radiko.program.tokyoCompactTimestamp
 import com.radiko.station.PrefectureData
-import com.radiko.text.plainTextSummary
 import com.radiko.station.ProgramEntry
 import com.radiko.station.StationRegistry
 import com.radiko.stream.StreamUrlResolver
+import com.radiko.text.plainTextSummary
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.cio.CIO as ClientCIO
@@ -23,6 +26,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
@@ -43,14 +47,15 @@ import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
-import io.ktor.serialization.kotlinx.json.json
 import java.io.File
 import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.datetime.Clock
+import kotlinx.datetime.Instant
 import kotlinx.serialization.json.Json
 
 private const val DEFAULT_AREA_ID = "JP13"
@@ -221,6 +226,58 @@ fun Application.module() {
                 )
             }
 
+            // 回听会话：认证和直播一样，只是上游地址换成回听的 master。之后的 master / proxy 路由和直播共用。
+            post("/playback/timefree-session") {
+                val request = call.receive<TimefreeSessionRequest>()
+                val station = StationRegistry.getStation(request.stationId) ?: return@post call.respond(
+                    HttpStatusCode.NotFound,
+                    ErrorResponse("Unknown station: ${request.stationId}"),
+                )
+                val ft = parseTokyoCompactTimestamp(request.ft)
+                val to = parseTokyoCompactTimestamp(request.to)
+                if (ft == null || to == null || to <= ft) {
+                    return@post call.respond(
+                        HttpStatusCode.BadRequest,
+                        ErrorResponse("ft / to must be yyyyMMddHHmmss (Tokyo) with to > ft"),
+                    )
+                }
+                // 只放行节目表里真实存在、现在能回听的节目，不当成任意时段的下载接口。
+                val now = clock.now()
+                val program = programRepository.fetchWeeklyPrograms(station.id)
+                    .firstOrNull { it.startAt == request.ft && it.endAt == request.to }
+                val status = program?.statusAt(now)
+                val allowed = status == ProgramStatus.Replayable ||
+                    (status == ProgramStatus.OnAir && program.timefreeAvailable)
+                if (program == null || !allowed) {
+                    return@post call.respond(
+                        HttpStatusCode.Forbidden,
+                        ErrorResponse("This program is not available for time-free playback"),
+                    )
+                }
+                val seek = clampTimefreeSeek(request.seek, program.startAt, program.endAt, now)
+                val authSession = tokenManager.getSessionForStation(station, request.preferredAreaId)
+                val upstreamMasterUrl = streamUrlResolver.buildTimefreeStreamUrl(station.id, program.startAt, program.endAt, seek)
+                val session = liveSessionStore.create(
+                    stationId = station.id,
+                    resolvedAreaId = authSession.areaId,
+                    authToken = authSession.token,
+                    userAgent = authSession.deviceInfo.userAgent,
+                    upstreamMasterUrl = upstreamMasterUrl,
+                    timefree = TimefreeRange(program.startAt, program.endAt),
+                )
+                call.respond(
+                    TimefreeSessionResponse(
+                        sessionId = session.id,
+                        stationId = station.id,
+                        resolvedAreaId = authSession.areaId,
+                        streamUrl = "/api/playback/live/${session.id}/master.m3u8",
+                        program = compactScheduleProgram(program),
+                        seek = seek,
+                        expiresAtEpochMillis = session.expiresAt.toEpochMilliseconds(),
+                    ),
+                )
+            }
+
             get("/playback/live/{sessionId}/audio.mp3") {
                 val session = resolveLiveSession(call.parameters["sessionId"], liveSessionStore)
                     ?: return@get call.respond(
@@ -238,12 +295,21 @@ fun Application.module() {
                         ErrorResponse("Playback session expired"),
                     )
 
+                // 回听时拖动：同一个会话换一个起点，沿用会话里的 token，不重新认证。token 过期时上游会 401，前端再建新会话。
+                val timefree = session.timefree
+                val seekParam = call.request.queryParameters["seek"]
+                val masterUrl = if (timefree != null && seekParam != null) {
+                    val seek = clampTimefreeSeek(seekParam, timefree.ft, timefree.to, clock.now())
+                    streamUrlResolver.buildTimefreeStreamUrl(session.stationId, timefree.ft, timefree.to, seek)
+                } else {
+                    session.upstreamMasterUrl
+                }
                 val upstreamResponse = fetchUpstream(
                     httpClient = httpClient,
-                    targetUrl = session.upstreamMasterUrl,
+                    targetUrl = masterUrl,
                     session = session,
                 )
-                proxyResponse(call, upstreamResponse, session, session.upstreamMasterUrl)
+                proxyResponse(call, upstreamResponse, session, masterUrl)
             }
 
             get("/playback/live/{sessionId}/proxy") {
@@ -419,6 +485,20 @@ private fun startFfmpegTranscoder(proxyMasterUrl: String): Process {
             exception,
         )
     }
+}
+
+/**
+ * 回听的起点夹到节目范围里，也不能晚于现在（正在播的节目只能追到比实时晚一点的地方）。
+ * 格式不对或者没给时从节目开头播。和 Worker 的 clampTimefreeSeek 一样。
+ */
+private fun clampTimefreeSeek(value: String?, ft: String, to: String, now: Instant): String {
+    val requested = value?.let(::parseTokyoCompactTimestamp)
+    val start = parseTokyoCompactTimestamp(ft)
+    val end = parseTokyoCompactTimestamp(to)
+    if (requested == null || start == null || end == null) return ft
+    // 留 10 秒，夹到最后一刻时 radiko 还能给出至少一段。
+    val latest = minOf(end - 10.seconds, now - 30.seconds)
+    return tokyoCompactTimestamp(maxOf(start, minOf(requested, latest)))
 }
 
 private fun resolveLiveSession(
