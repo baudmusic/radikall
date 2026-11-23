@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
@@ -48,21 +49,16 @@ fun main() = application {
     var isWindowVisible by remember { mutableStateOf(true) }
     var isSettingsVisible by remember { mutableStateOf(false) }
     var bringToFrontTrigger by remember { mutableStateOf(0) }
+    // 托盘右键弹窗的位置（屏幕坐标）；为 null 时不显示。
+    var trayPopupAnchor by remember { mutableStateOf<IntOffset?>(null) }
     val trayController = remember {
         DesktopTrayController(
             onRestoreWindow = {
                 isWindowVisible = true
                 bringToFrontTrigger++
             },
-            onChooseStation = {
-                nowPlayingViewModel.hideSchedule()
-                nowPlayingViewModel.hide()
-                isSettingsVisible = false
-                isWindowVisible = true
-                bringToFrontTrigger++
-            },
-            onTogglePlayback = playerViewModel::togglePlayback,
-            onExit = ::exitApplication,
+            onShowPopup = { x, y -> trayPopupAnchor = IntOffset(x, y) },
+            onHidePopup = { trayPopupAnchor = null },
         )
     }
     val screenSize = Toolkit.getDefaultToolkit().screenSize
@@ -204,5 +200,21 @@ fun main() = application {
                 }
             }
         }
+    }
+
+    // 托盘右键弹窗：和 App 同一套主题和字体，失去焦点就收起。
+    LaunchedEffect(trayPopupAnchor) {
+        trayController.setPopupVisible(trayPopupAnchor != null)
+    }
+    trayPopupAnchor?.let { anchor ->
+        TrayPopupWindow(
+            anchor = anchor,
+            playerState = playerState,
+            settings = settingsState,
+            onTogglePlayback = playerViewModel::togglePlayback,
+            onOpenApp = trayController::showMainWindow,
+            onQuit = ::exitApplication,
+            onDismiss = { trayPopupAnchor = null },
+        )
     }
 }
