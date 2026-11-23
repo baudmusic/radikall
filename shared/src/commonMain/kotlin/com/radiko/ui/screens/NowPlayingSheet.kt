@@ -1,5 +1,7 @@
 package com.radiko.ui.screens
 
+import com.radiko.ui.components.LocalWindowChrome
+import androidx.compose.foundation.layout.height
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -267,9 +269,9 @@ fun NowPlayingSheet(
                         wide = true,
                         modifier = Modifier
                             .statusBarsPadding()
-                            .padding(start = 16.dp, end = 24.dp, top = 12.dp, bottom = 12.dp),
+                            .height(72.dp)
+                            .padding(start = 20.dp, end = if (LocalWindowChrome.current != null) 8.dp else 24.dp),
                     )
-                    HorizontalDivider(thickness = 1.dp, color = palette.line)
                     BoxWithConstraints(
                         modifier = Modifier
                             .weight(1f)

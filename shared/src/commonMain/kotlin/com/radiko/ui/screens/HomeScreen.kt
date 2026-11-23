@@ -1,5 +1,18 @@
 package com.radiko.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.Dp
+import com.radiko.ui.components.LocalWindowChrome
+import com.radiko.ui.components.WindowControls
+import com.radiko.ui.components.windowDragArea
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -22,12 +35,8 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -53,8 +62,6 @@ import com.radiko.program.progressAt
 import com.radiko.station.ALL_AREAS_ID
 import com.radiko.station.StationCatalog
 import com.radiko.station.StationRegistry
-import com.radiko.ui.components.TopBarActionButton
-import com.radiko.ui.components.drawSettingsIcon
 import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.viewmodel.PlaybackMode
 import com.radiko.ui.viewmodel.RadikoAppGraph
@@ -143,114 +150,62 @@ fun HomeScreen(
         color = MaterialTheme.colorScheme.background,
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-            // 桌面宽屏（驾驶模式除外）：海报卡片，搜索框挪到「东京 · 15 个电台」右边。
-            val wideHome = maxWidth >= WideLayoutBreakpoint && !drivingModeEnabled
+            // 横卡的栏数跟着宽度走（canvas「主页 · 横卡」）：≥1400 三栏，980–1399 两栏，手机一栏；驾驶模式卡片更大。
+            val wide = maxWidth >= WideLayoutBreakpoint
+            val columns = when {
+                drivingModeEnabled -> GridCells.Adaptive(420.dp)
+                maxWidth >= 1400.dp -> GridCells.Fixed(3)
+                wide -> GridCells.Fixed(2)
+                else -> GridCells.Fixed(1)
+            }
+            val sidePadding = if (wide) 32.dp else 16.dp
+            var searchOpen by remember { mutableStateOf(false) }
+            val showMobileSearch = !wide && !drivingModeEnabled && (searchOpen || stationState.searchQuery.isNotEmpty())
             Column(modifier = Modifier.fillMaxSize()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 24.dp, vertical = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    if (showHeader) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Image(
-                                painter = painterResource(Res.drawable.logo1),
-                                contentDescription = "Radikall logo",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .padding(vertical = 2.dp),
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                TopBarActionButton(
-                                    onClick = onOpenSettings,
-                                    buttonSize = 40.dp,
-                                    drawIcon = { iconColor -> drawSettingsIcon(iconColor) },
-                                )
-                                AreaSelector(
-                                    currentAreaId = playerState.currentAreaId,
-                                    onAreaSelected = { areaId ->
-                                        playerViewModel.switchArea(areaId)
-                                        stationListViewModel.switchArea(areaId)
-                                    },
-                                    includeAllAreas = true,
-                                )
+                if (showHeader) {
+                    HomeHeader(
+                        wide = wide,
+                        drivingMode = drivingModeEnabled,
+                        currentAreaId = playerState.currentAreaId,
+                        onAreaSelected = { areaId ->
+                            playerViewModel.switchArea(areaId)
+                            stationListViewModel.switchArea(areaId)
+                        },
+                        query = stationState.searchQuery,
+                        onQueryChange = stationListViewModel::updateSearchQuery,
+                        searchOpen = showMobileSearch,
+                        onToggleSearch = {
+                            if (showMobileSearch) {
+                                stationListViewModel.updateSearchQuery("")
+                                searchOpen = false
+                            } else {
+                                searchOpen = true
                             }
-                        }
-                    }
-
-                    if (wideHome) {
-                        // 桌面宽屏：「东京 · 15 个电台」，搜索框放在这一行的右边，不再横贯整屏。
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text(
-                                text = strings.areaLabel(playerState.currentAreaId),
-                                style = playerTextStyle(17, FontWeight.SemiBold),
-                                color = radikoPalette().ink,
-                            )
-                            Text(
-                                text = strings.stationCount(stationState.sections.sumOf { it.stations.size }),
-                                style = playerTextStyle(13),
-                                color = radikoPalette().ink2,
-                                modifier = Modifier.weight(1f),
-                            )
-                            StationSearchField(
-                                query = stationState.searchQuery,
-                                onQueryChange = stationListViewModel::updateSearchQuery,
-                                placeholder = strings.searchStationsPlaceholder,
-                                modifier = Modifier.width(340.dp),
-                            )
-                        }
-                    } else if (!drivingModeEnabled) {
-                        OutlinedTextField(
-                            modifier = Modifier.fillMaxWidth(),
-                            value = stationState.searchQuery,
-                            onValueChange = stationListViewModel::updateSearchQuery,
-                            singleLine = true,
-                            placeholder = {
-                                Text(
-                                    text = strings.searchStationsPlaceholder,
-                                    color = radikoPalette().ink3,
-                                )
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                unfocusedContainerColor = radikoPalette().surfaceSunken,
-                                focusedContainerColor = radikoPalette().surfaceSunken,
-                                unfocusedBorderColor = radikoPalette().line,
-                                focusedBorderColor = radikoPalette().ink3,
-                                cursorColor = radikoPalette().info,
-                                focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                                unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            ),
-                        )
-                    }
-
-                    playerState.error?.takeIf { it.isNotBlank() }?.let { error ->
-                        Text(
-                            text = error,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
+                        },
+                        onOpenSettings = onOpenSettings,
+                    )
+                }
+                if (showMobileSearch) {
+                    StationSearchField(
+                        query = stationState.searchQuery,
+                        onQueryChange = stationListViewModel::updateSearchQuery,
+                        placeholder = strings.searchStationsPlaceholder,
+                        height = 42.dp,
+                        autoFocus = stationState.searchQuery.isEmpty(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
+                    )
                 }
 
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = radikoPalette().line,
-                )
+                playerState.error?.takeIf { it.isNotBlank() }?.let { error ->
+                    Text(
+                        text = error,
+                        color = radikoPalette().accent,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(horizontal = sidePadding, vertical = 6.dp),
+                    )
+                }
 
                 Box(modifier = Modifier.weight(1f)) {
                     if (stationState.isEmpty) {
@@ -260,7 +215,7 @@ fun HomeScreen(
                         ) {
                             Text(
                                 text = strings.noStationsFound,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                color = radikoPalette().ink2,
                             )
                         }
                     } else {
@@ -278,17 +233,11 @@ fun HomeScreen(
                                     },
                                 ),
                             state = stationGridState,
-                            // 桌面宽屏是海报卡片（每列至少 240，窗口越宽列数越多）；手机和驾驶模式是横向卡片。
-                            columns = GridCells.Adaptive(
-                                minSize = when {
-                                    wideHome -> 240.dp
-                                    drivingModeEnabled -> 340.dp
-                                    else -> 300.dp
-                                },
-                            ),
-                            contentPadding = PaddingValues(if (drivingModeEnabled) 28.dp else 24.dp),
-                            horizontalArrangement = Arrangement.spacedBy(if (wideHome) 16.dp else if (drivingModeEnabled) 18.dp else 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(if (wideHome) 16.dp else if (drivingModeEnabled) 18.dp else 14.dp),
+                            columns = columns,
+                            // 底部留出悬浮播放条的位置，滚到底不会被挡住。
+                            contentPadding = PaddingValues(start = sidePadding, end = sidePadding, top = 8.dp, bottom = 128.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (wide) 16.dp else 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (wide) 16.dp else 10.dp),
                         ) {
                             stationState.sections.forEachIndexed { sectionIndex, section ->
                                 strings.stationSectionTitle(section)?.let { title ->
@@ -318,53 +267,44 @@ fun HomeScreen(
                                     } else {
                                         null
                                     }
-                                    if (wideHome) {
-                                        StationTile(
-                                            station = station,
-                                            isActive = isActive,
-                                            onClick = { playerViewModel.playStation(station.id) },
-                                            program = program,
-                                            isPlaying = playerState.isPlaying && isActive,
-                                            programState = programState,
-                                            progress = program?.progressAt(clockNow) ?: 0f,
-                                            endLabel = program?.let { strings.untilTime(it.endAt) },
-                                            areaLabel = areaLabel,
-                                        )
-                                    } else {
-                                        StationCard(
-                                            station = station,
-                                            isActive = isActive,
-                                            onClick = { playerViewModel.playStation(station.id) },
-                                            program = program,
-                                            isPlaying = playerState.isPlaying && isActive,
-                                            programState = programState,
-                                            progress = program?.progressAt(clockNow) ?: 0f,
-                                            endLabel = program?.let { strings.untilTime(it.endAt) },
-                                            emphasized = drivingModeEnabled,
-                                            areaLabel = areaLabel,
-                                        )
-                                    }
+                                    StationCard(
+                                        station = station,
+                                        isActive = isActive,
+                                        onClick = { playerViewModel.playStation(station.id) },
+                                        program = program,
+                                        isPlaying = playerState.isPlaying && isActive,
+                                        programState = programState,
+                                        progress = program?.progressAt(clockNow) ?: 0f,
+                                        endLabel = program?.let { strings.untilTime(it.endAt) },
+                                        emphasized = drivingModeEnabled,
+                                        areaLabel = areaLabel,
+                                        wide = wide,
+                                    )
                                 }
                             }
                         }
                     }
-                }
 
-                PlayerBar(
-                    playerState = playerState,
-                    onTogglePlayback = playerViewModel::togglePlayback,
-                    onClick = {
-                        playerState.currentStation?.let { station ->
-                            nowPlayingViewModel.show(station.id)
-                        }
-                    },
-                    onSwipeUp = {
-                        playerState.currentStation?.let { station ->
-                            nowPlayingViewModel.show(station.id)
-                        }
-                    },
-                    drivingModeEnabled = drivingModeEnabled,
-                )
+                    PlayerBar(
+                        playerState = playerState,
+                        onTogglePlayback = playerViewModel::togglePlayback,
+                        onClick = {
+                            playerState.currentStation?.let { station ->
+                                nowPlayingViewModel.show(station.id)
+                            }
+                        },
+                        onSwipeUp = {
+                            playerState.currentStation?.let { station ->
+                                nowPlayingViewModel.show(station.id)
+                            }
+                        },
+                        drivingModeEnabled = drivingModeEnabled,
+                        liveProgress = playerState.currentProgram?.progressAt(clockNow),
+                        untilLabel = playerState.currentProgram?.let { strings.untilTime(it.endAt) },
+                        wide = wide,
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                    )
+                }
             }
 
             // 回听入口的操作（REPLAY_UI_ENABLED 关着时界面上一律置灰，传了也不会用）。
@@ -477,6 +417,105 @@ fun HomeScreen(
                 )
             }
         }
+    }
+}
+
+/**
+ * 首页顶栏只有一行（canvas「顶栏 · 每个页面只有一行」）：标志按原大，细竖线后面是地区（文字按钮）；
+ * 右边细边框搜索框（手机上是放大镜）和齿轮。桌面上这一行就是窗口顶栏：行尾是窗口按钮，整行可以拖动窗口。
+ */
+@Composable
+private fun HomeHeader(
+    wide: Boolean,
+    drivingMode: Boolean,
+    currentAreaId: String,
+    onAreaSelected: (String) -> Unit,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    searchOpen: Boolean,
+    onToggleSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val strings = appStrings()
+    val palette = radikoPalette()
+    val chrome = LocalWindowChrome.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowDragArea(chrome)
+            .statusBarsPadding()
+            .height(if (wide) 72.dp else 60.dp)
+            .padding(start = if (wide) 32.dp else 16.dp, end = if (chrome != null) 8.dp else if (wide) 22.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Image(
+            painter = painterResource(Res.drawable.logo1),
+            contentDescription = "Radikall",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.height(if (wide) 40.dp else 32.dp),
+        )
+        Box(
+            modifier = Modifier
+                .padding(horizontal = if (wide) 20.dp else 14.dp)
+                .width(1.dp)
+                .height(if (wide) 22.dp else 18.dp)
+                .background(palette.lineStrong),
+        )
+        AreaSelector(
+            currentAreaId = currentAreaId,
+            onAreaSelected = onAreaSelected,
+            includeAllAreas = true,
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        if (wide && !drivingMode) {
+            StationSearchField(
+                query = query,
+                onQueryChange = onQueryChange,
+                placeholder = strings.searchStationsPlaceholder,
+                modifier = Modifier
+                    .width(300.dp)
+                    .padding(end = 8.dp),
+            )
+        }
+        if (!wide && !drivingMode) {
+            HeaderIconButton(
+                icon = PlayerIcons.Search,
+                contentDescription = strings.searchStationsPlaceholder,
+                active = searchOpen,
+                onClick = onToggleSearch,
+            )
+        }
+        HeaderIconButton(
+            icon = PlayerIcons.Settings,
+            contentDescription = strings.settingsTitle,
+            onClick = onOpenSettings,
+        )
+        WindowControls()
+    }
+}
+
+/** 顶栏上的图标按钮：墨色细线，悬停 0.24 秒渐变成韓紅花，没有圆形灰底。 */
+@Composable
+internal fun HeaderIconButton(
+    icon: ImageVector,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    active: Boolean = false,
+    tint: Color = radikoPalette().icon,
+    iconSize: Dp = 20.dp,
+    hoverTint: Color = radikoPalette().accent,
+) {
+    val palette = radikoPalette()
+    val interactionSource = remember { MutableInteractionSource() }
+    val color = animatedHoverTint(interactionSource, rest = if (active) palette.accent else tint, hover = hoverTint)
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .hoverIfSupported(interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(imageVector = icon, contentDescription = contentDescription, tint = color, modifier = Modifier.size(iconSize))
     }
 }
 

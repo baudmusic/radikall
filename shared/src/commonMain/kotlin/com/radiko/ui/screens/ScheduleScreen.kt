@@ -1,5 +1,9 @@
 package com.radiko.ui.screens
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import com.radiko.ui.components.LocalWindowChrome
+import com.radiko.ui.components.WindowControls
+import com.radiko.ui.components.windowDragArea
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -173,21 +177,20 @@ private fun ScheduleHeader(
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
+    // 桌面上这一行就是窗口顶栏：行尾是窗口按钮，整行能拖动窗口。
+    val chrome = LocalWindowChrome.current
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().windowDragArea(chrome),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (middle != null) 10.dp else 4.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .clickable(role = Role.Button, onClick = onBack)
-                .semantics { contentDescription = strings.backToPlayer },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(PlayerIcons.ChevronLeft, contentDescription = null, tint = palette.ink, modifier = Modifier.size(24.dp))
-        }
+        HeaderIconButton(
+            icon = PlayerIcons.ChevronLeft,
+            contentDescription = strings.backToPlayer,
+            onClick = onBack,
+            tint = palette.ink,
+            iconSize = 24.dp,
+        )
         Column(modifier = if (middle != null) Modifier else Modifier.weight(1f)) {
             Text(strings.scheduleTitle, style = playerTextStyle(17, FontWeight.SemiBold, lineHeight = 1.3f), color = palette.ink)
             if (title.isNotBlank()) {
@@ -198,21 +201,27 @@ private fun ScheduleHeader(
             Box(Modifier.weight(1f))
             middle()
         }
+        // 「回到现在」：细边框胶囊，悬停细框和字渐变成瑠璃。
+        val jumpInteraction = remember { MutableInteractionSource() }
+        val jumpFrame = animatedFrame(jumpInteraction, restColor = palette.lineStrong, hoverScale = 1f, pressScale = 0.96f)
+        val jumpInk = animatedHoverTint(jumpInteraction, rest = palette.ink, hover = palette.lineHover)
         Box(
             modifier = Modifier
                 .height(36.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .border(1.dp, palette.lineStrong, RoundedCornerShape(18.dp))
-                .clickable(role = Role.Button, onClick = onJumpToNow)
+                .scaled(jumpFrame.scale)
+                .border(1.dp, jumpFrame.border, RoundedCornerShape(18.dp))
+                .hoverIfSupported(jumpInteraction)
+                .clickable(interactionSource = jumpInteraction, indication = null, role = Role.Button, onClick = onJumpToNow)
                 .padding(horizontal = 14.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(strings.jumpToNow, style = playerTextStyle(13, FontWeight.Medium), color = palette.ink)
+            Text(strings.jumpToNow, style = playerTextStyle(13, FontWeight.Medium), color = jumpInk)
         }
+        WindowControls()
     }
 }
 
-/** 灰底的小提示条（最早一天的过期提醒）。 */
+/** 细框的小提示条（最早一天的过期提醒），没有底色。 */
 @Composable
 private fun HintBox(text: String, modifier: Modifier = Modifier) {
     val palette = radikoPalette()
@@ -222,7 +231,7 @@ private fun HintBox(text: String, modifier: Modifier = Modifier) {
         color = palette.ink2,
         modifier = modifier
             .fillMaxWidth()
-            .background(palette.surfaceSunken, RoundedCornerShape(8.dp))
+            .border(1.dp, palette.lineStrong, RoundedCornerShape(8.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp),
     )
 }
@@ -244,7 +253,7 @@ private fun ProgramDetailBody(
     val about = remember(program) { programAboutText(program) }
     val statusLine = detailStatusLine(program, status, now, todayKey, strings)
     Column(modifier = modifier.fillMaxWidth()) {
-        ProgramCover(imageUrl = program.imageUrl, station = station, panelColor = palette.surfaceSunken)
+        ProgramCover(imageUrl = program.imageUrl, station = station, panelColor = palette.page)
         if (showHeading) {
             Text(
                 text = "${dayDateLabel(program.dayKey, todayKey, strings)} · ${broadcastRange(program)}",
@@ -381,7 +390,7 @@ private fun DaySchedule(
                 if (todayIndex >= 0 && dayKey != todayKey) onSelectDay(todayIndex)
                 jumpRequest++
             },
-            modifier = Modifier.padding(start = 8.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+            modifier = Modifier.padding(start = 8.dp, end = if (LocalWindowChrome.current != null) 8.dp else 16.dp, top = 10.dp, bottom = 6.dp),
         )
         DateStrip(
             days = scheduleDays,
@@ -709,7 +718,7 @@ private fun WeekSchedule(
                     selected = onAirProgram
                     jumpRequest++
                 },
-                modifier = Modifier.padding(start = 16.dp, end = 24.dp, top = 10.dp, bottom = 10.dp),
+                modifier = Modifier.padding(start = 16.dp, end = if (LocalWindowChrome.current != null) 8.dp else 24.dp, top = 10.dp, bottom = 10.dp),
                 middle = {
                     WeekPager(
                         windowDays = windowDays,

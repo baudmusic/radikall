@@ -1,13 +1,28 @@
 package com.radiko.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
+import com.radiko.ui.components.LocalWindowChrome
+import com.radiko.ui.components.WindowControls
+import com.radiko.ui.components.windowDragArea
+import kotlin.math.roundToInt
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -57,10 +72,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.Role
@@ -89,9 +102,6 @@ import com.radiko.ui.viewmodel.RadikoAppGraph
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
-import org.jetbrains.compose.resources.painterResource
-import radiko_app.shared.generated.resources.Res
-import radiko_app.shared.generated.resources.logo
 
 private data class DropdownOption<T>(
     val label: String,
@@ -101,16 +111,21 @@ private data class DropdownOption<T>(
 /** 设置的各节，按这个顺序排；左边目录也是这个顺序。 */
 private enum class SettingsSectionId { Language, Region, Playback, Timer, Network, Appearance, Desktop, General, About }
 
-/** 右边内容一栏最宽多少；左边目录多宽。 */
+/** 右边内容一栏最宽多少；左边目录多宽；目录每项多高（红点按这个高度滑）。 */
 private val SettingsContentMaxWidth = 760.dp
-private val SettingsSidebarWidth = 260.dp
+private val SettingsSidebarWidth = 232.dp
+private val SettingsNavItemHeight = 38.dp
+
+/** 手机上放到标题下面一行的控件：分段按钮占满一行、各格等宽。 */
+private val LocalStackedControl = compositionLocalOf { false }
 
 /**
- * 设置。版式见 canvas「设置 · 桌面（左侧目录）」，和播放页、节目表同一套写法：
- * - 桌面宽屏（≥980dp）：左边固定目录（点了右边滚到那一节），右边每节一个标题和一句说明，下面一块面板，一行一项：左说明，右控件。
- * - 手机：顶栏是返回箭头加「设置」，各节从上往下排，样式相同；放不下的分段按钮换到说明下面一行。
- * - 只有一层框，不再卡里套卡；鼠标悬停只改控件自己的颜色，整行没有灰底。
- * - 2–5 个选项用分段按钮（选中是白底浮起）；开关自己画（关是中性灰，开是韓紅花）；下拉框是细边框方块。
+ * 设置。版式见 canvas「设置 · 墨朱藍」：
+ * - 顶上一行是返回 + 「设置」；桌面上这一行就是窗口顶栏（行尾窗口按钮，整行能拖动窗口）。
+ * - 桌面宽屏（≥980dp）：左边目录没有底色，选中是墨色加粗 + 一个滑过去的红点；点了右边滚到那一节。
+ * - 每节一个标题和一句说明，下面先一根墨色实线，行与行之间墨 8% 细线，没有卡片框。
+ * - 红只做记号（目录红点、分段选中的细框、主题选中的框）；蓝是打开的开关、链接和提示。没有灰底。
+ * - 手机：各节从上往下排；分段按钮放到标题下面占满一行。
  * - 「网络与流量」只在手机上出现，「桌面行为」只在电脑上出现。
  */
 @Composable
@@ -190,7 +205,7 @@ fun SettingsScreen(
         BoxWithConstraints(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             val wide = maxWidth >= WideLayoutBreakpoint
             val content: @Composable (Modifier) -> Unit = { contentModifier ->
-                Column(modifier = contentModifier, verticalArrangement = Arrangement.spacedBy(40.dp)) {
+                Column(modifier = contentModifier, verticalArrangement = Arrangement.spacedBy(if (wide) 48.dp else 44.dp)) {
                     cacheClearMessage?.let { SettingsBanner(it) }
                     sections.forEach { (id, title) ->
                         Box(modifier = Modifier.onPlaced { sectionOffsets[id] = it.positionInParent().y.toInt() }) {
@@ -213,47 +228,44 @@ fun SettingsScreen(
                 }
             }
 
-            if (wide) {
-                Row(modifier = Modifier.fillMaxSize()) {
-                    SettingsSidebar(
-                        title = strings.settingsTitle,
-                        backLabel = strings.back,
-                        onBack = onBack,
-                        items = sections,
-                        current = currentSection,
-                        onSelect = { id ->
-                            scope.launch {
-                                pinnedSection = id to -1
-                                scroll.animateScrollTo(sectionOffsets[id] ?: 0)
-                                pinnedSection = id to scroll.value
-                            }
-                        },
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .verticalScroll(scroll),
-                    ) {
-                        content(
-                            Modifier
-                                .widthIn(max = SettingsContentMaxWidth)
-                                .fillMaxWidth()
-                                .padding(start = 56.dp, end = 56.dp, top = 32.dp, bottom = 48.dp),
+            Column(modifier = Modifier.fillMaxSize()) {
+                SettingsHeader(title = strings.settingsTitle, backLabel = strings.back, onBack = onBack, wide = wide)
+                if (wide) {
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        SettingsSidebar(
+                            items = sections,
+                            current = currentSection,
+                            onSelect = { id ->
+                                scope.launch {
+                                    pinnedSection = id to -1
+                                    scroll.animateScrollTo(sectionOffsets[id] ?: 0)
+                                    pinnedSection = id to scroll.value
+                                }
+                            },
                         )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .verticalScroll(scroll),
+                        ) {
+                            content(
+                                Modifier
+                                    .widthIn(max = SettingsContentMaxWidth + 120.dp)
+                                    .fillMaxWidth()
+                                    .padding(start = 64.dp, end = 56.dp, top = 16.dp, bottom = 48.dp),
+                            )
+                        }
                     }
-                }
-            } else {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    SettingsTopBar(title = strings.settingsTitle, backLabel = strings.back, onBack = onBack)
-                    HorizontalDivider(thickness = 1.dp, color = palette.line)
+                } else {
                     Column(
                         modifier = Modifier
-                            .fillMaxSize()
+                            .weight(1f)
+                            .fillMaxWidth()
                             .verticalScroll(scroll)
                             .navigationBarsPadding(),
                     ) {
-                        content(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp))
+                        content(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 40.dp))
                     }
                 }
             }
@@ -417,6 +429,7 @@ private fun SettingsSectionBlock(
                         SettingsRow(
                             title = strings.alarmStationTitle,
                             subtitle = if (PlatformEnvironment.platformType == PlatformType.DESKTOP) strings.alarmDesktopHint else "",
+                            hint = PlatformEnvironment.platformType == PlatformType.DESKTOP,
                             stacked = stacked,
                         ) {
                             SettingsSelect(
@@ -463,14 +476,14 @@ private fun SettingsSectionBlock(
                 listOf(
                     {
                         SettingsRow(title = strings.themeModeTitle, subtitle = strings.themeModeSubtitle, stacked = stacked) {
-                            val modes = listOf(AppThemeMode.SYSTEM, AppThemeMode.LIGHT, AppThemeMode.DARK)
-                            SettingsSegmented(
+                            ThemePicker(
+                                current = settingsState.themeMode,
                                 options = listOf(
-                                    strings.followSystem to (settingsState.themeMode == AppThemeMode.SYSTEM),
-                                    strings.lightTheme to (settingsState.themeMode == AppThemeMode.LIGHT),
-                                    strings.darkTheme to (settingsState.themeMode == AppThemeMode.DARK),
+                                    AppThemeMode.SYSTEM to strings.followSystem,
+                                    AppThemeMode.LIGHT to strings.lightTheme,
+                                    AppThemeMode.DARK to strings.darkTheme,
                                 ),
-                                onSelect = { index -> settingsRepository.updateThemeMode(modes[index]) },
+                                onSelect = settingsRepository::updateThemeMode,
                             )
                         }
                     },
@@ -521,19 +534,19 @@ private fun SettingsSectionBlock(
             SettingsPanel(
                 listOf(
                     {
-                        SettingsRow(
-                            title = "",
-                            subtitle = strings.aboutBody(PlatformRuntimeInfo.versionName),
-                            leading = {
-                                // logo.png 是透明底上的白色单色图：按正文颜色重新上色，浅色模式是墨色、深色模式是白練。
-                                Image(
-                                    painter = painterResource(Res.drawable.logo),
-                                    contentDescription = null,
-                                    colorFilter = ColorFilter.tint(palette.ink),
-                                    modifier = Modifier.size(48.dp),
-                                )
-                            },
-                        ) {}
+                        // 最上面是开发者的个人标志（五个方块，跟着正文颜色走）和版本号。
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        ) {
+                            PersonalLogo(width = if (stacked) 140.dp else 160.dp, color = palette.ink)
+                            Text(
+                                text = strings.aboutBody(PlatformRuntimeInfo.versionName),
+                                style = playerTextStyle(13),
+                                color = palette.ink2,
+                            )
+                        }
                     },
                     {
                         AboutBlock(
@@ -583,100 +596,87 @@ private fun nativeLanguageName(language: AppLanguage): String = when (language) 
     AppLanguage.KOREAN -> "한국어"
 }
 
-/** 手机顶栏：返回箭头加「设置」，和节目表的顶栏一样。 */
+/**
+ * 顶上一行：返回 + 「设置」。桌面上这一行就是窗口顶栏：行尾是窗口按钮，整行能拖动窗口。
+ */
 @Composable
-private fun SettingsTopBar(title: String, backLabel: String, onBack: () -> Unit) {
+private fun SettingsHeader(title: String, backLabel: String, onBack: () -> Unit, wide: Boolean) {
     val palette = radikoPalette()
+    val chrome = LocalWindowChrome.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 8.dp, end = 24.dp, top = 10.dp, bottom = 10.dp),
+            .windowDragArea(chrome)
+            .height(if (wide) 72.dp else 56.dp)
+            .padding(start = if (wide) 20.dp else 6.dp, end = if (chrome != null) 8.dp else 16.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        BackButton(label = backLabel, onClick = onBack)
-        Text(title, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink)
+        HeaderIconButton(icon = PlayerIcons.ChevronLeft, contentDescription = backLabel, onClick = onBack)
+        Text(
+            text = title,
+            style = playerTextStyle(18, FontWeight.SemiBold),
+            color = palette.ink,
+            modifier = Modifier.padding(start = if (wide) 8.dp else 4.dp),
+        )
+        Spacer(modifier = Modifier.weight(1f))
+        WindowControls()
     }
 }
 
-@Composable
-private fun BackButton(label: String, onClick: () -> Unit) {
-    val palette = radikoPalette()
-    Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(PlayerIcons.ChevronLeft, contentDescription = null, tint = palette.ink, modifier = Modifier.size(22.dp))
-    }
-}
-
-/** 桌面左边的目录：返回 + 「设置」，下面每节一项，当前那一节浅底加粗。 */
+/** 桌面左边的目录：没有底色；选中 = 墨色加粗 + 左边一个红点，换节时红点 0.42 秒滑过去；悬停字变韓紅花。 */
 @Composable
 private fun SettingsSidebar(
-    title: String,
-    backLabel: String,
-    onBack: () -> Unit,
     items: List<Pair<SettingsSectionId, String>>,
     current: SettingsSectionId,
     onSelect: (SettingsSectionId) -> Unit,
 ) {
     val palette = radikoPalette()
-    Column(
+    val index = items.indexOfFirst { it.first == current }.coerceAtLeast(0)
+    val dotOffset by animateDpAsState(
+        targetValue = SettingsNavItemHeight * index,
+        animationSpec = RadikoMotion.slide(),
+        label = "settings_nav_dot",
+    )
+    Box(
         modifier = Modifier
             .width(SettingsSidebarWidth)
             .fillMaxHeight()
-            .background(palette.surfaceSunken)
-            .drawBehind {
-                drawLine(
-                    color = palette.line,
-                    start = Offset(size.width - 0.5f, 0f),
-                    end = Offset(size.width - 0.5f, size.height),
-                    strokeWidth = 1.dp.toPx(),
-                )
-            }
-            .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            .padding(start = 32.dp, top = 16.dp),
     ) {
-        Row(
-            modifier = Modifier.height(52.dp).padding(bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            BackButton(label = backLabel, onClick = onBack)
-            Text(title, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink)
-        }
-        items.forEach { (id, label) ->
-            val interactionSource = remember { MutableInteractionSource() }
-            val hovered by interactionSource.collectIsHoveredAsState()
-            val selected = id == current
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(38.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (selected) palette.ink.copy(alpha = 0.07f) else Color.Transparent)
-                    .hoverable(interactionSource)
-                    .clickable(interactionSource = interactionSource, indication = null, role = Role.Tab) { onSelect(id) }
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                Text(
-                    text = label,
-                    style = playerTextStyle(14, if (selected) FontWeight.SemiBold else FontWeight.Medium),
-                    color = if (selected || hovered) palette.ink else palette.ink2,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        Box(
+            modifier = Modifier
+                .offset(y = dotOffset + (SettingsNavItemHeight - 6.dp) / 2)
+                .size(6.dp)
+                .background(palette.accent, CircleShape),
+        )
+        Column {
+            items.forEach { (id, label) ->
+                val interactionSource = remember { MutableInteractionSource() }
+                val selected = id == current
+                val color = animatedHoverTint(interactionSource, rest = if (selected) palette.ink else palette.ink2)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(SettingsNavItemHeight)
+                        .hoverIfSupported(interactionSource)
+                        .clickable(interactionSource = interactionSource, indication = null, role = Role.Tab) { onSelect(id) }
+                        .padding(start = 16.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = label,
+                        style = playerTextStyle(14, if (selected) FontWeight.SemiBold else FontWeight.Medium),
+                        color = color,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
 }
 
-/** 一节：标题（20）、一句说明，下面是面板。 */
+/** 一节：标题（20）、一句说明，下面是这一节的各行。 */
 @Composable
 private fun SettingsSection(
     title: String,
@@ -694,49 +694,54 @@ private fun SettingsSection(
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
-        Column(modifier = Modifier.fillMaxWidth().padding(top = 14.dp), content = content)
+        Column(modifier = Modifier.fillMaxWidth().padding(top = 16.dp), content = content)
     }
 }
 
-/** 一块面板：细边框、圆角 12，行与行之间一条细线。只有这一层框。 */
+/** 一节的各行：先一根墨色实线，行与行之间墨 8% 细线——像印刷品里的表格，没有卡片框。 */
 @Composable
 private fun SettingsPanel(rows: List<@Composable () -> Unit>) {
     val palette = radikoPalette()
-    val shape = RoundedCornerShape(12.dp)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(palette.page, shape)
-            .border(1.dp, palette.line, shape),
-    ) {
-        rows.forEachIndexed { index, row ->
-            if (index > 0) HorizontalDivider(thickness = 1.dp, color = palette.line)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        HorizontalDivider(thickness = 1.dp, color = palette.ink)
+        rows.forEach { row ->
             row()
+            HorizontalDivider(thickness = 1.dp, color = palette.line)
         }
     }
 }
 
 /**
  * 一行一项：左边标题和说明，右边控件。没有悬停灰底。
- * [stacked]：手机上放不下的控件（分段按钮、长下拉框）换到说明下面一行，可以左右滑。
+ * [stacked]：手机上放不下的控件换到说明下面一行（分段按钮占满一行）。[hint]：说明前面放一个瑠璃色的 ⓘ。
  */
 @Composable
 private fun SettingsRow(
     title: String,
     subtitle: String = "",
     stacked: Boolean = false,
+    hint: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     control: @Composable () -> Unit,
 ) {
     val palette = radikoPalette()
     val copy: @Composable (Modifier) -> Unit = { modifier ->
-        Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
             if (title.isNotBlank()) {
                 Text(title, style = playerTextStyle(15, FontWeight.Medium), color = palette.ink)
             }
             if (subtitle.isNotBlank()) {
-                Text(subtitle, style = playerTextStyle(13, lineHeight = 1.55f), color = palette.ink2)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (hint) {
+                        Icon(
+                            imageVector = PlayerIcons.Info,
+                            contentDescription = null,
+                            tint = palette.info,
+                            modifier = Modifier.padding(top = 3.dp).size(14.dp),
+                        )
+                    }
+                    Text(subtitle, style = playerTextStyle(13, lineHeight = 1.55f), color = palette.ink2)
+                }
             }
         }
     }
@@ -744,20 +749,22 @@ private fun SettingsRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             copy(Modifier.fillMaxWidth())
-            Box(modifier = Modifier.horizontalScroll(rememberScrollState())) { control() }
+            CompositionLocalProvider(LocalStackedControl provides true) {
+                Box(modifier = Modifier.fillMaxWidth()) { control() }
+            }
         }
     } else {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 64.dp)
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .heightIn(min = 68.dp)
+                .padding(vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             leading?.invoke()
             copy(Modifier.weight(1f))
@@ -766,61 +773,85 @@ private fun SettingsRow(
     }
 }
 
-/** 分段按钮：浅灰底槽里一排选项，选中的是白底浮起、字加粗。 */
+/**
+ * 分段按钮：细边框胶囊，各格等宽；选中的那一格是韓紅花细框，换选项时细框 0.42 秒滑过去（iOS 分段控件的做法），
+ * 字是墨色加粗。手机上放在标题下面时占满一行。
+ */
 @Composable
 private fun SettingsSegmented(
     options: List<Pair<String, Boolean>>,
     onSelect: (Int) -> Unit,
 ) {
     val palette = radikoPalette()
-    Row(
+    val fill = LocalStackedControl.current
+    val selectedIndex = options.indexOfFirst { it.second }
+    val indicator by animateFloatAsState(
+        targetValue = selectedIndex.coerceAtLeast(0).toFloat(),
+        animationSpec = RadikoMotion.slide(),
+        label = "settings_segment",
+    )
+    Layout(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(palette.ink.copy(alpha = 0.07f))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        options.forEachIndexed { index, (label, selected) ->
-            val interactionSource = remember { MutableInteractionSource() }
-            val hovered by interactionSource.collectIsHoveredAsState()
-            val shape = RoundedCornerShape(7.dp)
+            .then(if (fill) Modifier.fillMaxWidth() else Modifier)
+            .border(1.dp, palette.lineStrong, RoundedCornerShape(19.dp))
+            .padding(3.dp)
+            .selectableGroup(),
+        content = {
             Box(
-                modifier = Modifier
-                    .height(30.dp)
-                    .then(
-                        if (selected) {
-                            Modifier
-                                .shadow(1.dp, shape)
-                                .background(if (palette.isDark) palette.ink.copy(alpha = 0.16f) else palette.page, shape)
-                                .border(1.dp, palette.line, shape)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .clip(shape)
-                    .hoverable(interactionSource)
-                    .selectable(
-                        selected = selected,
-                        interactionSource = interactionSource,
-                        indication = null,
-                        role = Role.RadioButton,
-                        onClick = { onSelect(index) },
-                    )
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = label,
-                    style = playerTextStyle(13, if (selected) FontWeight.SemiBold else FontWeight.Medium),
-                    color = if (selected || hovered) palette.ink else palette.ink2,
-                    maxLines = 1,
-                )
+                modifier = Modifier.border(
+                    width = 1.dp,
+                    color = if (selectedIndex >= 0) palette.accent else Color.Transparent,
+                    shape = RoundedCornerShape(15.dp),
+                ),
+            )
+            options.forEachIndexed { index, (label, selected) ->
+                SegmentCell(label = label, selected = selected, compact = fill, onClick = { onSelect(index) })
             }
+        },
+    ) { measurables, constraints ->
+        val cellHeight = 30.dp.roundToPx()
+        val cells = measurables.drop(1)
+        val natural = cells.maxOf { it.maxIntrinsicWidth(cellHeight) }
+        val cellWidth = if (fill && constraints.hasBoundedWidth) constraints.maxWidth / cells.size else natural
+        val placeables = cells.map { it.measure(Constraints.fixed(cellWidth, cellHeight)) }
+        val ring = measurables.first().measure(Constraints.fixed(cellWidth, cellHeight))
+        layout(cellWidth * cells.size, cellHeight) {
+            ring.place((indicator * cellWidth).roundToInt(), 0)
+            placeables.forEachIndexed { index, placeable -> placeable.place(index * cellWidth, 0) }
         }
     }
 }
 
-/** 开关：关是中性灰，开是韓紅花，白色圆钮；没有悬停光圈。 */
+@Composable
+private fun SegmentCell(label: String, selected: Boolean, compact: Boolean, onClick: () -> Unit) {
+    val palette = radikoPalette()
+    val interactionSource = remember { MutableInteractionSource() }
+    val color = animatedHoverTint(interactionSource, rest = if (selected) palette.ink else palette.ink2, hover = palette.ink)
+    Box(
+        modifier = Modifier
+            .hoverIfSupported(interactionSource)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.RadioButton,
+                onClick = onClick,
+            )
+            .padding(horizontal = if (compact) 6.dp else 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = playerTextStyle(13, if (selected) FontWeight.SemiBold else FontWeight.Medium),
+            color = color,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 开关：关 = 细边框空心 + 小圆点；开 = 瑠璃实心 + 白圆点。圆点用弹簧滑过去，到位时只回弹一点点；按住时圆点先缩一下。
+ */
 @Composable
 private fun SettingsSwitch(
     checked: Boolean,
@@ -828,57 +859,73 @@ private fun SettingsSwitch(
     label: String,
 ) {
     val palette = radikoPalette()
-    val track by animateColorAsState(
-        targetValue = if (checked) palette.accent else palette.ink.copy(alpha = if (palette.isDark) 0.3f else 0.2f),
-        label = "settings_switch_track",
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val off = palette.ink.copy(alpha = 0.55f)
+    val track by animateColorAsState(if (checked) palette.info else Color.Transparent, RadikoMotion.color(), label = "switch_track")
+    val edge by animateColorAsState(if (checked) palette.info else off, RadikoMotion.color(), label = "switch_edge")
+    val knobColor by animateColorAsState(if (checked) palette.page else off, RadikoMotion.color(), label = "switch_knob")
+    val knobX by animateDpAsState(if (checked) 19.dp else 0.dp, RadikoMotion.knob(), label = "switch_knob_x")
+    val knobScale by animateFloatAsState(
+        targetValue = when {
+            pressed && checked -> 0.9f
+            pressed -> 0.6f
+            checked -> 1f
+            else -> 0.72f
+        },
+        animationSpec = RadikoMotion.knob(),
+        label = "switch_knob_scale",
     )
-    val thumbOffset by animateDpAsState(targetValue = if (checked) 18.dp else 2.dp, label = "settings_switch_thumb")
+    val shape = RoundedCornerShape(12.dp)
     Box(
         modifier = Modifier
-            .size(width = 40.dp, height = 24.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .size(width = 44.dp, height = 24.dp)
+            .clip(shape)
             .background(track)
+            .border(1.5.dp, edge, shape)
             .toggleable(
                 value = checked,
-                interactionSource = remember { MutableInteractionSource() },
+                interactionSource = interactionSource,
                 indication = null,
                 role = Role.Switch,
                 onValueChange = onCheckedChange,
             )
             .semantics { contentDescription = label },
+        contentAlignment = Alignment.CenterStart,
     ) {
         Box(
             modifier = Modifier
-                .offset(x = thumbOffset, y = 2.dp)
-                .size(20.dp)
-                .shadow(1.dp, CircleShape)
-                .background(NipponColors.Gofun, CircleShape),
+                .offset(x = 4.5.dp + knobX)
+                .size(16.dp)
+                .scaled(knobScale)
+                .background(knobColor, CircleShape),
         )
     }
 }
 
-/** 细边框的小按钮（如「清除」）。 */
+/** 细边框胶囊小按钮（如「清除」）：悬停细框和字渐变成瑠璃。 */
 @Composable
 private fun SettingsButton(text: String, onClick: () -> Unit) {
     val palette = radikoPalette()
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
-    val shape = RoundedCornerShape(8.dp)
+    val edge by animateColorAsState(if (hovered) palette.lineHover else palette.lineStrong, RadikoMotion.color(), label = "button_edge")
+    val ink by animateColorAsState(if (hovered) palette.lineHover else palette.ink, RadikoMotion.color(), label = "button_ink")
+    val shape = RoundedCornerShape(17.dp)
     Box(
         modifier = Modifier
             .height(34.dp)
-            .clip(shape)
-            .border(1.dp, if (hovered) palette.lineHover else palette.lineStrong, shape)
-            .hoverable(interactionSource)
+            .border(1.dp, edge, shape)
+            .hoverIfSupported(interactionSource)
             .clickable(interactionSource = interactionSource, indication = null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, style = playerTextStyle(13, FontWeight.Medium), color = palette.ink)
+        Text(text, style = playerTextStyle(13, FontWeight.Medium), color = ink)
     }
 }
 
-/** 下拉框：细边框方块，右边一个小箭头；点开是菜单。 */
+/** 下拉框：细边框方块，右边一个小箭头；悬停细框变瑠璃；点开是菜单。 */
 @Composable
 private fun <T> SettingsSelect(
     valueLabel: String,
@@ -890,17 +937,21 @@ private fun <T> SettingsSelect(
     var expanded by remember { mutableStateOf(false) }
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()
+    val edge by animateColorAsState(
+        targetValue = if (hovered || expanded) palette.lineHover else palette.lineStrong,
+        animationSpec = RadikoMotion.color(),
+        label = "select_edge",
+    )
     val shape = RoundedCornerShape(8.dp)
     Box {
         Row(
             modifier = Modifier
                 .widthIn(min = minWidth)
                 .height(36.dp)
-                .clip(shape)
-                .border(1.dp, if (hovered) palette.lineHover else palette.lineStrong, shape)
-                .hoverable(interactionSource)
+                .border(1.dp, edge, shape)
+                .hoverIfSupported(interactionSource)
                 .clickable(interactionSource = interactionSource, indication = null, role = Role.DropdownList) { expanded = true }
-                .padding(start = 12.dp, end = 10.dp),
+                .padding(start = 14.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
         ) {
@@ -918,7 +969,9 @@ private fun <T> SettingsSelect(
             expanded = expanded,
             onDismissRequest = { expanded = false },
             modifier = Modifier.heightIn(max = 360.dp),
-            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(12.dp),
+            containerColor = palette.page,
+            border = androidx.compose.foundation.BorderStroke(1.dp, palette.lineStrong),
         ) {
             options.forEach { option ->
                 DropdownMenuItem(
@@ -949,12 +1002,117 @@ private fun SettingsBanner(message: String) {
         color = palette.info,
         modifier = Modifier
             .fillMaxWidth()
-            .background(palette.surfaceSunken, RoundedCornerShape(8.dp))
+            .border(1.dp, palette.info, RoundedCornerShape(8.dp))
             .padding(horizontal = 14.dp, vertical = 10.dp),
     )
 }
 
-/** 关于里的一块：标题、说明，后面跟着链接（打开浏览器）和小字。 */
+/** 主题：三张小预览图（里面是直播时的蓝色舞台）。悬停细框变瑠璃并放大到 103%，选中是韓紅花框。 */
+@Composable
+private fun ThemePicker(
+    current: AppThemeMode,
+    options: List<Pair<AppThemeMode, String>>,
+    onSelect: (AppThemeMode) -> Unit,
+) {
+    val compact = LocalStackedControl.current
+    Row(
+        modifier = Modifier.selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
+    ) {
+        options.forEach { (mode, label) ->
+            ThemeOption(mode = mode, label = label, selected = mode == current, compact = compact) { onSelect(mode) }
+        }
+    }
+}
+
+@Composable
+private fun ThemeOption(mode: AppThemeMode, label: String, selected: Boolean, compact: Boolean, onClick: () -> Unit) {
+    val palette = radikoPalette()
+    val interactionSource = remember { MutableInteractionSource() }
+    val frame = animatedFrame(
+        interactionSource = interactionSource,
+        restColor = palette.lineStrong,
+        selectedColor = if (selected) palette.accent else null,
+        hoverScale = 1.03f,
+        pressScale = 0.97f,
+    )
+    val textColor = animatedHoverTint(interactionSource, rest = if (selected) palette.ink else palette.ink2, hover = palette.ink)
+    val shape = RoundedCornerShape(9.dp)
+    Column(
+        modifier = Modifier
+            .hoverIfSupported(interactionSource)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.RadioButton,
+                onClick = onClick,
+            ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Canvas(
+            modifier = Modifier
+                .size(width = if (compact) 104.dp else 116.dp, height = if (compact) 66.dp else 72.dp)
+                .scaled(frame.scale)
+                .clip(shape)
+                .border(if (selected) 2.dp else 1.dp, frame.border, shape),
+        ) {
+            when (mode) {
+                AppThemeMode.LIGHT -> drawThemeHalf(dark = false)
+                AppThemeMode.DARK -> drawThemeHalf(dark = true)
+                AppThemeMode.SYSTEM -> {
+                    drawThemeHalf(dark = false)
+                    val split = Path().apply {
+                        moveTo(size.width, 0f)
+                        lineTo(size.width, size.height)
+                        lineTo(0f, size.height)
+                        close()
+                    }
+                    clipPath(split) { drawThemeHalf(dark = true) }
+                }
+            }
+        }
+        Text(label, style = playerTextStyle(13, if (selected) FontWeight.SemiBold else FontWeight.Medium), color = textColor)
+    }
+}
+
+/** 主题小图的一半：页面底色、左边一块舞台、右边几行字。颜色是那个主题本身的，不跟当前主题走。 */
+private fun DrawScope.drawThemeHalf(dark: Boolean) {
+    drawRect(if (dark) NipponColors.Sumi else NipponColors.Gofun)
+    val stage = if (dark) NipponColors.Rurikon else NipponColors.Ruri
+    val line = if (dark) NipponColors.Shironeri.copy(alpha = 0.2f) else NipponColors.Sumi.copy(alpha = 0.16f)
+    val pad = 10.dp.toPx()
+    val stageWidth = size.width * 0.33f
+    drawRoundRect(
+        color = stage,
+        topLeft = Offset(pad, pad),
+        size = Size(stageWidth, size.height - pad * 2),
+        cornerRadius = CornerRadius(5.dp.toPx()),
+    )
+    val x = pad + stageWidth + 8.dp.toPx()
+    listOf(0.20f to 0.40f, 0.37f to 0.31f, 0.54f to 0.36f, 0.71f to 0.24f).forEach { (top, width) ->
+        drawRoundRect(
+            color = line,
+            topLeft = Offset(x, size.height * top),
+            size = Size(size.width * width, 5.dp.toPx()),
+            cornerRadius = CornerRadius(3.dp.toPx()),
+        )
+    }
+}
+
+/** 开发者的个人标志：五个方块（和 logo.png 同一个图形），颜色跟着正文走。 */
+@Composable
+private fun PersonalLogo(width: Dp, color: Color) {
+    Canvas(modifier = Modifier.size(width = width, height = width * (260f / 1080f))) {
+        val unit = size.width / 1080f
+        listOf(0f to 260f, 302f to 66f, 410f to 65f, 517f to 260f, 820f to 260f).forEach { (x, w) ->
+            drawRect(color = color, topLeft = Offset(x * unit, 0f), size = Size(w * unit, size.height))
+        }
+    }
+}
+
+/** 关于里的一块：标题、说明，后面跟着链接（瑠璃色下划线，打开浏览器）和小字。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AboutBlock(
@@ -968,25 +1126,53 @@ private fun AboutBlock(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            .padding(vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(text = label, style = playerTextStyle(15, FontWeight.Medium), color = labelColor)
         Text(text = body, style = playerTextStyle(13, lineHeight = 1.7f), color = palette.ink2)
         if (links.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                links.forEach { (text, url) ->
-                    TextAction(
-                        text = text,
-                        onClick = { openUrl(url) },
-                        icon = PlayerIcons.ExternalLink,
-                        height = 32.dp,
-                    )
-                }
+            FlowRow(
+                modifier = Modifier.padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+            ) {
+                links.forEach { (text, url) -> AboutLink(text = text, url = url) }
             }
         }
         footnote?.let {
             Text(text = it, style = playerTextStyle(12, lineHeight = 1.6f), color = palette.ink2, modifier = Modifier.padding(top = 6.dp))
         }
+    }
+}
+
+/** 链接：瑠璃色字 + 淡下划线，悬停时下划线变实。 */
+@Composable
+private fun AboutLink(text: String, url: String) {
+    val palette = radikoPalette()
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val underline by animateColorAsState(
+        targetValue = if (hovered) palette.info else palette.info.copy(alpha = 0.35f),
+        animationSpec = RadikoMotion.color(),
+        label = "about_link_underline",
+    )
+    Row(
+        modifier = Modifier
+            .height(32.dp)
+            .hoverIfSupported(interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, role = Role.Button) { openUrl(url) },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = text,
+            style = playerTextStyle(14, FontWeight.Medium),
+            color = palette.info,
+            modifier = Modifier.drawBehind {
+                val y = size.height - 1.dp.toPx()
+                drawLine(underline, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
+            },
+        )
+        Icon(PlayerIcons.ExternalLink, contentDescription = null, tint = palette.info, modifier = Modifier.size(13.dp))
     }
 }

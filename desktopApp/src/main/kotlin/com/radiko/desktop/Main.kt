@@ -1,16 +1,20 @@
 package com.radiko.desktop
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -19,7 +23,8 @@ import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.radiko.i18n.ProvideAppLocalization
-import com.radiko.ui.screens.AreaSelector
+import com.radiko.ui.components.LocalWindowChrome
+import com.radiko.ui.components.WindowChrome
 import com.radiko.ui.screens.HomeScreen
 import com.radiko.ui.screens.SettingsScreen
 import com.radiko.ui.theme.RadikoTheme
@@ -28,6 +33,7 @@ import org.jetbrains.compose.resources.painterResource
 import radiko_app.shared.generated.resources.Res
 import radiko_app.shared.generated.resources.logo2
 import java.awt.Frame
+import java.awt.MouseInfo
 import java.awt.Toolkit
 
 fun main() = application {
@@ -137,33 +143,52 @@ fun main() = application {
             window.isAlwaysOnTop = false
         }
 
-        RadikoTheme(themeMode = settingsState.themeMode) {
-            ProvideAppLocalization(language = settingsState.language) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    DesktopTitleBar(
-                        window = window,
-                        isMaximized = windowState.placement == WindowPlacement.Maximized,
-                        onOpenSettings = { isSettingsVisible = !isSettingsVisible },
-                        onMinimize = { windowState.isMinimized = true },
-                        onMaximizeRestore = {
-                            windowState.placement = if (windowState.placement == WindowPlacement.Maximized) {
-                                WindowPlacement.Floating
-                            } else {
-                                WindowPlacement.Maximized
-                            }
+        // 窗口外框（canvas「顶栏 · 每个页面只有一行」）：不再有单独的窗口按钮栏。主页、播放页、节目表、设置
+        // 各自的标题行就是窗口顶栏——行尾放窗口按钮，整行按住能拖动窗口、双击最大化 / 还原。
+        val isMaximized = windowState.placement == WindowPlacement.Maximized
+        val toggleMaximize by rememberUpdatedState {
+            windowState.placement = if (windowState.placement == WindowPlacement.Maximized) {
+                WindowPlacement.Floating
+            } else {
+                WindowPlacement.Maximized
+            }
+        }
+        val closeRequest by rememberUpdatedState(handleCloseRequest)
+        val dragModifier = remember(window) {
+            val anchor = intArrayOf(0, 0)
+            Modifier
+                .pointerInput(window) {
+                    detectDragGestures(
+                        onDragStart = {
+                            val mouse = MouseInfo.getPointerInfo().location
+                            anchor[0] = mouse.x - window.x
+                            anchor[1] = mouse.y - window.y
                         },
-                        onClose = handleCloseRequest,
-                        areaContent = {
-                            AreaSelector(
-                                currentAreaId = playerState.currentAreaId,
-                                onAreaSelected = playerViewModel::switchArea,
-                                includeAllAreas = true,
-                            )
+                        onDrag = { _, _ ->
+                            val mouse = MouseInfo.getPointerInfo().location
+                            window.setLocation(mouse.x - anchor[0], mouse.y - anchor[1])
                         },
                     )
+                }
+                .pointerInput(window) {
+                    detectTapGestures(onDoubleTap = { toggleMaximize() })
+                }
+        }
+        val windowChrome = remember(isMaximized, dragModifier) {
+            WindowChrome(
+                isMaximized = isMaximized,
+                onMinimize = { windowState.isMinimized = true },
+                onToggleMaximize = { toggleMaximize() },
+                onClose = { closeRequest() },
+                dragModifier = dragModifier,
+            )
+        }
 
-                    Box(modifier = Modifier.weight(1f)) {
-                        HomeScreen(showHeader = false)
+        RadikoTheme(themeMode = settingsState.themeMode) {
+            ProvideAppLocalization(language = settingsState.language) {
+                CompositionLocalProvider(LocalWindowChrome provides windowChrome) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        HomeScreen(onOpenSettings = { isSettingsVisible = true })
 
                         if (isSettingsVisible) {
                             SettingsScreen(

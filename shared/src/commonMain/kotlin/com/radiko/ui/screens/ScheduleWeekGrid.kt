@@ -111,7 +111,6 @@ internal fun WeekLegend(oldestDay: String?, todayKey: String, now: Instant) {
             Box(
                 Modifier
                     .size(22.dp, 14.dp)
-                    .background(palette.infoSoft, RoundedCornerShape(3.dp))
                     .border(1.dp, palette.line, RoundedCornerShape(3.dp)),
             )
         }
@@ -360,7 +359,6 @@ private fun WeekBlockView(
     val background = when {
         blocked || offAir -> Color.Transparent
         status == ProgramStatus.OnAir -> palette.page
-        selected || status == ProgramStatus.Upcoming -> palette.infoSoft
         else -> palette.page
     }
     val time = broadcastClock(program.startAt, dayKey)
