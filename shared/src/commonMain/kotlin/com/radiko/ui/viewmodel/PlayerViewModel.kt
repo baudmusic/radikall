@@ -4,6 +4,7 @@ import com.radiko.auth.TokenManager
 import com.radiko.i18n.AppLocalizer
 import com.radiko.platform.ConnectionType
 import com.radiko.platform.PlatformConnectionInfo
+import com.radiko.player.PlayerControlRequest
 import com.radiko.player.RadioPlayer
 import com.radiko.player.StreamPlaybackRequest
 import com.radiko.player.TimefreePlayback
@@ -21,9 +22,9 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -161,6 +162,17 @@ class PlayerViewModel internal constructor(
             radioPlayer.playbackDateTime.collect { at ->
                 if (at != null && playerHasSession && activeTarget is PlaybackTarget.Timefree) {
                     updateTimefreePosition(at)
+                }
+            }
+        }
+        // 系统媒体控件在回听时发来的操作，和界面上的同一套逻辑（都靠重建会话）。
+        scope.launch {
+            radioPlayer.controlRequests.collect { request ->
+                if (_state.value.mode !is PlaybackMode.Timefree) return@collect
+                when (request) {
+                    is PlayerControlRequest.SeekTo -> seekTo(request.at)
+                    PlayerControlRequest.Pause -> if (activeTarget != null) stop()
+                    PlayerControlRequest.Play -> if (activeTarget == null) togglePlayback()
                 }
             }
         }

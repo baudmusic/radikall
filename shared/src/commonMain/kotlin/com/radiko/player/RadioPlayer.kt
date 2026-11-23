@@ -28,8 +28,29 @@ data class TimefreePlayback(
     val seekAt: Instant,
 )
 
+/**
+ * 系统媒体控件（通知栏、锁屏、耳机、车机）在回听时发来的操作。
+ * 回听的拖动、暂停后继续都要重建会话，所以播放器不自己处理，交给 ViewModel（见 [RadioPlayer.controlRequests]）。
+ */
+sealed interface PlayerControlRequest {
+    /** 拖动系统进度条、后退 / 前进：跳到这一刻。 */
+    data class SeekTo(val at: Instant) : PlayerControlRequest
+
+    /** 暂停：回听时等于记住位置后停止。 */
+    data object Pause : PlayerControlRequest
+
+    /** 暂停以后在系统控件上按播放：从记住的位置继续。 */
+    data object Play : PlayerControlRequest
+}
+
 interface RadioPlayer {
     val isPlaying: StateFlow<Boolean>
+
+    /**
+     * 回听时系统媒体控件发来的操作（直播时系统控件直接操作播放器，不经过这里）。
+     * 没有系统媒体控件的平台永远不发。
+     */
+    val controlRequests: Flow<PlayerControlRequest> get() = emptyFlow()
 
     /**
      * 播放器自己放弃了（不是因为调用了 [stop]）：网络断得太久、令牌过期、回听会话失效之类。

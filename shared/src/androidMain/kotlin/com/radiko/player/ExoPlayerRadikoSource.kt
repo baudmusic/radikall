@@ -13,6 +13,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -26,11 +27,20 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
 import com.radiko.platform.PlatformPreferences
+import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.settings.AudioFocusBehavior
 import com.radiko.settings.SettingsKeys
 import com.radiko.station.ProgramEntry
 import com.radiko.station.Station
 import com.radiko.station.logoUrl
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,12 +57,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.Instant
-import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.roundToInt
 
 class AndroidExoRadioPlayer(
     private val context: Context,
@@ -69,6 +73,9 @@ class AndroidExoRadioPlayer(
 
     private val dateTime = MutableStateFlow<Instant?>(null)
     override val playbackDateTime: StateFlow<Instant?> = dateTime.asStateFlow()
+
+    private val controlEvents = MutableSharedFlow<PlayerControlRequest>(extraBufferCapacity = 4)
+    override val controlRequests: Flow<PlayerControlRequest> = controlEvents.asSharedFlow()
 
     /** 当前会话是不是回听；回听时 [handlePlayerError] 不能跳回直播点。 */
     private var currentTimefree: TimefreePlayback? = null
@@ -237,7 +244,16 @@ class AndroidExoRadioPlayer(
             }
         })
 
-        val session = MediaSession.Builder(context, player).build().also { mediaSession = it }
+        // 系统媒体控件拿到的是包了一层的播放器：回听时进度条按整档节目算，拖动交给 ViewModel。
+        val session = MediaSession.Builder(
+            context,
+            SystemControlsPlayer(
+                player = player,
+                timefree = { currentTimefree },
+                position = { dateTime.value },
+                request = { controlEvents.tryEmit(it) },
+            ),
+        ).build().also { mediaSession = it }
         AndroidAudioService.registerSession(session)
         return player
     }
@@ -396,5 +412,98 @@ private class LiveStreamLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(MAX_RET
     private companion object {
         const val MAX_RETRIES = 40
         const val MAX_HTTP_STATUS_RETRIES = 3
+    }
+}
+
+/** 回听这一档在系统控件上的样子：节目开头、长度，以及当前播到哪里。 */
+private class TimefreeWindow(val start: Instant, val end: Instant, val position: Instant) {
+    val durationMs: Long get() = (end - start).inWholeMilliseconds
+    val positionMs: Long get() = (position - start).inWholeMilliseconds.coerceIn(0L, durationMs)
+}
+
+/**
+ * 交给 MediaSession（通知栏、锁屏、蓝牙、车机）的播放器。
+ *
+ * 直播时原样转发。回听时：
+ * - 时长和位置按整档节目报告（radiko 的回听流本身是 15 秒的滑动窗口，原样报的话系统进度条毫无意义）；
+ * - 不当成直播、可以拖，后退 15 秒 / 前进 30 秒；
+ * - 拖动、后退、前进、暂停、继续都不让 ExoPlayer 在小窗口里自己处理，而是发给 ViewModel 重建会话，
+ *   和界面上的进度条、按钮是同一套逻辑。
+ *
+ * App 自己控制播放时直接操作 ExoPlayer，不经过这一层。
+ */
+private class SystemControlsPlayer(
+    private val player: ExoPlayer,
+    private val timefree: () -> TimefreePlayback?,
+    private val position: () -> Instant?,
+    private val request: (PlayerControlRequest) -> Unit,
+) : ForwardingPlayer(player) {
+    private fun window(): TimefreeWindow? {
+        val playback = timefree() ?: return null
+        val start = parseTokyoCompactTimestamp(playback.program.startAt) ?: return null
+        val end = parseTokyoCompactTimestamp(playback.program.endAt) ?: return null
+        if (end <= start) return null
+        return TimefreeWindow(start, end, position() ?: playback.seekAt)
+    }
+
+    override fun getDuration(): Long = window()?.durationMs ?: super.getDuration()
+    override fun getContentDuration(): Long = window()?.durationMs ?: super.getContentDuration()
+    override fun getCurrentPosition(): Long = window()?.positionMs ?: super.getCurrentPosition()
+    override fun getContentPosition(): Long = window()?.positionMs ?: super.getContentPosition()
+    override fun getBufferedPosition(): Long = window()?.positionMs ?: super.getBufferedPosition()
+    override fun getContentBufferedPosition(): Long = window()?.positionMs ?: super.getContentBufferedPosition()
+    override fun isCurrentMediaItemLive(): Boolean = if (window() != null) false else super.isCurrentMediaItemLive()
+    override fun isCurrentMediaItemDynamic(): Boolean = if (window() != null) false else super.isCurrentMediaItemDynamic()
+    override fun isCurrentMediaItemSeekable(): Boolean = window() != null || super.isCurrentMediaItemSeekable()
+    override fun getSeekBackIncrement(): Long = if (window() != null) 15_000L else super.getSeekBackIncrement()
+    override fun getSeekForwardIncrement(): Long = if (window() != null) 30_000L else super.getSeekForwardIncrement()
+
+    override fun isCommandAvailable(command: Int): Boolean =
+        (window() != null && command in timefreeCommands) || super.isCommandAvailable(command)
+
+    override fun getAvailableCommands(): Player.Commands {
+        if (window() == null) return super.getAvailableCommands()
+        return super.getAvailableCommands().buildUpon().addAll(*timefreeCommands.toIntArray()).build()
+    }
+
+    override fun seekTo(positionMs: Long) {
+        val current = window() ?: return super.seekTo(positionMs)
+        request(PlayerControlRequest.SeekTo(current.start + positionMs.milliseconds))
+    }
+
+    override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
+        val current = window() ?: return super.seekTo(mediaItemIndex, positionMs)
+        request(PlayerControlRequest.SeekTo(current.start + positionMs.milliseconds))
+    }
+
+    override fun seekBack() {
+        val current = window() ?: return super.seekBack()
+        request(PlayerControlRequest.SeekTo(current.position - 15.seconds))
+    }
+
+    override fun seekForward() {
+        val current = window() ?: return super.seekForward()
+        request(PlayerControlRequest.SeekTo(current.position + 30.seconds))
+    }
+
+    override fun pause() {
+        if (timefree() != null) request(PlayerControlRequest.Pause) else super.pause()
+    }
+
+    override fun play() {
+        if (timefree() != null && !player.playWhenReady) request(PlayerControlRequest.Play) else super.play()
+    }
+
+    override fun setPlayWhenReady(playWhenReady: Boolean) {
+        if (timefree() == null) return super.setPlayWhenReady(playWhenReady)
+        if (playWhenReady) play() else pause()
+    }
+
+    private companion object {
+        val timefreeCommands = listOf(
+            Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+            Player.COMMAND_SEEK_BACK,
+            Player.COMMAND_SEEK_FORWARD,
+        )
     }
 }

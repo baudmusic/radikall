@@ -15,6 +15,13 @@ data class LivePlaybackSession(
     val upstreamMasterUrl: String,
     val createdAt: Instant,
     val expiresAt: Instant,
+    /** 回听会话才有：节目的起止时间（东京时间 yyyyMMddHHmmss）。master 带 `?seek=` 时按它重新拼上游地址。 */
+    val timefree: TimefreeRange? = null,
+)
+
+data class TimefreeRange(
+    val ft: String,
+    val to: String,
 )
 
 class LivePlaybackSessionStore(
@@ -29,6 +36,7 @@ class LivePlaybackSessionStore(
         authToken: String,
         userAgent: String,
         upstreamMasterUrl: String,
+        timefree: TimefreeRange? = null,
     ): LivePlaybackSession {
         cleanupExpired()
         val createdAt = clock.now()
@@ -41,6 +49,7 @@ class LivePlaybackSessionStore(
             upstreamMasterUrl = upstreamMasterUrl,
             createdAt = createdAt,
             expiresAt = createdAt + ttl,
+            timefree = timefree,
         )
         sessions[session.id] = session
         return session
