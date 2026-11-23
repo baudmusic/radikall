@@ -53,7 +53,8 @@ fun ServiceAreaMap(
     val palette = radikoPalette()
     val currentFill = palette.accent
     val availableFill = NipponColors.Wasurenagusa
-    val unavailableFill = (if (palette.isDark) NipponColors.Gofun else NipponColors.Ruri).copy(alpha = 0.08f)
+    // 收不到的县只画墨色轮廓，不再铺浅蓝底（canvas「播放页 · 第四轮规则」）。
+    val unavailableEdge = palette.mapEdge
     val border = palette.page
     val outline = palette.ink2
     val insetLine = palette.lineStrong
@@ -69,13 +70,17 @@ fun ServiceAreaMap(
         val scale = size.width / JapanMapData.WIDTH
         withTransform({ scale(scale, scale, pivot = Offset.Zero) }) {
             prefecturePaths.forEach { (areaId, path) ->
-                val fill: Color = when {
+                val fill: Color? = when {
                     areaId == currentAreaId && areaId in availableAreaIds -> currentFill
                     areaId in availableAreaIds -> availableFill
-                    else -> unavailableFill
+                    else -> null
                 }
-                drawPath(path, fill)
-                drawPath(path, border, style = Stroke(width = 1.6f, join = StrokeJoin.Round))
+                if (fill == null) {
+                    drawPath(path, unavailableEdge, style = Stroke(width = 1.1f, join = StrokeJoin.Round))
+                } else {
+                    drawPath(path, fill)
+                    drawPath(path, border, style = Stroke(width = 1.6f, join = StrokeJoin.Round))
+                }
             }
             drawPath(
                 path = northernTerritoriesPath,

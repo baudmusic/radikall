@@ -1,6 +1,13 @@
 package com.radiko.ui.theme
 
+import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -70,11 +77,20 @@ data class RadikoPalette(
     val surfaceSunken: Color,
     /** radikoPanelColor()：页面里等于 surfaceSunken，正在播放页里是舞台上的面板。 */
     val panel: Color,
+    /** 分隔细线（墨 8%）。 */
     val line: Color,
+    /** 卡片、控件的细框（墨 14%）。 */
     val lineStrong: Color,
+    /** 带细框的东西悬停时的细框：瑠璃（深色是勿忘草）。 */
     val lineHover: Color,
-    /** 卡片底部的节目进度线（非当前台）。 */
+    /** 卡片底边的节目进度（非当前台）。 */
     val progress: Color,
+    /** 节目进度的底槽、开关关着时的圆点等最淡的一层（墨 6%）。 */
+    val track: Color,
+    /** 图标按钮的颜色（墨 80%），悬停变 [accent]。 */
+    val icon: Color,
+    /** 地图上收不到的县的轮廓。 */
+    val mapEdge: Color,
     val ink: Color,
     val ink2: Color,
     val ink3: Color,
@@ -107,19 +123,22 @@ private fun mix(top: Color, fraction: Float, base: Color): Color = Color(
 
 object RadikoPalettes {
     /**
-     * 浅色：胡粉的白底，瑠璃做轻的细线，强色留给韓紅花和蓝色舞台。
-     * 下沉一层（搜索框、设置里的选项块）用墨叠出来的暖灰：冷的淡蓝衬在偏暖的胡粉上发脏。
+     * 浅色（canvas「第四轮 · 颜色与交互」）：胡粉的纸，墨写字和画线；朱只做「现在 / 选中」的记号；
+     * 藍 =「直播 / 开着」以及悬停时的细框。灰只留在次要文字上：surfaceSunken 只给加载中的骨架条，panel 和页面同色。
      */
     val Light = RadikoPalette(
         isDark = false,
         page = NipponColors.Gofun,
         surface = NipponColors.Gofun,
         surfaceSunken = mix(NipponColors.Sumi, 0.05f, NipponColors.Gofun),
-        panel = mix(NipponColors.Sumi, 0.05f, NipponColors.Gofun),
-        line = NipponColors.Ruri.copy(alpha = 0.15f),
-        lineStrong = NipponColors.Ruri.copy(alpha = 0.30f),
-        lineHover = NipponColors.Ruri.copy(alpha = 0.62f),
-        progress = NipponColors.Ruri.copy(alpha = 0.50f),
+        panel = NipponColors.Gofun,
+        line = NipponColors.Sumi.copy(alpha = 0.08f),
+        lineStrong = NipponColors.Sumi.copy(alpha = 0.14f),
+        lineHover = NipponColors.Ruri,
+        progress = NipponColors.Ruri.copy(alpha = 0.78f),
+        track = NipponColors.Sumi.copy(alpha = 0.06f),
+        icon = NipponColors.Sumi.copy(alpha = 0.80f),
+        mapEdge = NipponColors.Sumi.copy(alpha = 0.22f),
         ink = NipponColors.Sumi,
         ink2 = NipponColors.Nibi,
         ink3 = NipponColors.Ginnezumi,
@@ -139,17 +158,20 @@ object RadikoPalettes {
         shadow = NipponColors.Konjyo.copy(alpha = 0.10f),
     )
 
-    /** 深色：墨底，层次用少量胡粉叠出来；整页只有韓紅花一种强色，舞台是纯色瑠璃紺。 */
+    /** 深色：墨底，细线用白練叠出来；悬停细框和进度是勿忘草，舞台是纯色瑠璃紺。 */
     val Dark = RadikoPalette(
         isDark = true,
         page = NipponColors.Sumi,
-        surface = mix(NipponColors.Gofun, 0.05f, NipponColors.Sumi),
+        surface = NipponColors.Sumi,
         surfaceSunken = mix(NipponColors.Gofun, 0.09f, NipponColors.Sumi),
-        panel = mix(NipponColors.Gofun, 0.09f, NipponColors.Sumi),
-        line = NipponColors.Shironezumi.copy(alpha = 0.16f),
-        lineStrong = NipponColors.Shironezumi.copy(alpha = 0.32f),
-        lineHover = NipponColors.Shironezumi.copy(alpha = 0.55f),
-        progress = NipponColors.Shironezumi.copy(alpha = 0.45f),
+        panel = NipponColors.Sumi,
+        line = NipponColors.Shironeri.copy(alpha = 0.10f),
+        lineStrong = NipponColors.Shironeri.copy(alpha = 0.18f),
+        lineHover = NipponColors.Wasurenagusa,
+        progress = NipponColors.Wasurenagusa,
+        track = NipponColors.Shironeri.copy(alpha = 0.08f),
+        icon = NipponColors.Shironeri.copy(alpha = 0.84f),
+        mapEdge = NipponColors.Shironeri.copy(alpha = 0.24f),
         ink = NipponColors.Shironeri,
         ink2 = NipponColors.Shironezumi,
         ink3 = NipponColors.Ginnezumi,
@@ -265,6 +287,7 @@ private val RadikoShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp),
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RadikoTheme(
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
@@ -397,7 +420,23 @@ fun RadikoTheme(
             colorScheme = palette.toColorScheme(),
             typography = radikoTypography,
             shapes = RadikoShapes,
-            content = content,
-        )
+        ) {
+            // 整个 App 不要 Material 默认的悬停 / 按下灰色块（clickable 的指示和 Material 组件的波纹都关掉）；
+            // 需要悬停反馈的控件自己改字色或边框色。
+            CompositionLocalProvider(
+                LocalIndication provides NoIndication,
+                LocalRippleConfiguration provides null,
+                content = content,
+            )
+        }
     }
+}
+
+/** 什么也不画的点击指示：去掉悬停、按下时的灰色块。 */
+private object NoIndication : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = object : Modifier.Node() {}
+
+    override fun hashCode(): Int = -1
+
+    override fun equals(other: Any?): Boolean = other === this
 }

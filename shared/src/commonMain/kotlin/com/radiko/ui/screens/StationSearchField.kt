@@ -1,9 +1,10 @@
 package com.radiko.ui.screens
 
-import androidx.compose.foundation.background
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -16,17 +17,21 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.radiko.ui.theme.radikoPalette
 
 /**
- * 首页桌面宽屏的搜索框：38dp 高、浅底细边，左边放大镜。放在「东京 · 15 个电台」这一行的右边。
- * 手机上还是整宽的 OutlinedTextField。
+ * 首页的搜索框：细边框胶囊，没有底色（canvas「顶栏 · 每个页面只有一行」）。
+ * 悬停、输入时细框 0.24 秒渐变成瑠璃。桌面放在顶栏右边；手机点放大镜后在顶栏下面展开一整行。
  */
 @Composable
 internal fun StationSearchField(
@@ -34,11 +39,23 @@ internal fun StationSearchField(
     onQueryChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    height: Dp = 38.dp,
+    autoFocus: Boolean = false,
 ) {
     val palette = radikoPalette()
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(10.dp)
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val borderColor by animateColorAsState(
+        targetValue = if (focused || hovered) palette.lineHover else palette.lineStrong,
+        animationSpec = RadikoMotion.color(),
+        label = "search_border",
+    )
+    val focusRequester = remember { FocusRequester() }
+    if (autoFocus) {
+        LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
+    }
+    val shape = RoundedCornerShape(50)
     BasicTextField(
         value = query,
         onValueChange = onQueryChange,
@@ -46,22 +63,23 @@ internal fun StationSearchField(
         textStyle = playerTextStyle(14).copy(color = palette.ink),
         cursorBrush = SolidColor(palette.info),
         interactionSource = interactionSource,
-        modifier = modifier,
+        modifier = modifier
+            .hoverIfSupported(interactionSource)
+            .focusRequester(focusRequester),
         decorationBox = { field ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(38.dp)
-                    .background(palette.surfaceSunken, shape)
-                    .border(1.dp, if (focused) palette.ink3 else palette.lineStrong, shape)
-                    .padding(horizontal = 12.dp),
+                    .height(height)
+                    .border(1.dp, borderColor, shape)
+                    .padding(start = 14.dp, end = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(PlayerIcons.Search, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(16.dp))
+                Icon(PlayerIcons.Search, contentDescription = null, tint = palette.ink3, modifier = Modifier.size(16.dp))
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) {
-                        Text(placeholder, style = playerTextStyle(14), color = palette.ink2, maxLines = 1)
+                        Text(placeholder, style = playerTextStyle(14), color = palette.ink3, maxLines = 1)
                     }
                     field()
                 }

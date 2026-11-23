@@ -1,5 +1,6 @@
 package com.radiko.ui.screens
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -294,7 +295,13 @@ private fun ProgramLine(
     val palette = radikoPalette()
     val past = entry.status == ProgramStatus.Replayable || entry.status == ProgramStatus.NotReplayable
     val onAir = entry.status == ProgramStatus.OnAir
-    val textColor = if (past) palette.ink2 else palette.ink
+    // 能回听的节目名本身也能点：悬停时节目名 0.24 秒渐变成韓紅花。
+    val titleInteraction = remember { MutableInteractionSource() }
+    val textColor = animatedHoverTint(
+        interactionSource = titleInteraction,
+        rest = if (past) palette.ink2 else palette.ink,
+        hover = if (onPlay != null) palette.accent else if (past) palette.ink2 else palette.ink,
+    )
     val program = entry.program
 
     RailRow(
@@ -340,7 +347,15 @@ private fun ProgramLine(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .then(if (onPlay != null) Modifier.clickable(role = Role.Button, onClick = onPlay) else Modifier),
+                        .then(
+                            if (onPlay != null) {
+                                Modifier
+                                    .hoverIfSupported(titleInteraction)
+                                    .clickable(interactionSource = titleInteraction, indication = null, role = Role.Button, onClick = onPlay)
+                            } else {
+                                Modifier
+                            },
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -356,10 +371,10 @@ private fun ProgramLine(
                         Text(
                             text = strings.replayingBadge,
                             style = playerTextStyle(11, FontWeight.SemiBold),
-                            color = palette.onReplay,
+                            color = palette.replay,
                             modifier = Modifier
-                                .background(palette.replay, RoundedCornerShape(4.dp))
-                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                .border(1.dp, palette.replay, RoundedCornerShape(4.dp))
+                                .padding(horizontal = 5.dp),
                         )
                     }
                 }
@@ -386,7 +401,15 @@ private fun ProgramLine(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .then(if (onPlay != null) Modifier.clickable(role = Role.Button, onClick = onPlay) else Modifier),
+                    .then(
+                            if (onPlay != null) {
+                                Modifier
+                                    .hoverIfSupported(titleInteraction)
+                                    .clickable(interactionSource = titleInteraction, indication = null, role = Role.Button, onClick = onPlay)
+                            } else {
+                                Modifier
+                            },
+                        ),
             ) {
                 Text(
                     text = program.title,
@@ -409,11 +432,11 @@ private fun ProgramLine(
                     Text(
                         text = strings.replayingBadge,
                         style = playerTextStyle(11, FontWeight.SemiBold),
-                        color = palette.onReplay,
+                        color = palette.replay,
                         modifier = Modifier
                             .padding(top = 4.dp)
-                            .background(palette.replay, RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                            .border(1.dp, palette.replay, RoundedCornerShape(4.dp))
+                            .padding(horizontal = 5.dp),
                     )
                 }
                 if (!wide) countButton()
@@ -529,16 +552,26 @@ private fun SongLine(
     }
 }
 
-/** 日志里的 ▶：32dp 细边圆钮。[onClick] 为 null 时置灰、不能点。歌和可回听的节目共用。 */
+/**
+ * 日志里的 ▶：32dp 细边圆钮。悬停细框和 ▶ 渐变成瑠璃、放大到 108%；按下缩回。
+ * [onClick] 为 null 时置灰、不能点。歌和可回听的节目共用。
+ */
 @Composable
 private fun PlayCircle(label: String, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
     val palette = radikoPalette()
+    val interactionSource = remember { MutableInteractionSource() }
+    val frame = animatedFrame(interactionSource, restColor = palette.lineStrong, hoverScale = 1.08f, pressScale = 0.94f)
+    val glyph = animatedHoverTint(interactionSource, rest = palette.ink, hover = palette.lineHover)
     Box(
         modifier = modifier
             .size(32.dp)
+            .scaled(if (onClick == null) 1f else frame.scale)
             .clip(CircleShape)
-            .border(1.dp, palette.lineStrong, CircleShape)
-            .clickable(enabled = onClick != null, role = Role.Button) { onClick?.invoke() }
+            .border(1.dp, if (onClick == null) palette.lineStrong else frame.border, CircleShape)
+            .hoverIfSupported(interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, enabled = onClick != null, role = Role.Button) {
+                onClick?.invoke()
+            }
             .semantics {
                 contentDescription = label
                 if (onClick == null) disabled()
@@ -546,11 +579,11 @@ private fun PlayCircle(label: String, onClick: (() -> Unit)?, modifier: Modifier
             .alpha(if (onClick == null) 0.35f else 1f),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(PlayerIcons.Play, contentDescription = null, tint = palette.ink, modifier = Modifier.size(12.dp))
+        Icon(PlayerIcons.Play, contentDescription = null, tint = if (onClick == null) palette.ink else glyph, modifier = Modifier.size(12.dp))
     }
 }
 
-/** 「现在」：时间写在韓紅花小牌子上，右边一条红线。 */
+/** 「现在」：韓紅花的时间 + 右边一条红线（红只做记号，不再是红底小牌子）。 */
 @Composable
 private fun NowLine(time: String, timeWidth: Dp, railWidth: Dp, modifier: Modifier = Modifier) {
     val palette = radikoPalette()
@@ -564,12 +597,9 @@ private fun NowLine(time: String, timeWidth: Dp, railWidth: Dp, modifier: Modifi
         time = {
             Text(
                 text = time,
-                style = playerTextStyle(11, FontWeight.SemiBold),
-                color = palette.onAccent,
+                style = playerTextStyle(12, FontWeight.SemiBold),
+                color = palette.accent,
                 textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .background(palette.accent, RoundedCornerShape(4.dp))
-                    .padding(horizontal = 5.dp, vertical = 1.dp),
             )
         },
     ) {

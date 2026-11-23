@@ -58,6 +58,9 @@ internal object PlayerIcons {
     val ChevronLeft = strokeIcon("ChevronLeft", "M15 6l-6 6 6 6")
     val ChevronRight = strokeIcon("ChevronRight", "M9 6l6 6-6 6")
     val Close = strokeIcon("Close", "M6 6l12 12M18 6L6 18")
+    /** 齿轮：墨色细线（Web 端 App.tsx 的 SettingsIcon 是同一个形状）。 */
+    val Settings = strokeIcon("Settings", "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z", "M12 9a3 3 0 1 1 0 6a3 3 0 0 1 0-6z", strokeWidth = 1.6f)
+    val Info = strokeIcon("Info", "M12 3a9 9 0 1 1 0 18a9 9 0 0 1 0-18z", "M12 11v6", "M12 7.5v.01")
     val Search = strokeIcon("Search", "M11 4.5a6.5 6.5 0 1 1 0 13a6.5 6.5 0 0 1 0-13z", "M16 16l4.5 4.5")
     val ExternalLink = strokeIcon(
         "ExternalLink",

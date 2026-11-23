@@ -1,5 +1,9 @@
 package com.radiko.ui.screens
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import com.radiko.ui.components.LocalWindowChrome
+import com.radiko.ui.components.WindowControls
+import com.radiko.ui.components.windowDragArea
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -161,21 +165,22 @@ internal fun PlayerTopBar(
 ) {
     val strings = appStrings()
     val stationName = station?.name ?: strings.unknownStationFallback
+    // 桌面上这一行就是窗口顶栏：行尾是窗口按钮，整行能拖动窗口（canvas「顶栏 · 每个页面只有一行」）。
+    val chrome = LocalWindowChrome.current
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().windowDragArea(chrome),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (wide) 10.dp else 4.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .clickable(role = Role.Button, onClickLabel = strings.collapsePlayer, onClick = onDismiss)
-                .semantics { contentDescription = strings.collapsePlayer },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(PlayerIcons.ChevronDown, contentDescription = null, tint = colors.ink, modifier = Modifier.size(24.dp))
-        }
+        // 页面底色上悬停变韓紅花；舞台上只用舞台上的字色。
+        HeaderIconButton(
+            icon = PlayerIcons.ChevronDown,
+            contentDescription = strings.collapsePlayer,
+            onClick = onDismiss,
+            tint = colors.ink,
+            iconSize = 24.dp,
+            hoverTint = if (colors.onStage) colors.ink else radikoPalette().accent,
+        )
         if (wide) {
             Text(stationName, style = playerTextStyle(16, FontWeight.SemiBold), color = colors.ink, maxLines = 1)
             subtitle?.let { Text(it, style = playerTextStyle(13), color = colors.ink2, maxLines = 1) }
@@ -200,6 +205,7 @@ internal fun PlayerTopBar(
         } else if (station != null) {
             StationLogoPlate(station = station, wide = wide)
         }
+        WindowControls(tint = if (colors.onStage) colors.ink else radikoPalette().icon)
     }
 }
 
@@ -211,7 +217,7 @@ private fun StationLogoPlate(station: Station, wide: Boolean) {
         modifier = Modifier
             .height(if (wide) 32.dp else 30.dp)
             .background(palette.plate, shape)
-            .border(1.dp, palette.line, shape)
+            .border(1.dp, palette.lineStrong, shape)
             .padding(horizontal = if (wide) 10.dp else 9.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -219,18 +225,25 @@ private fun StationLogoPlate(station: Station, wide: Boolean) {
     }
 }
 
-/** 「● 回到直播」：舞台上是胡粉白底、回听色字；桌面页头上反过来。 */
+/**
+ * 「● 回到直播」：舞台上是胡粉白底、回听色字；桌面页头上是韓紅花细框 + 韓紅花字（不再是红色实心胶囊）。
+ * 悬停放大到 104%。
+ */
 @Composable
 private fun BackToLivePill(colors: HeroColors, onClick: (() -> Unit)?, wide: Boolean) {
     val strings = appStrings()
-    val background = if (wide) colors.replay else NipponColors.Gofun
-    val content = if (wide) NipponColors.Gofun else colors.replay
+    val content = colors.replay
+    val interactionSource = remember { MutableInteractionSource() }
+    val frame = animatedFrame(interactionSource, restColor = content, selectedColor = content, hoverScale = 1.04f, pressScale = 0.96f)
+    val shape = RoundedCornerShape(50)
     Row(
         modifier = Modifier
             .height(if (wide) 36.dp else 34.dp)
-            .clip(RoundedCornerShape(50))
-            .background(background)
-            .clickable(enabled = onClick != null, role = Role.Button) { onClick?.invoke() }
+            .scaled(frame.scale)
+            .clip(shape)
+            .then(if (wide) Modifier.border(1.dp, content, shape) else Modifier.background(NipponColors.Gofun))
+            .hoverIfSupported(interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, enabled = onClick != null, role = Role.Button) { onClick?.invoke() }
             .padding(horizontal = if (wide) 14.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -340,7 +353,11 @@ internal fun RecentSongStrip(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(colors.panel)
+            .border(
+                width = 1.dp,
+                color = if (colors.onStage) colors.ink.copy(alpha = 0.28f) else radikoPalette().lineStrong,
+                shape = RoundedCornerShape(14.dp),
+            )
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

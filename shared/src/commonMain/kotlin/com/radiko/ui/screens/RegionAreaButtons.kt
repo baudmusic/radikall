@@ -1,5 +1,7 @@
 package com.radiko.ui.screens
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -141,19 +143,25 @@ private fun MapOverlay(count: Int, countText: String, wide: Boolean, modifier: M
         ) {
             LegendItem(palette.accent, strings.mapLegendCurrent, wide)
             LegendItem(NipponColors.Wasurenagusa, strings.mapLegendAvailable, wide)
-            LegendItem(
-                (if (palette.isDark) NipponColors.Gofun else NipponColors.Ruri).copy(alpha = 0.08f),
-                strings.mapLegendUnavailable,
-                wide,
-            )
+            LegendItem(palette.mapEdge, strings.mapLegendUnavailable, wide, outlined = true)
         }
     }
 }
 
 @Composable
-private fun LegendItem(color: Color, label: String, wide: Boolean) {
+private fun LegendItem(color: Color, label: String, wide: Boolean, outlined: Boolean = false) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (wide) 4.dp else 5.dp)) {
-        Box(Modifier.size(if (wide) 9.dp else 10.dp).background(color, RoundedCornerShape(2.dp)))
+        Box(
+            Modifier
+                .size(if (wide) 9.dp else 10.dp)
+                .then(
+                    if (outlined) {
+                        Modifier.border(1.dp, color, RoundedCornerShape(2.dp))
+                    } else {
+                        Modifier.background(color, RoundedCornerShape(2.dp))
+                    },
+                ),
+        )
         Text(label, style = playerTextStyle(if (wide) 11 else 12), color = radikoPalette().ink2)
     }
 }
@@ -209,17 +217,26 @@ internal fun RegionAreaButtons(
     }
 }
 
+/** 地区按钮：细框；悬停细框渐变成瑠璃并放大到 104%；当前地区是韓紅花双线框（不再是红色实心）。 */
 @Composable
 private fun AreaButton(label: String, selected: Boolean, onClick: () -> Unit, wide: Boolean) {
     val palette = radikoPalette()
     val shape = RoundedCornerShape(8.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val frame = animatedFrame(
+        interactionSource = interactionSource,
+        restColor = palette.lineStrong,
+        selectedColor = if (selected) palette.accent else null,
+        hoverScale = 1.04f,
+        pressScale = 0.94f,
+    )
     Box(
         modifier = Modifier
             .height(if (wide) 34.dp else 36.dp)
-            .clip(shape)
-            .background(if (selected) palette.accent else Color.Transparent)
-            .border(1.dp, if (selected) palette.accent else palette.lineStrong, shape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .scaled(frame.scale)
+            .border(if (selected) 2.dp else 1.dp, frame.border, shape)
+            .hoverIfSupported(interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, role = Role.Button, onClick = onClick)
             .semantics { this.selected = selected }
             .padding(horizontal = if (wide) 11.dp else 12.dp),
         contentAlignment = Alignment.Center,
@@ -227,7 +244,7 @@ private fun AreaButton(label: String, selected: Boolean, onClick: () -> Unit, wi
         Text(
             text = label,
             style = playerTextStyle(if (wide) 13 else 14, if (selected) FontWeight.SemiBold else FontWeight.Normal),
-            color = if (selected) palette.onAccent else palette.ink,
+            color = palette.ink,
         )
     }
 }

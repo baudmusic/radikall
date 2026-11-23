@@ -97,8 +97,9 @@ fun CloseToTrayPrompt(
                     Box(
                         modifier = Modifier
                             .size(42.dp)
-                            .background(
-                                color = palette.infoSoft,
+                            .border(
+                                width = 1.dp,
+                                color = palette.info,
                                 shape = CircleShape,
                             ),
                         contentAlignment = Alignment.Center,
@@ -130,7 +131,7 @@ fun CloseToTrayPrompt(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
-                        .background(palette.surfaceSunken)
+                        .border(1.dp, palette.lineStrong, RoundedCornerShape(18.dp))
                         .clickable(onClick = { onRememberChoiceChange(!rememberChoice) })
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -211,22 +212,16 @@ private fun PromptActionButton(
                 pressed -> palette.stage.copy(alpha = 0.9f)
                 else -> palette.stage
             }
-            PromptActionEmphasis.Secondary -> when {
-                pressed || hovered -> palette.surfaceSunken
-                else -> palette.surface
-            }
-            PromptActionEmphasis.Ghost -> when {
-                pressed || hovered -> palette.surfaceSunken
-                else -> Color.Transparent
-            }
+            PromptActionEmphasis.Secondary -> Color.Transparent
+            PromptActionEmphasis.Ghost -> Color.Transparent
         },
         label = "prompt_action_container",
     )
     val borderColor by animateColorAsState(
         targetValue = when (emphasis) {
             PromptActionEmphasis.Primary -> Color.Transparent
-            PromptActionEmphasis.Secondary -> palette.lineStrong
-            PromptActionEmphasis.Ghost -> if (hovered) palette.line else Color.Transparent
+            PromptActionEmphasis.Secondary -> if (hovered) palette.lineHover else palette.lineStrong
+            PromptActionEmphasis.Ghost -> Color.Transparent
         },
         label = "prompt_action_border",
     )
@@ -234,7 +229,7 @@ private fun PromptActionButton(
         targetValue = when (emphasis) {
             PromptActionEmphasis.Primary -> palette.onStage
             PromptActionEmphasis.Secondary -> palette.info
-            PromptActionEmphasis.Ghost -> palette.ink2
+            PromptActionEmphasis.Ghost -> if (hovered) palette.accent else palette.ink2
         },
         label = "prompt_action_text",
     )
