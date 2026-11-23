@@ -14,6 +14,10 @@ All radio content, station logos, program schedules, program metadata, and audio
 
 The map of Japanese prefectures used to show where a station can be heard is simplified from [Natural Earth](https://www.naturalearthdata.com/) 1:10m admin-1 boundaries, which are in the public domain. The map is for illustration only and does not represent any position on territorial matters.
 
+## Fonts
+
+The interface font is [Noto Sans JP](https://fonts.google.com/noto/specimen/Noto+Sans+JP). The Simplified Chinese characters used in the interface text that Noto Sans JP lacks were added to it from [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) at the same weights (regular, medium, bold), using `tools/merge_noto_sans_sc.py`. Both fonts are Copyright 2014-2021 Adobe and are licensed under the SIL Open Font License, Version 1.1; the license text is in [licenses/OFL-Noto-Sans.txt](licenses/OFL-Noto-Sans.txt). The modified font files keep the Noto Sans JP name and do not use the Reserved Font Name.
+
 ## Intended Use
 
 This project was developed solely for personal use and for the purposes of educational research and technical study of Kotlin Multiplatform application development. Commercial use of this software, including but not limited to selling, licensing, or monetizing access to the application or its functionality, is not permitted.
