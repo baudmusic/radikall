@@ -115,6 +115,8 @@ export default function App() {
   const { overlay, overlayStage, openOverlay, closeOverlay } = useAnimatedOverlay(OVERLAY_ANIMATION_MS);
   const [selectedAreaId, setSelectedAreaId] = useState("JP13");
   const [searchInput, setSearchInput] = useState("");
+  // 手机上搜索框收在放大镜后面，点了在顶栏下面展开；有搜索词时一直开着。
+  const [searchOpen, setSearchOpen] = useState(false);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [playback, setPlayback] = useState<PlaybackState>(DEFAULT_PLAYBACK_STATE);
   const [nowPlaying, setNowPlaying] = useState<NowPlayingResponse | null>(null);
@@ -961,9 +963,17 @@ export default function App() {
     },
   });
 
-  // 桌面宽屏的首页（驾驶模式除外）：海报卡片，搜索框放到「东京 · 15 个电台」右边。
+  // 桌面宽屏的首页：顶栏右边直接是细边框搜索框；手机上收在放大镜后面。驾驶模式不显示搜索。
   const wideLayout = useMediaQuery("(min-width: 980px)");
-  const wideHome = wideLayout && !(settings?.drivingModeEnabled ?? false);
+  const drivingMode = settings?.drivingModeEnabled ?? false;
+  const showMobileSearch = !wideLayout && !drivingMode && (searchOpen || searchInput !== "");
+  // 底部播放条：节目图、进度（直播按节目时段，回听按播到的位置）和结束时间。
+  const barProgram = playback.replay?.program ?? playingSlot ?? activeProgram ?? null;
+  const barProgress = playback.currentStation == null
+    ? null
+    : playback.replay != null
+      ? replayProgress(playback.replay.program, playback.replay.positionMillis)
+      : playingSlot != null ? programProgress(playingSlot, clockNow) : null;
   // 设置在桌面宽屏左边有固定目录，点了滚到那一节；面板本身就是滚动容器。
   const wideSettings = wideLayout;
   const settingsPanelRef = useRef<HTMLElement | null>(null);
@@ -981,62 +991,65 @@ export default function App() {
     <div className={`app-shell ${settings?.drivingModeEnabled ? "driving" : ""}`}>
       <audio ref={audioRef} preload="metadata" />
 
+      {/* 顶栏只有一行（canvas「顶栏 · 每个页面只有一行」）：标志、细竖线、地区；右边搜索和设置。 */}
       <header className="home-header">
-        <div className="brand-row">
+        <div className="home-bar">
           <img className="brand-logo" src="/logo3.png" alt="Radikall" />
-          <div className="brand-actions">
+          <span className="home-bar-sep" aria-hidden="true" />
+          <AreaPicker
+            bootstrap={bootstrap}
+            currentLabel={areaLabel(bootstrap, selectedAreaId, language)}
+            language={language}
+            value={selectedAreaId}
+            onSelect={changeArea}
+            includeAllAreas
+          />
+          <div className="home-bar-spacer" />
+          {wideLayout && !drivingMode ? (
+            <SearchField
+              label={t(language, "searchPlaceholder")}
+              value={searchInput}
+              onChange={setSearchInput}
+            />
+          ) : null}
+          {!wideLayout && !drivingMode ? (
             <button
               type="button"
-              className="icon-circle-button"
-              onClick={showSettings}
-              aria-label={t(language, "openSettings")}
+              className="icon-button"
+              aria-label={t(language, "searchPlaceholder")}
+              aria-expanded={showMobileSearch}
+              onClick={() => {
+                if (showMobileSearch) {
+                  setSearchInput("");
+                  setSearchOpen(false);
+                } else {
+                  setSearchOpen(true);
+                }
+              }}
             >
-              <SettingsIcon />
+              <SearchIcon />
             </button>
-            <AreaPicker
-              bootstrap={bootstrap}
-              currentLabel={areaLabel(bootstrap, selectedAreaId, language)}
-              language={language}
-              value={selectedAreaId}
-              onSelect={changeArea}
-              includeAllAreas
-            />
-          </div>
+          ) : null}
+          <button
+            type="button"
+            className="icon-button"
+            onClick={showSettings}
+            aria-label={t(language, "openSettings")}
+          >
+            <SettingsIcon />
+          </button>
         </div>
 
-        {wideHome ? (
-          <div className="home-toolbar">
-            <h1 className="home-toolbar-title">{areaLabel(bootstrap, selectedAreaId, language)}</h1>
-            <span className="home-toolbar-count tnum">
-              {playerCopy(language).stationCount(stationSections.reduce((sum, section) => sum + section.stations.length, 0))}
-            </span>
-            <label className="home-search">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                <circle cx="11" cy="11" r="6.5" />
-                <path d="M16 16l4.5 4.5" />
-              </svg>
-              <input
-                type="search"
-                aria-label={t(language, "searchPlaceholder")}
-                value={searchInput}
-                onChange={(event) => setSearchInput(event.target.value)}
-                placeholder={t(language, "searchPlaceholder")}
-              />
-            </label>
-          </div>
-        ) : !settings?.drivingModeEnabled ? (
-          <label className="search-strip">
-            <input
-              type="search"
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              placeholder={t(language, "searchPlaceholder")}
-            />
-          </label>
+        {showMobileSearch ? (
+          <SearchField
+            className="strip"
+            label={t(language, "searchPlaceholder")}
+            value={searchInput}
+            onChange={setSearchInput}
+            autoFocus={searchInput === ""}
+          />
         ) : null}
       </header>
-
-      <div className="home-divider" />
 
       {showInstallGuide && installGuide != null ? (
         <section className="install-guide-card" aria-label={installGuide.title}>
@@ -1110,8 +1123,7 @@ export default function App() {
                       ? coverageLabel(bootstrap, stationCatalog.coverage(station), language)
                       : null
                   }
-                  emphasized={settings?.drivingModeEnabled ?? false}
-                  variant={wideHome ? "tile" : "row"}
+                  emphasized={drivingMode}
                   onSelect={() => void startPlayback(station)}
                 />
               );
@@ -1120,6 +1132,7 @@ export default function App() {
         ))}
       </main>
 
+      {/* 底部播放条：悬浮的圆角小卡（canvas「主页 · 横卡」），直播瑠璃、回听韓紅花；底边是进度。 */}
       <footer className="player-dock">
         <div className={`player-bar ${playback.replay != null ? "replay" : ""}`}>
           <button
@@ -1128,27 +1141,48 @@ export default function App() {
             disabled={detailStation == null}
             onClick={showNowPlaying}
           >
-            <span className="player-bar-title">
-              {playback.currentStation?.name ?? t(language, "playerIdleTitle")}
-            </span>
-            <span className="player-bar-subtitle">
-              {playback.replay != null
-                ? `${playerCopy(language).replay} · ${playback.replay.program.title}`
-                : playerProgramTitle}
+            {playback.currentStation != null && barProgram?.imageUrl ? (
+              <img className="player-bar-art" src={barProgram.imageUrl} alt="" referrerPolicy="no-referrer" />
+            ) : null}
+            <span className="player-bar-copy">
+              <span className="player-bar-title">
+                {playback.currentStation != null ? <i aria-hidden="true" /> : null}
+                {playback.currentStation != null
+                  ? `${playback.currentStation.name} · ${playback.replay != null ? playerCopy(language).replay : playerCopy(language).live}`
+                  : t(language, "playerIdleTitle")}
+              </span>
+              <span className="player-bar-subtitle">
+                {playback.replay != null ? playback.replay.program.title : playerProgramTitle}
+              </span>
             </span>
           </button>
+          {playback.currentStation != null && playback.replay == null && playingSlot != null ? (
+            <span className="player-bar-time tnum">{formatUntil(language, playingSlot.endAt)}</span>
+          ) : null}
           <button
             type="button"
             className="player-bar-action"
-            disabled={playback.currentStation == null || playback.isLoading}
-            onClick={togglePlaybackFromBar}
-          >
-            {playback.isLoading
+            aria-label={playback.isLoading
               ? t(language, "loading")
               : playback.isPlaying
                 ? playback.replay != null ? playerCopy(language).pause : t(language, "stop")
                 : t(language, "play")}
+            disabled={playback.currentStation == null || playback.isLoading}
+            onClick={togglePlaybackFromBar}
+          >
+            {playback.isLoading ? (
+              <span className="player-bar-spinner" aria-hidden="true" />
+            ) : playback.isPlaying ? (
+              playback.replay != null ? <PauseGlyph /> : <StopGlyph />
+            ) : (
+              <PlayGlyph />
+            )}
           </button>
+          {barProgress != null ? (
+            <span className="player-bar-progress" aria-hidden="true">
+              <i style={{ width: `${(Math.min(Math.max(barProgress, 0), 1) * 100).toFixed(1)}%` }} />
+            </span>
+          ) : null}
         </div>
       </footer>
 
@@ -1229,9 +1263,10 @@ export default function App() {
 
                 <SettingsSectionCard id="settings-appearance" title={extra.appearanceSectionTitle} description={extra.appearanceSectionDescription}>
                   <SettingsRow title={t(language, "theme")} stack>
-                    <Segmented
+                    <ThemePicker
                       label={t(language, "theme")}
                       options={(["system", "light", "dark"] as ThemeMode[]).map((mode) => ({
+                        mode,
                         label: t(language, mode),
                         selected: settings?.themeMode === mode,
                         onSelect: () => updateSettings((previous) => ({ ...previous, themeMode: mode })),
@@ -1259,8 +1294,12 @@ export default function App() {
                   </SettingsRow>
                 </SettingsSectionCard>
 
-                {/* 关于：版本写在说明里，下面每一块一行，链接跟在说明后面。 */}
-                <SettingsSectionCard id="settings-about" title={extra.aboutTitle} description={extra.aboutBody}>
+                {/* 关于：最上面是个人标志和版本号，下面每一块一行，链接跟在说明后面（和 App 的关于同样的文字）。 */}
+                <SettingsSectionCard id="settings-about" title={extra.aboutTitle} description="">
+                  <div className="settings-about-head">
+                    <PersonalLogo />
+                    <span className="settings-about-version">{extra.aboutBody}</span>
+                  </div>
                   <SettingsAboutBlock title={extra.aboutOpenSourceLabel} body={extra.aboutOpenSourceBody} accent="red">
                     <SettingsAboutLink href={extra.aboutRepoUrl}>{extra.aboutRepoLabel}</SettingsAboutLink>
                     <SettingsAboutLink href={extra.aboutCheckUpdateUrl}>{extra.aboutCheckUpdate}</SettingsAboutLink>
@@ -1493,7 +1532,7 @@ function SettingsRow({
   );
 }
 
-/** 分段按钮：浅灰底槽里一排选项，选中的白底浮起。 */
+/** 分段按钮：细边框胶囊，各格等宽；选中的那一格是韓紅花细框，换选项时细框滑过去（iOS 分段控件的做法）。 */
 function Segmented({
   label,
   options,
@@ -1501,8 +1540,19 @@ function Segmented({
   label: string;
   options: Array<{ label: string; selected: boolean; onSelect: () => void }>;
 }) {
+  const selectedIndex = options.findIndex((option) => option.selected);
   return (
     <div className="segmented" role="radiogroup" aria-label={label}>
+      {selectedIndex >= 0 ? (
+        <span
+          className="segmented-ind"
+          aria-hidden="true"
+          style={{
+            width: `calc((100% - 6px) / ${options.length})`,
+            transform: `translateX(${selectedIndex * 100}%)`,
+          }}
+        />
+      ) : null}
       {options.map((option) => (
         <button key={option.label} type="button" role="radio" aria-checked={option.selected} onClick={option.onSelect}>
           {option.label}
@@ -1512,7 +1562,137 @@ function Segmented({
   );
 }
 
-/** 开关：关是中性灰，开是韓紅花。 */
+/** 主题：三张小预览图（里面是直播时的蓝色舞台），选中是韓紅花框。 */
+function ThemePicker({
+  label,
+  options,
+}: {
+  label: string;
+  options: Array<{ mode: ThemeMode; label: string; selected: boolean; onSelect: () => void }>;
+}) {
+  return (
+    <div className="theme-picker" role="radiogroup" aria-label={label}>
+      {options.map((option) => (
+        <button
+          key={option.mode}
+          type="button"
+          role="radio"
+          className="theme-option"
+          aria-checked={option.selected}
+          onClick={option.onSelect}
+        >
+          <span className="theme-preview" aria-hidden="true">
+            {option.mode !== "dark" ? <ThemeHalf tone="light" split={option.mode === "system"} /> : null}
+            {option.mode !== "light" ? <ThemeHalf tone="dark" split={option.mode === "system"} /> : null}
+          </span>
+          {option.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ThemeHalf({ tone, split }: { tone: "light" | "dark"; split: boolean }) {
+  return (
+    <span className={`theme-half ${tone} ${split ? `split-${tone}` : ""}`}>
+      <i />
+      <b />
+      <b />
+      <b />
+      <b />
+    </span>
+  );
+}
+
+/** 开发者的个人标志：五个方块（和 App 里的 logo.png 同一个图形），颜色跟着正文走。 */
+function PersonalLogo() {
+  return (
+    <svg className="personal-logo" viewBox="0 0 1080 260" role="img" aria-label="baudstudio">
+      <g fill="currentColor">
+        <rect x="0" y="0" width="260" height="260" />
+        <rect x="302" y="0" width="66" height="260" />
+        <rect x="410" y="0" width="65" height="260" />
+        <rect x="517" y="0" width="260" height="260" />
+        <rect x="820" y="0" width="260" height="260" />
+      </g>
+    </svg>
+  );
+}
+
+/** 细边框胶囊搜索框：桌面放在顶栏右边，手机点放大镜后在顶栏下面展开一整行。 */
+function SearchField({
+  label,
+  value,
+  onChange,
+  className,
+  autoFocus = false,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  className?: string;
+  autoFocus?: boolean;
+}) {
+  return (
+    <label className={`home-search ${className ?? ""}`.trim()}>
+      <SearchIcon />
+      <input
+        type="search"
+        aria-label={label}
+        value={value}
+        autoFocus={autoFocus}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={label}
+      />
+    </label>
+  );
+}
+
+function SearchIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="M16 16l4.5 4.5" />
+    </svg>
+  );
+}
+
+function StopGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" />
+    </svg>
+  );
+}
+
+function PauseGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="6.5" y="5.5" width="4" height="13" rx="1.2" fill="currentColor" />
+      <rect x="13.5" y="5.5" width="4" height="13" rx="1.2" fill="currentColor" />
+    </svg>
+  );
+}
+
+function PlayGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
+    </svg>
+  );
+}
+
+/** 回听播到这一档的哪里（0–1）：位置是播到的那一刻的时间戳。 */
+function replayProgress(program: ProgramEntry, positionMillis: number): number | null {
+  const start = parseTokyoCompactTimestamp(program.startAt);
+  const end = parseTokyoCompactTimestamp(program.endAt);
+  if (start == null || end == null || end <= start) {
+    return null;
+  }
+  return (positionMillis - start) / (end - start);
+}
+
+/** 开关：关是细边框空心 + 小圆点，开是瑠璃实心 + 白圆点；圆点滑过去，到位时轻轻回弹。 */
 function SettingsSwitch({
   label,
   checked,
@@ -1581,6 +1761,8 @@ function SettingsNav({
       panel.removeEventListener("keydown", release);
     };
   }, [scroller, sections]);
+  // 选中的那一项左边一个红点，换选项时红点滑过去（每项 38px 高）。
+  const currentIndex = Math.max(0, sections.findIndex((section) => section.id === current));
   return (
     <nav className="settings-nav" aria-label={title}>
       <div className="settings-nav-head">
@@ -1589,21 +1771,24 @@ function SettingsNav({
         </button>
         <h2 className="settings-title">{title}</h2>
       </div>
-      {sections.map((section) => (
-        <button
-          key={section.id}
-          type="button"
-          className={`settings-nav-item ${current === section.id ? "on" : ""}`}
-          aria-current={current === section.id ? "true" : undefined}
-          onClick={() => {
-            pinned.current = section.id;
-            setCurrent(section.id);
-            document.getElementById(section.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-          }}
-        >
-          {section.title}
-        </button>
-      ))}
+      <div className="settings-nav-items">
+        <span className="settings-nav-dot" aria-hidden="true" style={{ transform: `translateY(${currentIndex * 38}px)` }} />
+        {sections.map((section) => (
+          <button
+            key={section.id}
+            type="button"
+            className={`settings-nav-item ${current === section.id ? "on" : ""}`}
+            aria-current={current === section.id ? "true" : undefined}
+            onClick={() => {
+              pinned.current = section.id;
+              setCurrent(section.id);
+              document.getElementById(section.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+          >
+            {section.title}
+          </button>
+        ))}
+      </div>
     </nav>
   );
 }
@@ -1775,38 +1960,23 @@ function AreaPicker({
   );
 }
 
+/** 齿轮：墨色细线（和 App 里 PlayerIcons.Settings 同一个形状）。 */
 function SettingsIcon() {
   return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" strokeWidth="1.8" />
-      <circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" strokeWidth="1.8" />
-      {[0, 45, 90, 135, 180, 225, 270, 315].map((angle) => {
-        const radians = angle * Math.PI / 180;
-        const x1 = 12 + Math.cos(radians) * 8;
-        const y1 = 12 + Math.sin(radians) * 8;
-        const x2 = 12 + Math.cos(radians) * 10.2;
-        const y2 = 12 + Math.sin(radians) * 10.2;
-        return (
-          <line
-            key={angle}
-            x1={x1}
-            y1={y1}
-            x2={x2}
-            y2={y2}
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-          />
-        );
-      })}
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={GEAR_PATH} />
+      <circle cx="12" cy="12" r="3" />
     </svg>
   );
 }
 
+const GEAR_PATH =
+  "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z";
+
 function BackArrowIcon() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M15.5 5.5L8.5 12L15.5 18.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -1876,20 +2046,20 @@ function settingsCopy(language: LanguageCode) {
       aboutTitle: "关于 / 开源许可",
       aboutBody: "版本 Web 预览版",
       aboutOpenSourceLabel: "完全开源免费",
-      aboutOpenSourceBody: "Radikall 完全开源且永久免费。任何以此应用收费的行为均为欺诈，请认准原始仓库。",
+      aboutOpenSourceBody: "Radikall 完全开源且永久免费。任何以此应用收费的行为均为欺诈，请认准原仓库。",
       aboutRepoLabel: "原始仓库",
       aboutRepoUrl: "https://github.com/baudmusic/radikall",
       aboutSiteLabel: "关注开发者",
-      aboutSiteBody: "如果你喜欢这个应用，欢迎访问 baudstudio.com 并关注开发者。",
+      aboutSiteBody: "如果你喜欢这个应用，欢迎访问 baudstudio.com 并关注我的社交账号。我的本职是一名 Acapella 博主，谢谢你的支持。",
       aboutSiteUrl: "https://baudstudio.com",
       aboutCheckUpdate: "检查更新",
       aboutCheckUpdateUrl: "https://github.com/baudmusic/radikall/releases/latest",
       aboutCreditsLabel: "致谢",
-      aboutCreditsBody: "本项目受益于 jackyzy823/rajiko 的思路与逆向工程工作。",
+      aboutCreditsBody: "本项目得益于 jackyzy823/rajiko 项目的思路与逆向工程工作。",
       aboutCreditsUrl: "https://github.com/jackyzy823/rajiko",
-      aboutFontNotice: "界面使用 Noto Sans JP 字体，并补入了 Noto Sans SC 的简体字；两者均遵循 SIL Open Font License 1.1 (OFL)。",
+      aboutFontNotice: "界面使用 Noto Sans JP 字体，并补入了 Noto Sans SC 的简体字；两者均遵循 SIL Open Font License 1.1（OFL）授权。",
       aboutDisclaimerLabel: "免责声明",
-      aboutDisclaimerBody: "Radikall 是非官方第三方客户端，与 Radiko Co., Ltd. 及其广播合作伙伴没有任何关联。仅供个人学习与技术研究使用。",
+      aboutDisclaimerBody: "Radikall 是非官方第三方客户端，与 Radiko Co., Ltd. 及其广播合作伙伴无任何关联。本应用仅供个人学习与技术研究使用，不得用于商业目的。使用者须自行承担相关法律责任。",
     },
     "zh-TW": {
       languageSectionTitle: "語言",
@@ -1908,20 +2078,20 @@ function settingsCopy(language: LanguageCode) {
       aboutTitle: "關於 / 開源授權",
       aboutBody: "版本 Web 預覽版",
       aboutOpenSourceLabel: "完全開源免費",
-      aboutOpenSourceBody: "Radikall 完全開源且永久免費。任何以此應用收費的行為均屬詐騙，請認準原始倉庫。",
+      aboutOpenSourceBody: "Radikall 完全開源且永久免費。任何以此應用收費的行為均為欺詐，請認準原倉庫。",
       aboutRepoLabel: "原始倉庫",
       aboutRepoUrl: "https://github.com/baudmusic/radikall",
       aboutSiteLabel: "關注開發者",
-      aboutSiteBody: "如果你喜歡這個應用，歡迎造訪 baudstudio.com 並關注開發者。",
+      aboutSiteBody: "如果你喜歡這個應用，歡迎訪問 baudstudio.com 並關注我的社交帳號。我的本職是一名 Acapella 博主，謝謝你的支持。",
       aboutSiteUrl: "https://baudstudio.com",
       aboutCheckUpdate: "檢查更新",
       aboutCheckUpdateUrl: "https://github.com/baudmusic/radikall/releases/latest",
       aboutCreditsLabel: "致謝",
-      aboutCreditsBody: "本專案受益於 jackyzy823/rajiko 的構想與逆向工程工作。",
+      aboutCreditsBody: "本專案得益於 jackyzy823/rajiko 專案的思路與逆向工程工作。",
       aboutCreditsUrl: "https://github.com/jackyzy823/rajiko",
-      aboutFontNotice: "介面使用 Noto Sans JP 字體，並補入了 Noto Sans SC 的簡體字；兩者均遵循 SIL Open Font License 1.1 (OFL)。",
+      aboutFontNotice: "介面使用 Noto Sans JP 字體，並補入了 Noto Sans SC 的簡體字；兩者均遵循 SIL Open Font License 1.1（OFL）授權。",
       aboutDisclaimerLabel: "免責聲明",
-      aboutDisclaimerBody: "Radikall 是非官方第三方客戶端，與 Radiko Co., Ltd. 及其廣播合作夥伴沒有任何關聯。僅供個人學習與技術研究使用。",
+      aboutDisclaimerBody: "Radikall 是非官方第三方客戶端，與 Radiko Co., Ltd. 及其廣播合作夥伴無任何關聯。本應用僅供個人學習與技術研究使用，不得用於商業目的。使用者須自行承擔相關法律責任。",
     },
     en: {
       languageSectionTitle: "Language",
@@ -1940,20 +2110,20 @@ function settingsCopy(language: LanguageCode) {
       aboutTitle: "About / Open-source notices",
       aboutBody: "Version Web Preview",
       aboutOpenSourceLabel: "Free and Open Source",
-      aboutOpenSourceBody: "Radikall is completely free and open source. Any paid version of this app is fraudulent.",
+      aboutOpenSourceBody: "Radikall is completely free and open source. Any paid version of this app is fraudulent. Always download from the official repository.",
       aboutRepoLabel: "Source Repository",
       aboutRepoUrl: "https://github.com/baudmusic/radikall",
       aboutSiteLabel: "Follow the Developer",
-      aboutSiteBody: "If you enjoy this app, please visit baudstudio.com and follow the developer.",
+      aboutSiteBody: "If you enjoy this app, please visit baudstudio.com and follow my social accounts. I'm primarily an Acapella content creator. Thank you for your support.",
       aboutSiteUrl: "https://baudstudio.com",
       aboutCheckUpdate: "Check for Updates",
       aboutCheckUpdateUrl: "https://github.com/baudmusic/radikall/releases/latest",
       aboutCreditsLabel: "Credits",
       aboutCreditsBody: "This project builds on the ideas and reverse-engineering work of jackyzy823/rajiko.",
       aboutCreditsUrl: "https://github.com/jackyzy823/rajiko",
-      aboutFontNotice: "The interface uses Noto Sans JP, with Simplified Chinese characters added from Noto Sans SC. Both are licensed under the SIL Open Font License 1.1 (OFL).",
+      aboutFontNotice: "The interface uses the Noto Sans JP font, with Simplified Chinese characters added from Noto Sans SC. Both are licensed under the SIL Open Font License 1.1 (OFL).",
       aboutDisclaimerLabel: "Disclaimer",
-      aboutDisclaimerBody: "Radikall is an unofficial third-party client, unaffiliated with Radiko Co., Ltd. or its broadcasting partners. For personal study and technical research only.",
+      aboutDisclaimerBody: "Radikall is an unofficial third-party client, unaffiliated with Radiko Co., Ltd. or its broadcasting partners. For personal and educational use only. Commercial use is not permitted. Users assume all legal responsibility.",
     },
     ja: {
       languageSectionTitle: "言語",
@@ -1972,20 +2142,20 @@ function settingsCopy(language: LanguageCode) {
       aboutTitle: "情報 / オープンソース表記",
       aboutBody: "バージョン Webプレビュー",
       aboutOpenSourceLabel: "完全無料・オープンソース",
-      aboutOpenSourceBody: "Radikall は完全無料のオープンソースです。このアプリの有料版を名乗るものは詐欺です。必ず元のリポジトリを確認してください。",
+      aboutOpenSourceBody: "Radikall は完全無料かつオープンソースです。有料で販売されているものはすべて偽物です。必ず公式リポジトリからダウンロードしてください。",
       aboutRepoLabel: "元のリポジトリ",
       aboutRepoUrl: "https://github.com/baudmusic/radikall",
       aboutSiteLabel: "開発者をフォロー",
-      aboutSiteBody: "このアプリが気に入ったら、baudstudio.com を訪れて開発者をフォローしてください。",
+      aboutSiteBody: "このアプリが気に入ったら、baudstudio.com にアクセスして SNS をフォローしてください。本業はアカペラ系クリエイターです。応援ありがとうございます。",
       aboutSiteUrl: "https://baudstudio.com",
       aboutCheckUpdate: "アップデートを確認",
       aboutCheckUpdateUrl: "https://github.com/baudmusic/radikall/releases/latest",
       aboutCreditsLabel: "クレジット",
-      aboutCreditsBody: "このプロジェクトは jackyzy823/rajiko の発想とリバースエンジニアリング作業に基づいています。",
+      aboutCreditsBody: "このプロジェクトは jackyzy823/rajiko の取り組みとリバースエンジニアリングの成果に基づいています。",
       aboutCreditsUrl: "https://github.com/jackyzy823/rajiko",
-      aboutFontNotice: "UI では Noto Sans JP を使用し、簡体字は Noto Sans SC から補っています。いずれも SIL Open Font License 1.1 (OFL) に従っています。",
+      aboutFontNotice: "UI には Noto Sans JP フォントを使用し、簡体字は Noto Sans SC から補っています。いずれも SIL Open Font License 1.1（OFL）に従います。",
       aboutDisclaimerLabel: "免責事項",
-      aboutDisclaimerBody: "Radikall は非公式の第三者クライアントであり、Radiko Co., Ltd. およびその放送パートナーとは一切関係ありません。個人利用と技術研究のみを想定しています。",
+      aboutDisclaimerBody: "Radikall は非公式のサードパーティクライアントであり、Radiko Co., Ltd. およびその放送パートナーとは一切関係ありません。個人利用および技術研究目的のみ。商用利用は禁止です。利用者は一切の法的責任を負います。",
     },
     ko: {
       languageSectionTitle: "언어",
@@ -2004,20 +2174,20 @@ function settingsCopy(language: LanguageCode) {
       aboutTitle: "정보 / 오픈소스 안내",
       aboutBody: "버전 Web 프리뷰",
       aboutOpenSourceLabel: "완전 무료 오픈소스",
-      aboutOpenSourceBody: "Radikall은 완전 무료 오픈소스입니다. 이 앱의 유료판을 표방하는 것은 사기입니다. 반드시 원본 저장소를 확인하세요.",
+      aboutOpenSourceBody: "Radikall은 완전히 무료이며 오픈소스입니다. 유료로 판매되는 버전은 모두 사기입니다. 반드시 공식 저장소에서 다운로드하세요.",
       aboutRepoLabel: "원본 저장소",
       aboutRepoUrl: "https://github.com/baudmusic/radikall",
       aboutSiteLabel: "개발자 팔로우",
-      aboutSiteBody: "이 앱이 마음에 들면 baudstudio.com을 방문해 개발자를 팔로우해 주세요.",
+      aboutSiteBody: "이 앱이 마음에 드셨다면 baudstudio.com을 방문하고 SNS를 팔로우해 주세요. 본업은 아카펠라 크리에이터입니다. 응원해 주셔서 감사합니다.",
       aboutSiteUrl: "https://baudstudio.com",
       aboutCheckUpdate: "업데이트 확인",
       aboutCheckUpdateUrl: "https://github.com/baudmusic/radikall/releases/latest",
       aboutCreditsLabel: "크레딧",
-      aboutCreditsBody: "이 프로젝트는 jackyzy823/rajiko의 아이디어와 리버스 엔지니어링 작업을 바탕으로 합니다.",
+      aboutCreditsBody: "이 프로젝트는 jackyzy823/rajiko의 아이디어와 리버스 엔지니어링 작업을 기반으로 합니다.",
       aboutCreditsUrl: "https://github.com/jackyzy823/rajiko",
-      aboutFontNotice: "인터페이스는 Noto Sans JP를 사용하며, 간체자는 Noto Sans SC에서 보충했습니다. 두 글꼴 모두 SIL Open Font License 1.1 (OFL)을 따릅니다.",
+      aboutFontNotice: "인터페이스에는 Noto Sans JP 글꼴을 사용하며, 간체자는 Noto Sans SC에서 보충했습니다. 두 글꼴 모두 SIL Open Font License 1.1(OFL)을 따릅니다.",
       aboutDisclaimerLabel: "면책 조항",
-      aboutDisclaimerBody: "Radikall은 비공식 서드파티 클라이언트이며 Radiko Co., Ltd. 및 방송 파트너와 아무 관련이 없습니다. 개인 학습과 기술 연구 용도만을 전제로 합니다.",
+      aboutDisclaimerBody: "Radikall은 비공식 서드파티 클라이언트이며 Radiko Co., Ltd. 및 방송 파트너와 무관합니다. 개인 학습 및 기술 연구 목적으로만 사용 가능합니다. 상업적 사용은 금지됩니다. 이용자는 모든 법적 책임을 집니다.",
     },
   } as const;
 

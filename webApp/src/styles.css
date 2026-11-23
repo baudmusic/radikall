@@ -25,9 +25,10 @@
 
 /*
  * 配色全部取自日本の伝統色（https://nipponcolors.com/），中间层次用两色按比例混合或加透明度得到，不另造色值。
- * 浅色是「胡粉的白 + 瑠璃 + 韓紅花」，保持清爽有冲击力；深色是墨底，整页只有韓紅花一种强色。
- * 韓紅花是主题色，只表示「当前 / 选中 / 正在播」；瑠璃（深色下换成更亮的勿忘草）用于信息和蓝色舞台。
- * 原生端 shared/.../ui/theme/RadikoTheme.kt 是同一套颜色。
+ * 规则见 canvas「第四轮 · 颜色与交互」：胡粉的纸，墨写字和画线；
+ * 朱（韓紅花）只做「现在 / 选中」的记号（点、细框、细线），不铺成大块；
+ * 藍（瑠璃，深色下换成勿忘草）=「直播 / 开着」：舞台、节目进度、开关、链接，以及带细框的东西悬停时的细框。
+ * 灰只留在次要文字上：没有灰底、浅蓝底、悬停灰块。原生端 shared/.../ui/theme/RadikoTheme.kt 是同一套颜色。
  */
 :root {
   --nc-karakurenai: #d0104c; /* 韓紅花 */
@@ -44,17 +45,17 @@
   --nc-wasurenagusa: #7db9de; /* 勿忘草 */
   --nc-suou: #8e354a; /* 蘇芳 */
 
-  /*
-   * 浅色：胡粉的白底，蓝色只做轻的细线，强色留给韓紅花和蓝色舞台。
-   * 下沉一层（搜索框、设置里的选项块）用墨叠出来的暖灰：冷的淡蓝衬在偏暖的胡粉上发脏。
-   */
+  /* 浅色：胡粉的白底，细线一律用墨（分隔 8%、细框 14%）。surface-sunken 只留给加载中的骨架条。 */
   --page: var(--nc-gofun);
   --surface: var(--nc-gofun);
   --surface-sunken: color-mix(in srgb, var(--nc-sumi) 5%, var(--nc-gofun));
-  --line: color-mix(in srgb, var(--nc-ruri) 15%, transparent);
-  --line-strong: color-mix(in srgb, var(--nc-ruri) 30%, transparent);
-  --line-hover: color-mix(in srgb, var(--nc-ruri) 62%, transparent);
-  --progress: color-mix(in srgb, var(--nc-ruri) 50%, transparent);
+  --line: color-mix(in srgb, var(--nc-sumi) 8%, transparent);
+  --line-strong: color-mix(in srgb, var(--nc-sumi) 14%, transparent);
+  --line-hover: color-mix(in srgb, var(--nc-sumi) 42%, transparent);
+  --progress: color-mix(in srgb, var(--nc-ruri) 78%, transparent);
+  --track: color-mix(in srgb, var(--nc-sumi) 6%, transparent);
+  --icon: color-mix(in srgb, var(--nc-sumi) 80%, transparent);
+  --map-edge: color-mix(in srgb, var(--nc-sumi) 22%, transparent);
   --ink: var(--nc-sumi);
   --ink-2: var(--nc-nibi);
   --ink-3: var(--nc-ginnezumi);
@@ -76,7 +77,14 @@
   --on-replay-2: color-mix(in srgb, var(--nc-gofun) 94%, transparent);
   --replay-panel: color-mix(in srgb, var(--nc-gofun) 16%, transparent);
   --shadow-soft: 0 14px 36px color-mix(in srgb, var(--nc-konjyo) 10%, transparent);
+  --shadow-float:
+    0 18px 44px color-mix(in srgb, var(--nc-konjyo) 22%, transparent),
+    0 2px 6px color-mix(in srgb, var(--nc-konjyo) 10%, transparent);
   --scrim: color-mix(in srgb, var(--nc-sumi) 36%, transparent);
+  /* 动效见 canvas「动效」：颜色 0.24s、放大和位移 0.32s 用主曲线；滑块 0.42s；开关圆点 0.38s 只回弹一点点。 */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-slide: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
   color-scheme: light;
   accent-color: var(--nc-karakurenai);
   --font-sans: "Noto Sans JP Web", "PingFang SC", "Hiragino Sans", "Microsoft YaHei UI", sans-serif;
@@ -88,10 +96,13 @@
   --page: var(--nc-sumi);
   --surface: color-mix(in srgb, var(--nc-gofun) 5%, var(--nc-sumi));
   --surface-sunken: color-mix(in srgb, var(--nc-gofun) 9%, var(--nc-sumi));
-  --line: color-mix(in srgb, var(--nc-shironezumi) 16%, transparent);
-  --line-strong: color-mix(in srgb, var(--nc-shironezumi) 32%, transparent);
-  --line-hover: color-mix(in srgb, var(--nc-shironezumi) 55%, transparent);
-  --progress: color-mix(in srgb, var(--nc-shironezumi) 45%, transparent);
+  --line: color-mix(in srgb, var(--nc-shironeri) 10%, transparent);
+  --line-strong: color-mix(in srgb, var(--nc-shironeri) 18%, transparent);
+  --line-hover: color-mix(in srgb, var(--nc-shironeri) 46%, transparent);
+  --progress: var(--nc-wasurenagusa);
+  --track: color-mix(in srgb, var(--nc-shironeri) 8%, transparent);
+  --icon: color-mix(in srgb, var(--nc-shironeri) 84%, transparent);
+  --map-edge: color-mix(in srgb, var(--nc-shironeri) 24%, transparent);
   --ink: var(--nc-shironeri);
   --ink-2: var(--nc-shironezumi);
   --ink-3: var(--nc-ginnezumi);
@@ -103,6 +114,7 @@
   /* 深色的回听舞台：蘇芳，比韓紅花沉，和墨底、瑠璃紺放在一起不刺眼。 */
   --replay: var(--nc-suou);
   --shadow-soft: 0 14px 36px color-mix(in srgb, var(--nc-ro) 50%, transparent);
+  --shadow-float: 0 18px 44px color-mix(in srgb, var(--nc-ro) 55%, transparent);
   --scrim: color-mix(in srgb, var(--nc-ro) 58%, transparent);
   color-scheme: dark;
 }
@@ -161,125 +173,141 @@ a {
   color: var(--ink);
 }
 
-/* 和播放页一样最宽 1800px：大窗口不再是中间一小块、四周大片白边。 */
+/* 和播放页一样最宽 1800px：大窗口不再是中间一小块、四周大片白边。手机两边各留 16px。 */
 .home-header,
 .status-banner,
+.install-guide-card,
 .station-stage {
-  width: min(1800px, calc(100% - 48px));
+  width: min(1800px, calc(100% - 64px));
   margin: 0 auto;
 }
 
-/* 页面铺满到屏幕最顶上（viewport-fit=cover + 半透明状态栏），顶部要让出状态栏 / 刘海 / 灵动岛：
-   iPhone 竖屏时不让出的话，Logo、设置和地区按钮会压在状态栏底下，看不清也点不到。没有刘海时这个值是 0。 */
-.home-header {
-  padding: calc(24px + env(safe-area-inset-top)) 0 18px;
+@media (max-width: 979px) {
+  .home-header,
+  .status-banner,
+  .install-guide-card,
+  .station-stage {
+    width: calc(100% - 32px);
+  }
 }
 
-.brand-row {
+/*
+ * 首页顶栏只有一行（canvas「顶栏 · 每个页面只有一行」）：标志按原大，细竖线后面是地区（文字按钮）；
+ * 右边细边框搜索框（手机上是放大镜，点了在下面展开）和齿轮。没有色块，悬停只改颜色。
+ * 页面铺满到屏幕最顶上（viewport-fit=cover），顶部要让出状态栏 / 刘海；没有刘海时这个值是 0。
+ */
+.home-header {
+  padding-top: env(safe-area-inset-top);
+}
+
+.home-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: nowrap;
-  gap: 18px;
+  height: 72px;
 }
 
 .brand-logo {
-  width: 220px;
-  max-width: 56vw;
+  flex: none;
+  width: auto;
+  height: 40px;
+  max-width: none;
 }
 
-.brand-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-left: auto;
-  flex-shrink: 0;
+.home-bar-sep {
+  flex: none;
+  width: 1px;
+  height: 22px;
+  margin: 0 20px;
+  background: var(--line-strong);
 }
 
-.icon-circle-button {
+.home-bar-spacer {
+  flex: 1;
+}
+
+.icon-button {
   display: inline-grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
-  border: 1px solid var(--accent);
-  border-radius: 999px;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
   background: transparent;
+  color: var(--icon);
+  transition: color 240ms var(--ease);
+}
+
+.icon-button:hover,
+.icon-button:focus-visible,
+.icon-button[aria-expanded="true"] {
   color: var(--accent);
-  transition:
-    transform 160ms ease,
-    background-color 160ms ease,
-    color 160ms ease,
-    box-shadow 160ms ease;
 }
 
-.icon-circle-button:hover {
-  transform: scale(1.06);
-  background: var(--accent);
-  color: var(--on-accent);
-  box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 24%, transparent);
-}
-
-.icon-circle-button svg {
+.icon-button svg {
   width: 20px;
   height: 20px;
 }
 
-.area-pill {
+@media (max-width: 979px) {
+  .home-bar {
+    height: 60px;
+    margin-right: -10px;
+  }
+
+  .brand-logo {
+    height: 32px;
+  }
+
+  .home-bar-sep {
+    height: 18px;
+    margin: 0 14px;
+  }
+}
+
+/* 地区：文字按钮，后面一个小箭头；悬停变韓紅花。菜单从按钮左下角展开。 */
+.area-picker {
   position: relative;
+  z-index: 4;
+  flex: none;
+}
+
+.area-pill {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 18px;
-  border: 1px solid var(--accent);
-  border-radius: 999px;
-  color: var(--on-accent);
-  background: var(--accent);
-  overflow: hidden;
-  transition:
-    transform 160ms ease,
-    background-color 160ms ease,
-    color 160ms ease;
-}
-
-.area-pill:hover,
-.area-pill:focus-visible,
-.area-picker.open .area-pill {
-  transform: scale(1.02);
-  background: var(--surface);
-  color: var(--accent);
-  box-shadow: 0 0 18px color-mix(in srgb, var(--accent) 22%, transparent);
-}
-
-.area-pill span {
-  position: relative;
-  z-index: 1;
-  font-size: 0.94rem;
+  gap: 6px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
   font-weight: 500;
+  cursor: pointer;
+  transition: color 240ms var(--ease), border-color 240ms var(--ease);
 }
 
 .area-pill-chevron {
   display: inline-grid;
   place-items: center;
-  width: 10px;
-  height: 10px;
-  transition: transform 180ms ease;
+  width: 14px;
+  height: 14px;
+  color: var(--ink-2);
+  transition: transform 320ms var(--ease), color 240ms var(--ease);
+}
+
+.area-pill:hover,
+.area-pill:focus-visible,
+.area-picker.open .area-pill,
+.area-pill:hover .area-pill-chevron,
+.area-picker.open .area-pill-chevron {
+  color: var(--accent);
 }
 
 .compact-chevron {
-  width: 10px;
-  height: 6px;
-}
-
-.area-pill select {
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.area-picker {
-  position: relative;
-  z-index: 4;
+  width: 12px;
+  height: 8px;
 }
 
 .area-picker.open .area-pill-chevron,
@@ -287,38 +315,33 @@ a {
   transform: rotate(180deg);
 }
 
-.area-pill-button {
-  border: 1px solid var(--accent);
-  font: inherit;
-}
-
 .area-menu-panel {
   position: absolute;
-  top: calc(100% + 10px);
-  right: 0;
+  top: calc(100% + 8px);
+  left: 0;
   z-index: 20;
-  width: min(360px, calc(100vw - 28px));
+  width: min(380px, calc(100vw - 32px));
   max-height: min(66vh, 540px);
   overflow: auto;
-  padding: 14px;
-  border: 1px solid var(--line);
-  border-radius: 24px;
-  background: var(--surface);
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--page);
   box-shadow: var(--shadow-soft);
   opacity: 0;
   pointer-events: none;
-  transform: translateY(-10px) scale(0.98);
-  transform-origin: top right;
+  transform: translateY(-8px) scale(0.98);
+  transform-origin: top left;
   transition:
-    opacity 180ms ease,
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    opacity 200ms var(--ease),
+    transform 320ms var(--ease);
 }
 
 .area-picker.open .area-menu-panel,
 .area-picker[data-menu-stage="open"] .area-menu-panel {
   opacity: 1;
   pointer-events: auto;
-  transform: translateY(0) scale(1);
+  transform: none;
 }
 
 .area-menu-section {
@@ -327,273 +350,116 @@ a {
 }
 
 .area-menu-section + .area-menu-section {
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: 14px;
+  padding-top: 14px;
   border-top: 1px solid var(--line);
 }
 
 .area-menu-region {
-  color: var(--accent);
-  font-size: 0.88rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
 }
 
 .area-menu-items {
   display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
   gap: 8px;
 }
 
+/* 和播放页的地区按钮一样：细框，悬停细框变瑠璃并略放大，当前地区是韓紅花细框。 */
 .area-menu-item {
-  width: 100%;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 12px 14px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-weight: 600;
-  text-align: left;
+  font-size: 14px;
+  text-align: center;
+  white-space: nowrap;
   transition:
-    transform 160ms ease,
-    border-color 160ms ease,
-    background-color 160ms ease,
-    color 160ms ease;
+    border-color 240ms var(--ease),
+    box-shadow 240ms var(--ease),
+    transform 320ms var(--ease);
 }
 
 .area-menu-item:hover,
-.area-menu-item:focus-visible,
+.area-menu-item:focus-visible {
+  border-color: var(--info);
+  transform: scale(1.04);
+}
+
 .area-menu-item.selected {
-  transform: scale(1.01);
   border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.search-strip {
-  display: block;
-  margin-top: 18px;
-}
-
-.search-strip input {
-  width: 100%;
-  border: 0;
-  border-radius: 12px;
-  padding: 16px 18px;
-  background: var(--surface-sunken);
-  color: var(--ink);
-  outline: none;
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-
-.search-strip input::placeholder {
-  color: var(--ink-3);
-}
-
-.search-strip input:focus {
-  box-shadow: inset 0 0 0 1px var(--ink-3);
-}
-
-.home-divider {
-  height: 1px;
-  background: var(--line);
-}
-
-/*
- * 桌面宽屏的首页（≥980px，驾驶模式除外）：顶部一行收紧；搜索框挪到「东京 · 15 个电台」右边；
- * 卡片换成海报式（StationCard variant="tile"）：上面 16:9 节目图，下面台名、节目名、时间和主持人。
- * 字号和横向卡片一样，窗口越宽列数越多，多出来的空间给图，不给字。
- */
-.home-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 14px;
-}
-
-.home-toolbar-title {
-  margin: 0;
-  font-size: 17px;
+  box-shadow: inset 0 0 0 1px var(--accent);
   font-weight: 600;
 }
 
-.home-toolbar-count {
-  font-size: 13px;
-  color: var(--ink-2);
-}
-
+/* 搜索：细边框胶囊，没有底色；悬停、输入时细框变瑠璃。手机上点放大镜后在顶栏下面展开一整行。 */
 .home-search {
   position: relative;
-  width: 340px;
-  margin-left: auto;
+  flex: none;
+  display: flex;
+  align-items: center;
+  width: 300px;
+  height: 38px;
+  margin-right: 8px;
+}
+
+.home-search.strip {
+  width: 100%;
+  height: 42px;
+  margin: 2px 0 10px;
 }
 
 .home-search svg {
   position: absolute;
-  left: 12px;
-  top: 11px;
+  left: 14px;
   width: 16px;
   height: 16px;
-  color: var(--ink-2);
+  color: var(--ink-3);
   pointer-events: none;
 }
 
 .home-search input {
   width: 100%;
-  height: 38px;
-  padding: 0 12px 0 36px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--surface-sunken);
+  height: 100%;
+  padding: 0 16px 0 38px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
   color: var(--ink);
   font: inherit;
   font-size: 14px;
   outline: none;
-  box-shadow: inset 0 0 0 1px var(--line-strong);
+  transition: border-color 240ms var(--ease);
 }
 
 .home-search input::placeholder {
-  color: var(--ink-2);
+  color: var(--ink-3);
 }
 
+.home-search input:hover,
 .home-search input:focus {
-  box-shadow: inset 0 0 0 1px var(--ink-3);
-}
-
-@media (min-width: 980px) {
-  .home-header {
-    padding-top: calc(14px + env(safe-area-inset-top));
-    padding-bottom: 14px;
-  }
-
-  .brand-logo {
-    width: auto;
-    height: 34px;
-  }
-
-  .app-shell:not(.driving) .station-grid {
-    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-    gap: 16px;
-  }
-}
-
-.station-tile {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--line-strong);
-  border-radius: 14px;
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  text-align: left;
-  transition:
-    border-color 160ms ease,
-    transform 160ms ease,
-    box-shadow 160ms ease;
-}
-
-.station-tile:hover {
-  transform: translateY(-1px);
-  border-color: var(--line-hover);
-  box-shadow: var(--shadow-soft);
-}
-
-.station-tile.active {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
-}
-
-.tile-media {
-  position: relative;
-  display: block;
-  aspect-ratio: 16 / 9;
-  overflow: hidden;
-  background: var(--plate);
-}
-
-.tile-cover {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.tile-solo {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.tile-logo {
-  position: absolute;
-  left: 10px;
-  bottom: 12px;
-  display: flex;
-  align-items: center;
-  height: 26px;
-  padding: 0 8px;
-  border-radius: 6px;
-  background: var(--plate);
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--nc-sumi) 18%, transparent);
-}
-
-.tile-progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 3px;
-  background: color-mix(in srgb, var(--nc-gofun) 60%, transparent);
-}
-
-.tile-progress i {
-  display: block;
-  height: 100%;
-  background: var(--progress);
-}
-
-.station-tile.active .tile-progress i {
-  background: var(--accent);
-}
-
-.tile-copy {
-  display: grid;
-  gap: 4px;
-  padding: 10px 12px 12px;
-}
-
-.tile-copy .station-program-title {
-  min-height: calc(0.92rem * 1.42 * 2);
-}
-
-.station-tile.active .station-eyebrow {
-  color: var(--accent);
+  border-color: var(--info);
 }
 
 .install-guide-card {
-  width: min(1240px, calc(100% - 48px));
-  margin: 18px auto 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 20px;
+  margin-top: 8px;
   padding: 20px 22px;
-  border: 1px solid var(--line);
-  border-radius: 24px;
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--accent) 6%, transparent), transparent 60%),
-    var(--surface);
-  box-shadow: var(--shadow-soft);
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--page);
 }
 
 .install-guide-copy {
   display: grid;
-  gap: 12px;
+  gap: 10px;
 }
 
 .install-guide-copy h2,
@@ -603,20 +469,15 @@ a {
 }
 
 .install-guide-kicker {
-  display: inline-flex;
-  width: fit-content;
-  padding: 6px 10px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
-  font-size: 0.8rem;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.08em;
 }
 
 .install-guide-copy h2 {
-  font-size: 1.25rem;
-  line-height: 1.3;
+  font-size: 1.2rem;
+  line-height: 1.35;
 }
 
 .install-guide-copy p {
@@ -640,62 +501,60 @@ a {
 .install-guide-primary,
 .install-guide-secondary {
   min-width: 148px;
-  border-radius: 999px;
-  padding: 12px 18px;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 20px;
+  background: transparent;
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   transition:
-    transform 160ms ease,
-    background-color 160ms ease,
-    color 160ms ease,
-    box-shadow 160ms ease;
+    border-color 240ms var(--ease),
+    color 240ms var(--ease),
+    transform 320ms var(--ease);
 }
 
 .install-guide-primary {
-  border: 0;
-  background: var(--accent);
-  color: var(--on-accent);
-  box-shadow: 0 0 20px color-mix(in srgb, var(--accent) 20%, transparent);
+  border: 1px solid var(--info);
+  color: var(--info);
 }
 
 .install-guide-primary:hover,
 .install-guide-primary:focus-visible {
-  transform: scale(1.02);
-  box-shadow: 0 0 24px color-mix(in srgb, var(--accent) 28%, transparent);
+  transform: scale(1.03);
 }
 
 .install-guide-secondary {
-  border: 1px solid var(--line);
-  background: var(--surface);
+  border: 1px solid var(--line-strong);
   color: var(--ink);
 }
 
 .install-guide-secondary:hover,
 .install-guide-secondary:focus-visible {
-  transform: scale(1.02);
-  background: var(--surface-sunken);
+  border-color: var(--info);
+  color: var(--info);
 }
 
 .status-banner {
-  margin-top: 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 18px;
-  padding: 16px 18px;
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+  margin-top: 8px;
+  padding: 12px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  color: var(--accent);
 }
 
 .status-banner button {
   border: 0;
   background: transparent;
   color: var(--accent);
+  font-weight: 600;
 }
 
 .station-stage {
-  padding: 24px 0 calc(170px + env(safe-area-inset-bottom));
+  padding: 8px 0 calc(128px + env(safe-area-inset-bottom));
 }
 
 .helper-text {
@@ -704,75 +563,114 @@ a {
   line-height: 1.65;
 }
 
+/* 栏数跟着宽度走：手机一栏，980–1399 两栏，≥1400 三栏（canvas「主页 · 横卡」）。 */
 .station-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
 }
 
-/* 横向卡片：左边「封面 + 白色台标签条」，右边节目名和「结束时间 · 主持人」，底部 2px 是节目进度。 */
+@media (min-width: 980px) {
+  .station-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+}
+
+@media (min-width: 1400px) {
+  .station-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/*
+ * 横卡：墨色细框圆角卡，左图右字；卡片底边就是节目进度（瑠璃，正在收听的那张是韓紅花）。
+ * 图上不再压白牌台标——台名就写在右边第一行。悬停细框渐变成瑠璃、卡片放大到 102%；按下缩回。
+ */
 .station-card {
-  --media-w: 96px;
+  --media-w: 112px;
+  --media-h: 63px;
   position: relative;
-  display: grid;
-  grid-template-columns: var(--media-w) minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
   width: 100%;
-  padding: 10px;
+  padding: 10px 12px 13px 10px;
   overflow: hidden;
   border: 1px solid var(--line-strong);
-  border-radius: 16px;
-  background: var(--surface);
+  border-radius: 12px;
+  background: var(--page);
   color: var(--ink);
   font: inherit;
   text-align: left;
   transition:
-    border-color 160ms ease,
-    transform 160ms ease,
-    box-shadow 160ms ease;
+    border-color 240ms var(--ease),
+    box-shadow 240ms var(--ease),
+    transform 320ms var(--ease);
 }
 
-.station-card:hover {
-  transform: translateY(-1px);
-  border-color: var(--line-hover);
-  box-shadow: var(--shadow-soft);
+@media (min-width: 980px) {
+  .station-card {
+    --media-w: 160px;
+    --media-h: 90px;
+    padding: 12px 14px 15px 12px;
+  }
 }
 
 .station-card.active {
   border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-/* 媒体块固定 96×86：16:10 的封面 + 26px 台标签条。台标按白底设计，深色模式下也保持白色。 */
+@media (hover: hover) {
+  .station-card:hover {
+    border-color: var(--info);
+    transform: scale(1.02);
+  }
+
+  .station-card.active:hover {
+    border-color: var(--accent);
+  }
+}
+
+.station-card:active {
+  transform: scale(0.985);
+  transition-duration: 120ms;
+}
+
+/* 手机没有悬停：按住时细框变瑠璃、卡片缩到 98%，松手弹回。 */
+@media (hover: none) {
+  .station-card:active {
+    border-color: var(--info);
+    transform: scale(0.98);
+  }
+
+  .station-card.active:active {
+    border-color: var(--accent);
+  }
+}
+
+/* 没有节目图时在同样大小的框里放台标：台标按白底设计，深色模式下也是胡粉底板。 */
 .station-media {
+  flex: none;
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: center;
   width: var(--media-w);
-  height: calc(var(--media-w) * 86 / 96);
+  height: var(--media-h);
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: 7px;
   background: var(--plate);
-  box-shadow: 0 0 0 1px var(--line);
 }
 
 .station-media.solo {
-  align-items: center;
-  justify-content: center;
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .station-cover {
-  flex: none;
   width: 100%;
-  height: calc(var(--media-w) * 0.625);
+  height: 100%;
   object-fit: cover;
-}
-
-.station-logo-strip {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  justify-content: center;
-  min-height: 0;
 }
 
 /* 外框只框住墨迹，整张台标图在框里往左上挪，把透明边藏到框外（尺寸由 stationLogo.ts 算好）。 */
@@ -793,21 +691,22 @@ a {
 }
 
 .station-copy {
-  display: grid;
-  gap: 4px;
+  flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
-/* 台名眉标：小字次要色，地区标签跟在后面；当前台变红并带音柱。 */
+/* 第一行：台名（地区标签跟在后面）和右边的结束时间；当前台变韓紅花并带音柱。 */
 .station-eyebrow {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   color: var(--ink-2);
-  font-size: 0.75rem;
+  font-size: 12.5px;
   font-weight: 500;
-  line-height: 1.35;
+  line-height: 18px;
 }
 
 .station-eyebrow-name {
@@ -815,6 +714,12 @@ a {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.station-until {
+  flex: none;
+  margin-left: auto;
+  font-weight: 400;
 }
 
 .station-card.active .station-eyebrow {
@@ -867,21 +772,16 @@ a {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .station-eq.playing i {
-    animation: none;
-  }
-}
-
 .station-program-title {
   display: -webkit-box;
+  margin-top: 5px;
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   color: var(--ink);
-  font-size: 0.92rem;
+  font-size: 15px;
   font-weight: 600;
-  line-height: 1.42;
+  line-height: 22px;
   overflow-wrap: anywhere;
 }
 
@@ -890,8 +790,10 @@ a {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  margin-top: 4px;
   color: var(--ink-2);
-  font-size: 0.76rem;
+  font-size: 12.5px;
+  line-height: 18px;
 }
 
 .station-program-meta-text {
@@ -901,11 +803,11 @@ a {
   white-space: nowrap;
 }
 
-/* 加载中：两条骨架占住标题和信息行的位置，数据回来时卡片不跳动。 */
+/* 加载中：两条骨架占住标题和信息行的位置，数据回来时卡片不跳动（全站唯一留着的浅灰块）。 */
 .station-skeleton {
   display: grid;
   gap: 8px;
-  padding: 3px 0;
+  padding: 8px 0 3px;
 }
 
 .station-skeleton span {
@@ -929,36 +831,37 @@ a {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .station-skeleton span {
-    animation: none;
-  }
-}
-
 .station-progress {
   position: absolute;
-  bottom: 0;
   left: 0;
-  height: 2px;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--track);
+}
+
+.station-progress i {
+  display: block;
+  height: 100%;
   background: var(--progress);
-  transition: width 600ms ease;
+  transition: width 600ms var(--ease);
 }
 
-.station-card.active .station-progress {
+.station-card.active .station-progress i {
   background: var(--accent);
-  opacity: 1;
 }
 
-/* 搜索结果里「其他地区」的电台，标出它的覆盖范围。 */
+/* 搜索结果里「其他地区」的电台，标出它的覆盖范围：细框小标签，没有底色。 */
 .station-card-area {
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--info-soft);
-  color: var(--info);
-  font-size: 0.72rem;
-  font-weight: 500;
-  white-space: nowrap;
   flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  color: var(--ink-2);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
 }
 
 .station-section + .station-section {
@@ -981,29 +884,67 @@ a {
   font-weight: 500;
 }
 
+/*
+ * 底部播放条：悬浮的圆角小卡，不再横贯整屏（canvas「主页 · 横卡」）。直播是瑠璃，回听是韓紅花（深色下蘇芳）。
+ * 左边节目图，中间「● 台名 · 直播」和节目名，右边圆形停止 / 播放键；底边是节目进度。
+ */
 .player-dock {
   position: fixed;
-  inset-inline: 0;
-  bottom: 0;
+  left: 0;
+  right: 0;
+  bottom: calc(20px + env(safe-area-inset-bottom));
   z-index: 20;
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
 }
 
 .player-bar {
-  display: grid;
-  grid-template-columns: 1fr auto;
+  --bar-bg: var(--stage);
+  --bar-ink: var(--on-stage);
+  --bar-ink-2: var(--on-stage-2);
+  position: relative;
+  display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 14px 22px calc(14px + env(safe-area-inset-bottom));
-  background: var(--stage);
-  box-shadow: 0 -1px 0 var(--stage-line);
+  gap: 14px;
+  width: min(720px, 100%);
+  height: 72px;
+  padding: 0 12px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--bar-bg);
+  color: var(--bar-ink);
+  box-shadow: var(--shadow-float);
+  pointer-events: auto;
+  transition:
+    transform 320ms var(--ease),
+    background-color 240ms var(--ease);
+}
+
+.player-bar.replay {
+  --bar-bg: var(--replay);
+  --bar-ink: var(--on-replay);
+  --bar-ink-2: var(--on-replay-2);
+}
+
+@media (hover: hover) {
+  .player-bar:hover {
+    transform: scale(1.01);
+  }
 }
 
 .player-bar-main {
-  display: grid;
-  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 100%;
+  padding: 0;
   border: 0;
   background: transparent;
-  color: var(--on-stage);
+  color: inherit;
   text-align: left;
 }
 
@@ -1011,60 +952,146 @@ a {
   cursor: default;
 }
 
+.player-bar-art {
+  flex: none;
+  width: 85px;
+  height: 48px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.player-bar-copy {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
 .player-bar-title {
-  font-size: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--bar-ink-2);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.player-bar-title i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bar-ink);
+}
+
+.player-bar-subtitle {
+  font-size: 15px;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.player-bar-subtitle {
-  font-size: 0.92rem;
-  color: var(--on-stage-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.player-bar-time {
+  flex: none;
+  color: var(--bar-ink-2);
+  font-size: 12px;
 }
 
 .player-bar-action {
-  border: 1px solid var(--stage-line);
-  border-radius: 999px;
-  padding: 12px 24px;
-  background: var(--nc-gofun);
-  color: var(--stage);
-  font-weight: 700;
-  transition:
-    transform 160ms ease,
-    box-shadow 160ms ease;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--bar-ink);
+  color: var(--bar-bg);
+  transition: transform 240ms var(--ease);
 }
 
-.player-bar-action:hover {
-  transform: scale(1.025);
-  box-shadow: 0 0 20px color-mix(in srgb, var(--nc-gofun) 28%, transparent);
+.player-bar-action svg {
+  width: 16px;
+  height: 16px;
 }
 
-/* 回听时底部播放条也是韓紅花（深色下蘇芳），一眼就知道不是在听直播。 */
-.player-bar.replay {
-  background: var(--replay);
-  box-shadow: 0 -1px 0 var(--replay-panel);
+.player-bar-action:hover:not(:disabled) {
+  transform: scale(1.06);
 }
 
-.player-bar.replay .player-bar-main {
-  color: var(--on-replay);
-}
-
-.player-bar.replay .player-bar-subtitle {
-  color: var(--on-replay-2);
-}
-
-.player-bar.replay .player-bar-action {
-  color: var(--replay);
+.player-bar-action:active:not(:disabled) {
+  transform: scale(0.94);
+  transition-duration: 120ms;
 }
 
 .player-bar-action:disabled {
   cursor: not-allowed;
   opacity: 0.72;
+}
+
+.player-bar-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: transport-spin 0.8s linear infinite;
+}
+
+.player-bar-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: color-mix(in srgb, var(--nc-gofun) 18%, transparent);
+}
+
+.player-bar-progress i {
+  display: block;
+  height: 100%;
+  background: var(--bar-ink);
+  transition: width 600ms var(--ease);
+}
+
+@media (max-width: 979px) {
+  .player-dock {
+    bottom: calc(16px + env(safe-area-inset-bottom));
+  }
+
+  .player-bar {
+    height: 64px;
+    gap: 12px;
+    padding: 0 10px;
+    border-radius: 14px;
+  }
+
+  .player-bar-main {
+    gap: 12px;
+  }
+
+  .player-bar-art {
+    width: 76px;
+    height: 43px;
+  }
+
+  .player-bar-subtitle {
+    font-size: 14px;
+  }
+
+  .player-bar-time {
+    display: none;
+  }
+
+  .player-bar-action {
+    width: 40px;
+    height: 40px;
+  }
 }
 
 .overlay-shell {
@@ -1102,9 +1129,10 @@ a {
 }
 
 /*
- * 设置：版式见 canvas「设置 · 桌面（左侧目录）」。
- * 桌面（≥980px）左边固定目录，右边每节一个标题和一句说明，下面一块面板，一行一项：左说明，右控件；
- * 手机只有顶栏和各节，分段按钮放到说明下面一行。只有一层框；悬停只改控件自己的颜色，整行没有灰底。
+ * 设置：版式见 canvas「设置 · 墨朱藍」。
+ * 桌面（≥980px）左边目录没有底色，选中是墨色加粗 + 一个滑过去的红点；
+ * 右边每节一个标题和一句说明，下面先一根墨色实线，行与行之间墨 8% 细线，没有卡片框。
+ * 红只做记号（目录红点、选中项的细框），蓝是打开的开关和链接。手机只有顶栏和各节，分段按钮放到标题下面占满一行。
  */
 .settings-panel {
   background: var(--page);
@@ -1113,7 +1141,7 @@ a {
   opacity: 0;
   transform: translateX(40px);
   transition:
-    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 280ms var(--ease),
     opacity 220ms ease;
 }
 
@@ -1129,8 +1157,7 @@ a {
   display: flex;
   align-items: center;
   gap: 4px;
-  padding: calc(10px + env(safe-area-inset-top)) 24px 10px 8px;
-  border-bottom: 1px solid var(--line);
+  padding: calc(8px + env(safe-area-inset-top)) 16px 8px 6px;
   background: var(--page);
 }
 
@@ -1141,20 +1168,25 @@ a {
   height: 40px;
   padding: 0;
   border: 0;
-  border-radius: 20px;
   background: transparent;
-  color: var(--ink);
+  color: var(--icon);
   cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.settings-back:hover,
+.settings-back:focus-visible {
+  color: var(--accent);
 }
 
 .settings-back svg {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
 }
 
 .settings-title {
   margin: 0;
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 600;
 }
 
@@ -1170,28 +1202,42 @@ a {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  width: 260px;
+  width: 232px;
   height: 100vh;
   height: 100dvh;
-  padding: calc(8px + env(safe-area-inset-top)) 12px 24px;
-  border-right: 1px solid var(--line);
-  background: var(--surface-sunken);
+  padding: calc(16px + env(safe-area-inset-top)) 12px 24px 20px;
 }
 
 .settings-nav-head {
   display: flex;
   align-items: center;
-  gap: 4px;
-  height: 52px;
-  margin-bottom: 4px;
+  gap: 8px;
+  height: 40px;
+  margin: 0 0 28px -8px;
+}
+
+.settings-nav-items {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding-left: 12px;
+}
+
+.settings-nav-dot {
+  position: absolute;
+  left: 12px;
+  top: 16px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  transition: transform 420ms var(--ease-slide);
 }
 
 .settings-nav-item {
   height: 38px;
-  padding: 0 12px;
+  padding: 0 0 0 16px;
   border: 0;
-  border-radius: 8px;
   background: transparent;
   color: var(--ink-2);
   font: inherit;
@@ -1199,14 +1245,14 @@ a {
   font-weight: 500;
   text-align: left;
   cursor: pointer;
+  transition: color 240ms var(--ease);
 }
 
 .settings-nav-item:hover {
-  color: var(--ink);
+  color: var(--accent);
 }
 
 .settings-nav-item.on {
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
   color: var(--ink);
   font-weight: 600;
 }
@@ -1215,25 +1261,26 @@ a {
   flex: 1;
   min-width: 0;
   max-width: 760px;
-  margin: 28px auto 0;
-  padding: 0 20px 120px;
+  margin: 0 auto;
+  padding: 12px 16px 120px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 40px;
+  gap: 44px;
 }
 
 @media (min-width: 980px) {
   .settings-shell {
-    margin: 32px 0 0;
-    padding: 0 56px 120px;
+    margin: 0;
+    padding: calc(32px + env(safe-area-inset-top)) 56px 120px 64px;
     box-sizing: content-box;
+    gap: 48px;
   }
 }
 
 .settings-banner {
   padding: 10px 14px;
+  border: 1px solid var(--info);
   border-radius: 8px;
-  background: var(--surface-sunken);
   color: var(--info);
   font-size: 14px;
 }
@@ -1257,29 +1304,24 @@ a {
 }
 
 .settings-box {
-  margin-top: 14px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--page);
+  margin-top: 16px;
+  border-top: 1px solid var(--ink);
 }
 
 .settings-row {
   display: flex;
   align-items: center;
-  gap: 20px;
-  min-height: 64px;
-  padding: 12px 20px;
-}
-
-.settings-box > * + * {
-  border-top: 1px solid var(--line);
+  gap: 24px;
+  min-height: 68px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
 }
 
 .settings-row-copy {
   flex: 1;
   min-width: 0;
   display: grid;
-  gap: 2px;
+  gap: 3px;
 }
 
 .settings-row-copy strong {
@@ -1301,34 +1343,59 @@ a {
 }
 
 @media (max-width: 760px) {
+  .settings-row {
+    gap: 16px;
+  }
+
   .settings-row.stack {
     flex-direction: column;
     align-items: stretch;
-    gap: 10px;
-    padding: 12px 16px;
+    gap: 12px;
   }
 
   .settings-row.stack .settings-row-control {
     min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
+  }
+
+  .settings-row.stack .segmented {
+    display: grid;
+    width: 100%;
+  }
+
+  .segmented button {
+    padding: 0 6px;
   }
 }
 
-/* 分段按钮：浅灰底槽里一排选项，选中的白底浮起、字加粗。 */
+/* 分段：细边框胶囊；选中的那一格是韓紅花细框（滑过去，iOS 分段控件的做法），字是墨色加粗。 */
 .segmented {
-  display: inline-flex;
-  gap: 2px;
+  position: relative;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   padding: 3px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  border: 1px solid var(--line-strong);
+  border-radius: 19px;
+}
+
+.segmented-ind {
+  position: absolute;
+  left: 3px;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 15px;
+  box-shadow: inset 0 0 0 1px var(--accent);
+  pointer-events: none;
+  transition: transform 420ms var(--ease-slide);
 }
 
 .segmented button {
+  position: relative;
+  z-index: 1;
   height: 30px;
-  padding: 0 12px;
+  padding: 0 14px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 15px;
   background: transparent;
   color: var(--ink-2);
   font: inherit;
@@ -1336,6 +1403,7 @@ a {
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
+  transition: color 240ms var(--ease);
 }
 
 .segmented button:hover {
@@ -1343,110 +1411,285 @@ a {
 }
 
 .segmented button[aria-checked="true"] {
-  background: var(--page);
   color: var(--ink);
   font-weight: 600;
-  box-shadow:
-    0 1px 2px color-mix(in srgb, var(--nc-sumi) 14%, transparent),
-    0 0 0 1px var(--line);
 }
 
-:root[data-theme="dark"] .segmented button[aria-checked="true"] {
-  background: color-mix(in srgb, var(--ink) 16%, transparent);
-}
-
-/* 开关：关是中性灰，开是韓紅花，白色圆钮。 */
+/* 开关：关 = 细边框空心 + 小圆点；开 = 瑠璃实心 + 白圆点。圆点滑过去，到位时轻轻回弹；按住时先缩一下。 */
 .switch {
   position: relative;
   flex: none;
-  width: 40px;
+  width: 44px;
   height: 24px;
   padding: 0;
-  border: 0;
+  border: 1.5px solid var(--line-hover);
   border-radius: 12px;
-  background: color-mix(in srgb, var(--ink) 20%, transparent);
+  background: transparent;
   cursor: pointer;
-  transition: background-color 160ms ease;
+  transition:
+    background-color 240ms var(--ease),
+    border-color 240ms var(--ease);
 }
 
 .switch span {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 20px;
-  height: 20px;
+  top: 50%;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
   border-radius: 50%;
-  background: var(--nc-gofun);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--nc-sumi) 30%, transparent);
-  transition: transform 160ms ease;
+  background: var(--line-hover);
+  transform: translateX(0) scale(0.72);
+  transition:
+    transform 380ms var(--ease-spring),
+    background-color 240ms var(--ease);
 }
 
 .switch[aria-checked="true"] {
-  background: var(--accent);
+  border-color: var(--info);
+  background: var(--info);
 }
 
 .switch[aria-checked="true"] span {
-  transform: translateX(16px);
+  background: var(--page);
+  transform: translateX(19px) scale(1);
+}
+
+.switch:active span {
+  transform: translateX(0) scale(0.6);
+}
+
+.switch[aria-checked="true"]:active span {
+  transform: translateX(19px) scale(0.9);
 }
 
 .switch:focus-visible,
-.segmented button:focus-visible {
+.segmented button:focus-visible,
+.theme-option:focus-visible {
   outline: 2px solid var(--info);
   outline-offset: 2px;
 }
 
 .settings-button {
   height: 34px;
-  padding: 0 14px;
+  padding: 0 16px;
   border: 1px solid var(--line-strong);
-  border-radius: 8px;
+  border-radius: 17px;
   background: transparent;
   color: var(--ink);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  transition:
+    border-color 240ms var(--ease),
+    color 240ms var(--ease);
 }
 
 .settings-button:hover {
-  border-color: var(--line-hover);
+  border-color: var(--info);
+  color: var(--info);
 }
 
-/* 固定地区：和其他下拉框一样的细边框方块，不是红色胶囊。 */
-.settings-area-picker .area-pill-button,
-.settings-area-picker .area-pill-button:hover {
-  padding: 8px 12px;
+/* 固定地区：和其他下拉框一样的细边框方块，悬停细框变瑠璃；菜单从右边展开。 */
+.settings-area-picker .area-pill {
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 160px;
+  height: 36px;
+  padding: 0 10px 0 14px;
   border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: transparent;
-  color: var(--ink);
-  transform: none;
-  box-shadow: none;
-}
-
-.settings-area-picker .area-pill-button:hover {
-  border-color: var(--line-hover);
-}
-
-.settings-area-picker .area-pill-button span {
-  color: inherit;
   font-size: 14px;
-  font-weight: 500;
+}
+
+.settings-area-picker .area-pill:hover,
+.settings-area-picker .area-pill:focus-visible,
+.settings-area-picker.open .area-pill {
+  border-color: var(--info);
+  color: var(--ink);
+}
+
+.settings-area-picker .area-pill:hover .area-pill-chevron,
+.settings-area-picker.open .area-pill-chevron {
+  color: var(--ink-2);
 }
 
 .settings-area-picker .area-menu-panel {
   left: auto;
   right: 0;
+  transform-origin: top right;
 }
 
-/* 关于：每一块一行，标题、说明，后面跟着链接。 */
+/* 主题：三张小预览图（里面是直播时的蓝色舞台）。悬停细框变瑠璃并放大到 103%，选中是韓紅花框。 */
+.theme-picker {
+  display: flex;
+  gap: 14px;
+}
+
+.theme-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.theme-option:hover {
+  color: var(--ink);
+}
+
+.theme-option[aria-checked="true"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.theme-preview {
+  position: relative;
+  display: block;
+  width: 116px;
+  height: 72px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  transition:
+    border-color 240ms var(--ease),
+    box-shadow 240ms var(--ease),
+    transform 320ms var(--ease);
+}
+
+.theme-option:hover .theme-preview {
+  border-color: var(--info);
+  transform: scale(1.03);
+}
+
+.theme-option[aria-checked="true"] .theme-preview {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.theme-half {
+  position: absolute;
+  inset: 0;
+}
+
+.theme-half.light {
+  background: var(--nc-gofun);
+}
+
+.theme-half.dark {
+  background: var(--nc-sumi);
+}
+
+.theme-half.split-light {
+  clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+
+.theme-half.split-dark {
+  clip-path: polygon(100% 0, 100% 100%, 0 100%);
+}
+
+.theme-half i {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  bottom: 10px;
+  width: 33%;
+  border-radius: 5px;
+}
+
+.theme-half.light i {
+  background: var(--nc-ruri);
+}
+
+.theme-half.dark i {
+  background: var(--nc-rurikon);
+}
+
+.theme-half b {
+  position: absolute;
+  left: calc(33% + 18px);
+  height: 5px;
+  border-radius: 3px;
+}
+
+.theme-half.light b {
+  background: color-mix(in srgb, var(--nc-sumi) 16%, transparent);
+}
+
+.theme-half.dark b {
+  background: color-mix(in srgb, var(--nc-shironeri) 20%, transparent);
+}
+
+.theme-half b:nth-of-type(1) {
+  top: 20%;
+  width: 40%;
+}
+
+.theme-half b:nth-of-type(2) {
+  top: 37%;
+  width: 31%;
+}
+
+.theme-half b:nth-of-type(3) {
+  top: 54%;
+  width: 36%;
+}
+
+.theme-half b:nth-of-type(4) {
+  top: 71%;
+  width: 24%;
+}
+
+@media (max-width: 760px) {
+  .theme-picker {
+    gap: 10px;
+  }
+
+  .theme-preview {
+    width: 104px;
+    height: 66px;
+  }
+}
+
+/* 关于：最上面是个人标志（五个方块，跟着正文颜色走）和版本号；下面每一块一行，标题、说明，后面跟着链接。 */
+.settings-about-head {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 28px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.personal-logo {
+  display: block;
+  flex: none;
+  width: 160px;
+  height: auto;
+  color: var(--ink);
+}
+
+.settings-about-version {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
 .settings-about-block {
-  display: grid;
-  gap: 4px;
-  padding: 14px 20px;
+  padding: 18px 0;
+  border-bottom: 1px solid var(--line);
 }
 
 .settings-about-block strong {
+  display: block;
   color: var(--ink);
   font-size: 15px;
   font-weight: 500;
@@ -1461,42 +1704,50 @@ a {
 }
 
 .settings-about-block p {
-  margin: 0;
+  margin: 4px 0 0;
   color: var(--ink-2);
   font-size: 13px;
   line-height: 1.7;
 }
 
 .settings-about-block .settings-about-note {
-  margin-top: 6px;
+  margin-top: 8px;
   font-size: 12px;
 }
 
 .settings-about-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 20px;
-  margin-top: 4px;
+  gap: 6px 24px;
+  margin-top: 10px;
 }
 
 .settings-about-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   color: var(--info);
   font-size: 14px;
   font-weight: 500;
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--info) 35%, transparent);
+  text-underline-offset: 4px;
+  transition: text-decoration-color 240ms var(--ease);
 }
 
 .settings-about-link:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  text-decoration-color: currentColor;
 }
 
 .settings-about-link svg {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
+}
+
+@media (max-width: 760px) {
+  .personal-logo {
+    width: 140px;
+  }
 }
 
 /* ===== 小工具 ===== */
@@ -1547,7 +1798,7 @@ a {
   --play-fg: var(--stage);
   --trk-avail: color-mix(in srgb, var(--nc-gofun) 45%, transparent);
   --trk-un: color-mix(in srgb, var(--nc-gofun) 18%, transparent);
-  --map-off: color-mix(in srgb, var(--nc-ruri) 8%, transparent);
+  --hero-edge: color-mix(in srgb, var(--nc-gofun) 28%, transparent);
   --map-on: var(--nc-wasurenagusa);
   min-height: 100%;
   padding-bottom: calc(32px + env(safe-area-inset-bottom));
@@ -1564,7 +1815,6 @@ a {
 
 :root[data-theme="dark"] .player-page {
   --hero-panel: color-mix(in srgb, var(--nc-gofun) 10%, transparent);
-  --map-off: color-mix(in srgb, var(--nc-gofun) 8%, transparent);
 }
 
 :root[data-theme="dark"] .player-page[data-mode="replay"] {
@@ -1591,10 +1841,11 @@ a {
   background: transparent;
   color: inherit;
   cursor: pointer;
+  transition: color 240ms var(--ease), opacity 240ms var(--ease);
 }
 
 .player-topbar-close:hover {
-  background: var(--hero-panel);
+  opacity: 0.75;
 }
 
 .player-topbar-title {
@@ -1653,6 +1904,11 @@ a {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  transition: transform 320ms var(--ease);
+}
+
+.player-live-pill:hover {
+  transform: scale(1.04);
 }
 
 .player-live-pill i {
@@ -1830,6 +2086,16 @@ a {
   background: transparent;
   color: var(--hero-ink);
   cursor: pointer;
+  transition: transform 240ms var(--ease);
+}
+
+.transport-skip:hover:not(:disabled) {
+  transform: scale(1.1);
+}
+
+.transport-skip:active:not(:disabled) {
+  transform: scale(0.9);
+  transition-duration: 120ms;
 }
 
 .transport-skip:disabled {
@@ -1847,11 +2113,16 @@ a {
   background: var(--play-bg);
   color: var(--play-fg);
   cursor: pointer;
-  transition: transform 160ms ease;
+  transition: transform 240ms var(--ease);
 }
 
 .transport-play:hover:not(:disabled) {
-  transform: scale(1.04);
+  transform: scale(1.06);
+}
+
+.transport-play:active:not(:disabled) {
+  transform: scale(0.94);
+  transition-duration: 120ms;
 }
 
 .transport-play:disabled {
@@ -1894,8 +2165,8 @@ a {
   gap: 12px;
   margin-top: 16px;
   padding: 10px;
+  border: 1px solid var(--hero-edge);
   border-radius: 14px;
-  background: var(--hero-panel);
 }
 
 .song-strip-art {
@@ -1985,6 +2256,13 @@ a {
   font-weight: 500;
   text-decoration: none;
   cursor: pointer;
+  transition: opacity 240ms var(--ease);
+}
+
+.link-button:hover,
+.log-count:hover,
+.log-schedule-link:hover {
+  opacity: 0.72;
 }
 
 /* 播出日志：时间一列、轨道一列、内容一列；「现在」之后的轨道是虚线。 */
@@ -2074,6 +2352,7 @@ a {
 .log-program-title {
   font-size: 15px;
   font-weight: 600;
+  transition: color 240ms var(--ease);
 }
 
 .log-program.past .log-time,
@@ -2094,10 +2373,10 @@ a {
 .log-badge {
   display: inline-block;
   margin-top: 4px;
-  padding: 1px 6px;
+  padding: 0 5px;
+  border: 1px solid var(--replay);
   border-radius: 4px;
-  background: var(--replay);
-  color: var(--on-replay);
+  color: var(--replay);
   font-size: 11px;
   font-weight: 600;
 }
@@ -2125,6 +2404,7 @@ a {
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  transition: opacity 240ms var(--ease);
 }
 
 .log-song .log-time {
@@ -2181,6 +2461,10 @@ a {
   background: transparent;
   color: var(--ink);
   cursor: pointer;
+  transition:
+    border-color 240ms var(--ease),
+    color 240ms var(--ease),
+    transform 320ms var(--ease);
 }
 
 .log-play:disabled {
@@ -2189,7 +2473,14 @@ a {
 }
 
 .log-play:not(:disabled):hover {
-  border-color: var(--line-hover);
+  border-color: var(--info);
+  color: var(--info);
+  transform: scale(1.08);
+}
+
+.log-play:not(:disabled):active {
+  transform: scale(0.94);
+  transition-duration: 120ms;
 }
 
 /* 已经播完、可以回听的节目：节目名本身也是按钮，右边一个 ▶（和歌的 ▶ 同一个样子），点了从这一档开头回听。 */
@@ -2205,10 +2496,7 @@ a {
 }
 
 .log-program-open:hover .log-program-title {
-  color: var(--ink);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-color: var(--line-strong);
+  color: var(--accent);
 }
 
 .log-program-play {
@@ -2219,13 +2507,11 @@ a {
   padding-top: 4px;
 }
 
+/* 「现在」：红字 + 红线，不再是红底小胶囊。 */
 .log-now-pill {
   display: inline-block;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--accent);
-  color: var(--on-accent);
-  font-size: 11px;
+  color: var(--accent);
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -2271,6 +2557,7 @@ a {
   font-weight: 500;
   text-align: left;
   cursor: pointer;
+  transition: opacity 240ms var(--ease);
 }
 
 /* 可收听地区：真实轮廓地图，左上角是数量和图例（日本海那一块是空的）。 */
@@ -2298,7 +2585,9 @@ a {
 }
 
 .area-map-svg .off {
-  fill: var(--map-off);
+  fill: transparent;
+  stroke: var(--map-edge);
+  stroke-width: 1.1;
 }
 
 .area-map-svg .on {
@@ -2379,7 +2668,7 @@ a {
 }
 
 .area-map-legend .off {
-  background: var(--map-off);
+  box-shadow: inset 0 0 0 1px var(--map-edge);
 }
 
 .area-group {
@@ -2398,6 +2687,7 @@ a {
   gap: 8px;
 }
 
+/* 地区按钮：细框；悬停细框渐变成瑠璃并略放大；当前地区是韓紅花细框（不再是红色实心）。 */
 .area-button {
   height: 36px;
   padding: 0 12px;
@@ -2407,16 +2697,25 @@ a {
   color: var(--ink);
   font-size: 14px;
   cursor: pointer;
+  transition:
+    border-color 240ms var(--ease),
+    box-shadow 240ms var(--ease),
+    transform 320ms var(--ease);
 }
 
 .area-button:hover {
-  border-color: var(--line-hover);
+  border-color: var(--info);
+  transform: scale(1.04);
+}
+
+.area-button:active {
+  transform: scale(0.94);
+  transition-duration: 120ms;
 }
 
 .area-button.current {
   border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
   font-weight: 600;
 }
 
@@ -2437,7 +2736,7 @@ a {
   }
 
   .player-topbar-close:hover {
-    background: var(--surface-sunken);
+    color: var(--accent);
   }
 
   .player-topbar-title {
@@ -2445,8 +2744,9 @@ a {
   }
 
   .player-live-pill {
-    background: var(--replay);
-    color: var(--on-replay);
+    border: 1px solid var(--replay);
+    background: transparent;
+    color: var(--replay);
   }
 
   /*
@@ -2784,7 +3084,7 @@ a {
 }
 
 .schedule-back:hover {
-  background: var(--surface-sunken);
+  color: var(--accent);
 }
 
 .schedule-heading {
@@ -2883,8 +3183,8 @@ a {
 .schedule-hint {
   margin: 12px 20px 0;
   padding: 8px 12px;
+  border: 1px solid var(--line-strong);
   border-radius: 8px;
-  background: var(--surface-sunken);
   font-size: 12px;
   color: var(--ink-2);
 }
@@ -2921,10 +3221,6 @@ a {
 
 button.schedule-row {
   cursor: pointer;
-}
-
-button.schedule-row:hover {
-  background: var(--surface-sunken);
 }
 
 .schedule-row.expanded {
@@ -3075,7 +3371,7 @@ button.schedule-row:hover {
 }
 
 .program-detail-close:hover {
-  background: var(--surface-sunken);
+  color: var(--accent);
 }
 
 .program-detail-image {
@@ -3083,10 +3379,10 @@ button.schedule-row:hover {
   width: 100%;
   height: auto;
   border-radius: 10px;
-  background: var(--surface-sunken);
 }
 
 .program-detail-image.placeholder {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
   display: grid;
   place-items: center;
   aspect-ratio: 16 / 7;
@@ -3167,7 +3463,7 @@ button.schedule-row:hover {
 }
 
 .week-nav button:hover:not(:disabled) {
-  background: var(--surface-sunken);
+  color: var(--accent);
 }
 
 .week-nav button:disabled {
@@ -3240,7 +3536,7 @@ button.schedule-row:hover {
 
 .week-legend .upcoming {
   border: 1px solid var(--line);
-  background: var(--info-soft);
+  background: var(--page);
 }
 
 .week-legend-note {
@@ -3309,10 +3605,9 @@ button.schedule-row:hover {
 .week-hours .week-now-pill {
   right: 6px;
   z-index: 1;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--accent);
-  color: var(--on-accent);
+  padding: 0 2px;
+  background: var(--page);
+  color: var(--accent);
   font-weight: 600;
 }
 
@@ -3346,6 +3641,9 @@ button.schedule-row:hover {
   color: var(--ink);
   font: inherit;
   text-align: left;
+  transition:
+    border-color 240ms var(--ease),
+    box-shadow 240ms var(--ease);
 }
 
 button.week-block {
@@ -3353,7 +3651,7 @@ button.week-block {
 }
 
 button.week-block:hover {
-  box-shadow: inset 0 0 0 1px var(--line-hover);
+  border-color: var(--info);
 }
 
 .week-block.tiny {
@@ -3384,13 +3682,11 @@ button.week-block:hover {
 
 .week-block.upcoming {
   border-color: var(--line);
-  background: var(--info-soft);
 }
 
 .week-block.selected {
-  padding: 3px 6px;
-  border: 2px solid var(--info);
-  background: var(--info-soft);
+  border-color: var(--info);
+  box-shadow: inset 0 0 0 1px var(--info);
 }
 
 /* 正在播的那一档被选中时仍然是红框，「正在播」比「选中」重要。 */
@@ -3492,36 +3788,30 @@ button.week-block:hover {
 }
 
 .driving .station-grid {
-  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr));
 }
 
 .driving .station-card {
-  --media-w: 116px;
-  gap: 14px;
-  padding: 12px;
+  --media-w: 144px;
+  --media-h: 81px;
 }
 
 .driving .station-program-title {
-  font-size: 1.06rem;
+  font-size: 18px;
+  line-height: 26px;
 }
 
 .driving .station-program-meta,
 .driving .station-eyebrow {
-  font-size: 0.86rem;
+  font-size: 14px;
+  line-height: 20px;
 }
 
-.driving .player-bar-title {
-  font-size: 1.08rem;
+.driving .player-bar-subtitle {
+  font-size: 17px;
 }
 
 @media (max-width: 760px) {
-  .home-header,
-  .install-guide-card,
-  .status-banner,
-  .station-stage {
-    width: min(100%, calc(100% - 28px));
-  }
-
   .install-guide-card {
     grid-template-columns: 1fr;
     padding: 18px;
@@ -3535,50 +3825,33 @@ button.week-block:hover {
   .install-guide-secondary {
     width: 100%;
   }
-
-  .brand-row {
-    align-items: center;
-    flex-direction: row;
-    gap: 12px;
-  }
-
-  .brand-actions {
-    width: auto;
-    justify-content: flex-end;
-    gap: 8px;
-  }
-
-  .brand-logo {
-    width: min(180px, 42vw);
-  }
-
-  .player-bar {
-    grid-template-columns: 1fr;
-  }
-
-  .station-grid {
-    grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
-  }
-
-  .settings-shell {
-    padding-inline: 16px;
-  }
-
-  .area-pill {
-    padding: 10px 16px;
-  }
-
-  .area-pill span {
-    font-size: 0.92rem;
-  }
 }
 
-@media (max-width: 620px) {
-  .station-grid {
-    grid-template-columns: 1fr;
+/* 系统打开「减少动态效果」：只保留颜色渐变，不放大、不滑动。 */
+@media (prefers-reduced-motion: reduce) {
+  .station-eq.playing i,
+  .station-skeleton span {
+    animation: none;
   }
 
-  .station-card {
-    min-height: 0;
+  .station-card,
+  .player-bar,
+  .player-bar-action,
+  .area-menu-item,
+  .area-button,
+  .log-play,
+  .theme-preview,
+  .transport-play,
+  .transport-skip,
+  .player-live-pill,
+  .install-guide-primary {
+    transition-property: color, background-color, border-color, box-shadow !important;
+    transform: none !important;
+  }
+
+  .segmented-ind,
+  .settings-nav-dot,
+  .switch span {
+    transition: none;
   }
 }
