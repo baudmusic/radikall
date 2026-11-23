@@ -4,11 +4,12 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,12 +33,13 @@ import radiko_app.shared.generated.resources.logo1
 import java.awt.MouseInfo
 import java.awt.Window
 
-private val TitleBarHorizontalPadding = 30.dp
-private val TitleBarVerticalPadding = 20.dp
-private val TitleBarLogoHeight = 80.dp
-private val TitleBarControlsSpacing = 15.dp
-private val TitleBarSectionSpacing = 25.dp
-private val TitleBarButtonSize = 25.dp
+// 顶栏收成一行（约 56dp 高）：左边 logo，右边地区、设置、窗口按钮，把高度留给下面的内容。
+private val TitleBarStartPadding = 24.dp
+private val TitleBarEndPadding = 12.dp
+private val TitleBarVerticalPadding = 8.dp
+private val TitleBarLogoHeight = 34.dp
+private val TitleBarControlsSpacing = 8.dp
+private val TitleBarButtonSize = 30.dp
 
 @Composable
 fun DesktopTitleBar(
@@ -74,7 +76,12 @@ fun DesktopTitleBar(
                     },
                 )
             }
-            .padding(horizontal = TitleBarHorizontalPadding, vertical = TitleBarVerticalPadding),
+            .padding(
+                start = TitleBarStartPadding,
+                end = TitleBarEndPadding,
+                top = TitleBarVerticalPadding,
+                bottom = TitleBarVerticalPadding,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -85,10 +92,11 @@ fun DesktopTitleBar(
             modifier = Modifier.height(TitleBarLogoHeight),
         )
 
-        Column(
-            horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(TitleBarSectionSpacing),
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(TitleBarControlsSpacing),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
+            areaContent()
             Row(
                 horizontalArrangement = Arrangement.spacedBy(TitleBarControlsSpacing),
                 verticalAlignment = Alignment.CenterVertically,
@@ -97,6 +105,13 @@ fun DesktopTitleBar(
                     onClick = onOpenSettings,
                     buttonSize = TitleBarButtonSize,
                     drawIcon = { iconColor -> drawSettingsIcon(iconColor) },
+                )
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .width(1.dp)
+                        .height(18.dp)
+                        .background(radikoPalette().lineStrong),
                 )
                 TopBarActionButton(
                     onClick = onMinimize,
@@ -163,8 +178,6 @@ fun DesktopTitleBar(
                     },
                 )
             }
-
-            areaContent()
         }
     }
 }

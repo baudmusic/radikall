@@ -1,5 +1,7 @@
 package com.radiko.ui.screens
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.radiko.program.ProgramStatus
 import com.radiko.program.broadcastClock
 import com.radiko.program.broadcastDayKey
@@ -10,6 +12,7 @@ import com.radiko.program.tokyoCompactTimestamp
 import com.radiko.station.OnAirSong
 import com.radiko.station.ProgramEntry
 import com.radiko.text.stripHtml
+import kotlin.math.ceil
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 
@@ -133,6 +136,43 @@ internal fun broadcastLogPrograms(
             status = status,
             songs = if (status == ProgramStatus.Upcoming) emptyList() else songsIn(program, songs, now),
         )
+    }
+}
+
+/** 一档节目（标题加主持人）在日志里大约多高，用来估计要列几档。估多了只是多滚一点。 */
+private const val LOG_PROGRAM_ROW_DP = 56f
+
+/**
+ * 日志往后列几档：手机上（[logHeight] 为 0）照旧两档；
+ * 桌面宽屏日志占满中间一栏，栏越高列得越多，把高度填满，多出来的在里面滚动。
+ * 上限 20 档：回听时往后几档如果已经播完，每档都要去取歌。
+ */
+internal fun logFollowingCount(logHeight: Dp): Int =
+    ceil(logHeight.value / LOG_PROGRAM_ROW_DP).toInt().coerceIn(2, 20)
+
+// ---------------------------------------------------------------- 桌面宽屏的栏宽
+
+/** 桌面宽屏三栏时舞台卡片、地区（地图）两栏的宽度和栏间距；中间的日志拿剩下的。两栏时 [areas] 不用。 */
+internal data class WideColumns(val hero: Dp, val areas: Dp, val gap: Dp)
+
+/** 内容区最宽多少；再宽两边才留白。 */
+internal val WideContentMaxWidth = 1800.dp
+
+/**
+ * 窗口越宽，舞台卡片（400→520）、地图那一栏（300→560）和栏间距（28→48）一起变大，
+ * 大窗口不再是中间一小块、四周大片白边。和 styles.css 里 ≥1200px 的 grid-template-columns 同一套算法。
+ */
+internal fun wideColumns(windowWidth: Dp, threeColumns: Boolean): WideColumns {
+    val width = windowWidth.value
+    val gap = (width * 0.025f).coerceIn(28f, 48f).dp
+    return if (threeColumns) {
+        WideColumns(
+            hero = (width * 0.20f + 120f).coerceIn(400f, 520f).dp,
+            areas = (width * 0.50f - 300f).coerceIn(300f, 560f).dp,
+            gap = gap,
+        )
+    } else {
+        WideColumns(hero = 360.dp, areas = 0.dp, gap = gap)
     }
 }
 

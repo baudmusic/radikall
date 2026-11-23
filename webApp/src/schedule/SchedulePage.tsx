@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { broadcastDayKeyAt, groupByBroadcastDay, oldestReplayableDay, programStatusAt } from "../broadcastDay";
-import { useClock, useMediaQuery } from "../hooks";
+import { useClock, useElementWidth, useMediaQuery } from "../hooks";
 import { playerCopy } from "../nowPlaying/copy";
 import { ChevronIcon, PlayIcon } from "../nowPlaying/icons";
 import { monthDay } from "../nowPlaying/time";
@@ -9,7 +9,12 @@ import { ProgramDetail } from "./ProgramDetail";
 import { ScheduleList } from "./ScheduleList";
 import { WeekGrid } from "./WeekGrid";
 
+/** 一屏最多显示几天：默认是过去 7 天加今天。 */
 const WEEK_COLUMNS = 8;
+/** 一列至少这么宽才放得下标题；窗口不够宽时少显示几天，用左右箭头翻。 */
+const MIN_DAY_COLUMN = 104;
+/** 页面左右留白、详情面板（一直留着位置，开关时列数不跳）、时间轴。 */
+const RESERVED_WIDTH = 48 + 300 + 24 + 56;
 
 /**
  * 完整节目表：按 radiko 播出日（05:00 换日），往前 7 天到之后几天。
@@ -39,15 +44,25 @@ export function SchedulePage({
   const copy = playerCopy(language);
   const nowMillis = useClock(30_000).getTime();
   const wide = useMediaQuery("(min-width: 980px)");
+  const [pageWidth, pageRef] = useElementWidth<HTMLDivElement>();
+  const columns = pageWidth === 0 ? WEEK_COLUMNS : clamp(Math.floor((pageWidth - RESERVED_WIDTH) / MIN_DAY_COLUMN), 3, WEEK_COLUMNS);
+  const step = columns > 3 ? columns - 1 : columns;
   const days = useMemo(() => groupByBroadcastDay(programs), [programs]);
   const todayKey = broadcastDayKeyAt(nowMillis);
   const todayIndex = Math.max(0, days.findIndex((day) => day.dayKey === todayKey));
-  const defaultWindowStart = clamp(todayIndex - (WEEK_COLUMNS - 1), 0, Math.max(0, days.length - WEEK_COLUMNS));
+  // 默认最右边一列是今天，往左是过去几天。
+  const defaultWindowStart = clamp(todayIndex - (columns - 1), 0, Math.max(0, days.length - columns));
 
   const [selectedDayKey, setSelectedDayKey] = useState(todayKey);
   const [windowStart, setWindowStart] = useState(defaultWindowStart);
   const [selected, setSelected] = useState<ProgramEntry | null>(null);
   const [jumpSignal, setJumpSignal] = useState(0);
+
+  // 窗口宽度变了、能放的列数变了，回到默认窗口（最右边是今天）。
+  useEffect(() => {
+    setWindowStart(defaultWindowStart);
+    // 只看列数，节目表和时钟变化另有处理。
+  }, [columns]);
 
   // 节目表到了（或者换了台）以后，回到今天、默认窗口、正在播的那一档。
   useEffect(() => {
@@ -65,16 +80,17 @@ export function SchedulePage({
     setJumpSignal((value) => value + 1);
   }
 
-  const windowDays = days.slice(windowStart, windowStart + WEEK_COLUMNS);
+  const windowDays = days.slice(windowStart, windowStart + columns);
   const rangeLabel = windowDays.length > 0
     ? `${monthDay(windowDays[0].dayKey)} – ${monthDay(windowDays[windowDays.length - 1].dayKey)}`
-      + (windowStart === defaultWindowStart && todayIndex >= WEEK_COLUMNS - 1 ? ` · ${copy.pastWeek}` : "")
+      // 「过去 7 天和今天」只在八列都放得下、停在默认位置时写。
+      + (columns === WEEK_COLUMNS && windowStart === defaultWindowStart && todayIndex >= WEEK_COLUMNS - 1 ? ` · ${copy.pastWeek}` : "")
     : "";
-  const maxWindowStart = Math.max(0, days.length - WEEK_COLUMNS);
+  const maxWindowStart = Math.max(0, days.length - columns);
   const oldestDay = oldestReplayableDay(nowMillis);
 
   return (
-    <div className="schedule-page">
+    <div ref={pageRef} className="schedule-page">
       <header className="schedule-topbar">
         <button type="button" className="schedule-back" aria-label={copy.backToPlayer} onClick={onBack}>
           <ChevronIcon direction="left" />
@@ -92,7 +108,7 @@ export function SchedulePage({
               type="button"
               aria-label={copy.earlier}
               disabled={windowStart <= 0}
-              onClick={() => setWindowStart((value) => clamp(value - (WEEK_COLUMNS - 1), 0, maxWindowStart))}
+              onClick={() => setWindowStart((value) => clamp(value - step, 0, maxWindowStart))}
             >
               <ChevronIcon direction="left" size={18} />
             </button>
@@ -101,7 +117,7 @@ export function SchedulePage({
               type="button"
               aria-label={copy.later}
               disabled={windowStart >= maxWindowStart}
-              onClick={() => setWindowStart((value) => clamp(value + (WEEK_COLUMNS - 1), 0, maxWindowStart))}
+              onClick={() => setWindowStart((value) => clamp(value + step, 0, maxWindowStart))}
             >
               <ChevronIcon direction="right" size={18} />
             </button>

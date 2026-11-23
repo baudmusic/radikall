@@ -7,8 +7,11 @@ import type { LanguageCode, ProgramEntry } from "../types";
 import { broadcastDayStartMillis, scheduleItems } from "./scheduleItems";
 import type { ScheduleDay } from "./ScheduleList";
 
-/** 每分钟 1px，一个播出日（05:00–29:00）高 1440px。 */
-const MINUTE_PX = 1;
+/**
+ * 每分钟 2px，一个播出日（05:00–29:00）高 2880px，在格子里上下滚动。
+ * 草案里的 1px / 分钟只够画 J-WAVE 那种一档一小时的电台；10 分钟、30 分钟的节目一多，就只剩看不清的细缝。
+ */
+const MINUTE_PX = 2;
 const DAY_MINUTES = 24 * 60;
 const HOURS = Array.from({ length: 24 }, (_, index) => index + 5);
 
@@ -51,8 +54,8 @@ export function WeekGrid({
     if (body == null) {
       return;
     }
-    // 现在的时刻放在可见区域上方三分之一处，前面还能看到一两档。
-    body.scrollTop = Math.max(0, nowTop - body.clientHeight / 3);
+    // 「现在」放在可见区域靠上的地方，前面还能看到一个小时。
+    body.scrollTop = Math.max(0, nowTop - 60 * MINUTE_PX);
     // 只在打开和「回到现在」时滚动，时钟走动不跟着滚。
   }, [jumpSignal]);
 
@@ -147,12 +150,14 @@ function WeekBlock({
   const bottom = Math.min(DAY_MINUTES, (end - dayStart) / 60_000) * MINUTE_PX;
   const height = Math.max(12, bottom - top - 2);
   const status = programStatusAt(program, nowMillis);
-  const tiny = height < 34;
-  const showPerformer = !tiny && height >= 80 && program.performer;
-  const lines = Math.max(1, Math.min(4, Math.floor((height - 8 - 15 - (showPerformer ? 16 : 0)) / 16)));
+  // 太矮（不到 8 分钟左右）的方块放不下一行字，只画色块，鼠标悬停看标题，点它在右边看详情。
+  const bare = height < 16;
+  const tiny = !bare && height < 40;
+  const showPerformer = !bare && !tiny && height >= 96 && program.performer;
+  const lines = Math.max(1, Math.min(5, Math.floor((height - 8 - 15 - (showPerformer ? 16 : 0)) / 17)));
   const time = broadcastClock(program.startAt, dayKey);
 
-  const body = tiny ? (
+  const body = bare ? null : tiny ? (
     <div className="clip1 week-block-line">
       <span className="tnum">{time}</span> {program.title}
     </div>
@@ -169,7 +174,7 @@ function WeekBlock({
     </>
   );
 
-  const className = `week-block ${status} ${selected ? "selected" : ""} ${tiny ? "tiny" : ""}`;
+  const className = `week-block ${status} ${selected ? "selected" : ""} ${tiny ? "tiny" : ""} ${bare ? "bare" : ""}`;
   const style = { top, height };
   // 不可回听的节目点了没有反应。
   if (status === "not-replayable") {

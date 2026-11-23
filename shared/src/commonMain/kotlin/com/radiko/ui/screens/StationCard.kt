@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,6 +54,9 @@ import com.radiko.station.Station
 import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.theme.radikoPrimaryTextColor
 import com.radiko.ui.theme.radikoSecondaryTextColor
+
+private fun TextStyle.scaled(factor: Float): TextStyle =
+    if (factor == 1f) this else copy(fontSize = fontSize * factor, lineHeight = lineHeight * factor)
 
 /** READY：有当前节目；LOADING：还没拿到数据；UNAVAILABLE：请求过但没有（失败或该台不在数据里）。 */
 enum class StationProgramState { READY, LOADING, UNAVAILABLE }
@@ -104,7 +109,8 @@ fun StationCard(
         unavailable -> station.id
         else -> null
     }
-    val metaStyle = if (emphasized) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall
+    val metaStyle = MaterialTheme.typography.bodySmall.scaled(scale)
+    val titleStyle = MaterialTheme.typography.titleSmall.scaled(scale)
 
     Box(
         modifier = modifier
@@ -121,8 +127,8 @@ fun StationCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(if (emphasized) 12.dp else 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(if (emphasized) 14.dp else 12.dp),
+                .padding(10.dp * scale),
+            horizontalArrangement = Arrangement.spacedBy(12.dp * scale),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StationMedia(station = station, coverUrl = program?.imageUrl, scale = scale)
@@ -159,7 +165,7 @@ fun StationCard(
                 } else {
                     Text(
                         text = program?.title ?: station.name,
-                        style = if (emphasized) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                        style = titleStyle,
                         fontWeight = FontWeight.SemiBold,
                         color = radikoPrimaryTextColor(),
                         maxLines = 2,
@@ -197,6 +203,151 @@ fun StationCard(
                     .background(
                         if (isActive) palette.accent else palette.progress,
                     ),
+            )
+        }
+    }
+}
+
+/**
+ * 桌面宽屏的海报卡片：上面 16:9 节目图（台标白牌压在左下角，底边细线是节目进度），
+ * 下面台名、节目名两行、「结束时间 · 主持人」。字号和横向卡片一样，窗口越宽列数越多，多出来的空间给图。
+ * Web 端 StationCard.tsx 的 variant="tile" 是同一套设计。
+ */
+@Composable
+fun StationTile(
+    station: Station,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    program: ProgramEntry?,
+    isPlaying: Boolean = false,
+    programState: StationProgramState,
+    progress: Float,
+    endLabel: String?,
+    areaLabel: String? = null,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val palette = radikoPalette()
+    val borderColor by animateColorAsState(
+        targetValue = when {
+            isActive -> palette.accent
+            hovered -> palette.lineHover
+            else -> palette.lineStrong
+        },
+        label = "station_tile_border",
+    )
+    var failedCoverUrl by remember { mutableStateOf<String?>(null) }
+    val cover = program?.imageUrl?.takeIf { it.isNotBlank() && it != failedCoverUrl }
+    val unavailable = programState == StationProgramState.UNAVAILABLE
+    val meta = when {
+        program != null -> listOfNotNull(endLabel, program.performer?.takeIf { it.isNotBlank() }).joinToString(" · ")
+        unavailable -> station.id
+        else -> null
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(palette.surface, shape)
+            .border(width = if (isActive) 2.dp else 1.dp, color = borderColor, shape = shape)
+            .then(if (PlatformEnvironment.supportsPointerHover) Modifier.hoverable(interactionSource) else Modifier)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription = if (program != null) "${station.name}：${program.title}" else station.name
+            },
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .background(palette.plate),
+        ) {
+            if (cover != null) {
+                AsyncImage(
+                    model = cover,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    onError = { failedCoverUrl = cover },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 10.dp, bottom = 12.dp)
+                        .background(palette.plate, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CroppedStationLogo(station = station, size = LogoSize.Strip)
+                }
+            } else {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CroppedStationLogo(station = station, size = LogoSize.Solo.scaled(1.3f))
+                }
+            }
+            if (program != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(palette.plate.copy(alpha = 0.6f)),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progress.coerceIn(0f, 1f))
+                            .height(3.dp)
+                            .background(if (isActive) palette.accent else palette.progress),
+                    )
+                }
+            }
+        }
+        Column(
+            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (!unavailable) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val eyebrowColor = if (isActive) palette.accent else radikoSecondaryTextColor()
+                    if (isActive) {
+                        EqualizerIcon(playing = isPlaying, color = eyebrowColor)
+                    }
+                    Text(
+                        text = station.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = eyebrowColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (areaLabel != null) {
+                        AreaTag(text = areaLabel)
+                    }
+                }
+            }
+            if (programState == StationProgramState.LOADING) {
+                LoadingLines()
+            } else {
+                Text(
+                    text = program?.title ?: station.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = radikoPrimaryTextColor(),
+                    maxLines = 2,
+                    minLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = meta.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = radikoSecondaryTextColor(),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

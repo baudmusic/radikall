@@ -8,18 +8,23 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -33,6 +38,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
@@ -62,7 +69,8 @@ private sealed interface LogLine {
         override val start: String get() = entry.program.startAt
     }
 
-    data class Song(val song: OnAirSong, val program: ProgramEntry) : LogLine {
+    /** [playable]：这首所在的那一档能回听（播完且能回听，或正在播且 radiko 允许追着回听），▶ 才能点。 */
+    data class Song(val song: OnAirSong, val program: ProgramEntry, val playable: Boolean) : LogLine {
         override val start: String get() = song.startCompact
     }
 
@@ -73,7 +81,8 @@ private sealed interface LogLine {
  * 播出日志：只显示现在前后几档（见 [broadcastLogPrograms]），按日历日期写时间（深夜是 00:00）。
  * 正在播的这档展开它已经播过的歌；之前那档折叠成「9 首歌 ⌄」，点开再看。
  * 回听时（[replayingStartAt]）从回听的那一档开始：它标着「回听中」、歌全部展开，回听位置正在放的那首（[activeSongStart]）高亮。
- * 每首歌右边的 ▶ 是「从这首开始回听」这首歌所在的那一档，[onPlaySong] 为 null（回听开关关着）时置灰。
+ * 每首歌右边的 ▶ 是「从这首开始回听」这首歌所在的那一档，[onPlaySong] 为 null（回听开关关着）或那一档不能回听时置灰。
+ * 已经播完、还能回听的节目右边也有 ▶，点节目名也一样，从这一档开头回听（[onPlayProgram]）。
  */
 @Composable
 internal fun BroadcastLog(
@@ -84,20 +93,36 @@ internal fun BroadcastLog(
     onOpenSchedule: () -> Unit,
     onPlaySong: ((ProgramEntry, OnAirSong) -> Unit)?,
     modifier: Modifier = Modifier,
+    onPlayProgram: ((ProgramEntry) -> Unit)? = null,
     wide: Boolean = false,
     replayingStartAt: String? = null,
     activeSongStart: String? = null,
+    /**
+     * 桌面宽屏：日志占满父布局给的高度（随窗口变高变矮），条目在里面滚动，「完整节目表」在底部；
+     * 条目不够填满时「完整节目表」跟在最后一档下面，不隔着一片空白。往后列几档由调用方按高度决定（[logFollowingCount]）。
+     * 打开时直播滚到「现在」那条线，回听停在回听的那一档（最上面）。
+     */
+    fillHeight: Boolean = false,
+    /**
+     * 宽栏（播放页方案 C）：每行排成对齐的几列——节目名 / 歌名、主持人 / 歌手（[LogPersonColumn]）、「N 首歌」、▶，
+     * 把横向空间用上；窄栏里还是「名字，下面一行主持人 / 歌手」。
+     */
+    columns: Boolean = false,
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
     var expanded by remember { mutableStateOf(emptySet<String>()) }
+    val rowsScroll = rememberScrollState()
+    var nowLineY by remember { mutableStateOf<Int?>(null) }
     val nowCompact = tokyoCompactTimestamp(now)
     val lines = buildList {
         entries.forEach { entry ->
             add(LogLine.Program(entry))
             val replaying = entry.program.startAt == replayingStartAt
             if (entry.status == ProgramStatus.OnAir || replaying || entry.program.startAt in expanded) {
-                entry.songs.forEach { add(LogLine.Song(it, entry.program)) }
+                val playable = entry.status == ProgramStatus.Replayable ||
+                    (entry.status == ProgramStatus.OnAir && entry.program.timefreeAvailable)
+                entry.songs.forEach { add(LogLine.Song(it, entry.program, playable)) }
             }
         }
         if (isNotEmpty()) {
@@ -118,7 +143,13 @@ internal fun BroadcastLog(
                 color = palette.ink2,
             )
         }
-        Column(modifier = Modifier.padding(top = 6.dp)) {
+        Column(
+            modifier = if (fillHeight) {
+                Modifier.padding(top = 6.dp).weight(1f, fill = false).verticalScroll(rowsScroll)
+            } else {
+                Modifier.padding(top = 6.dp)
+            },
+        ) {
             if (lines.isEmpty()) {
                 Text(
                     text = if (isLoading) strings.loading else strings.noScheduleAvailable,
@@ -132,6 +163,13 @@ internal fun BroadcastLog(
                     is LogLine.Program -> ProgramLine(
                         entry = line.entry,
                         replaying = line.entry.program.startAt == replayingStartAt,
+                        // 整档从头回听：只给已经播完、还能回听的节目（正在回听的那一档不用）。
+                        onPlay = onPlayProgram
+                            ?.takeIf {
+                                line.entry.status == ProgramStatus.Replayable &&
+                                    line.entry.program.startAt != replayingStartAt
+                            }
+                            ?.let { play -> { play(line.entry.program) } },
                         expanded = line.entry.program.startAt in expanded,
                         onToggle = {
                             val key = line.entry.program.startAt
@@ -140,18 +178,32 @@ internal fun BroadcastLog(
                         timeWidth = timeWidth,
                         railWidth = railWidth,
                         wide = wide,
+                        columns = columns,
                     )
                     is LogLine.Song -> SongLine(
                         song = line.song,
                         program = line.program,
                         active = replayingStartAt != null && line.song.startCompact == activeSongStart,
-                        onPlaySong = onPlaySong,
+                        onPlaySong = onPlaySong?.takeIf { line.playable },
                         timeWidth = timeWidth,
                         railWidth = railWidth,
                         wide = wide,
+                        columns = columns,
                     )
-                    is LogLine.Now -> NowLine(calendarClock(line.start), timeWidth, railWidth)
+                    is LogLine.Now -> NowLine(
+                        time = calendarClock(line.start),
+                        timeWidth = timeWidth,
+                        railWidth = railWidth,
+                        modifier = Modifier.onPlaced { nowLineY = it.positionInParent().y.toInt() },
+                    )
                 }
+            }
+        }
+        // 直播：日志比窗口高时，打开就滚到「现在」那条线附近（线放在可见区域靠下的位置，前面的歌也能看到）。
+        if (fillHeight && replayingStartAt == null) {
+            LaunchedEffect(nowLineY != null, entries.firstOrNull()?.program?.startAt) {
+                val y = nowLineY ?: return@LaunchedEffect
+                rowsScroll.scrollTo((y - rowsScroll.viewportSize * 2 / 3).coerceAtLeast(0))
             }
         }
         HorizontalDivider(thickness = 1.dp, color = palette.line, modifier = Modifier.padding(top = 4.dp))
@@ -173,12 +225,18 @@ internal fun BroadcastLog(
     }
 }
 
+/** 宽日志（columns）里主持人 / 歌手那一列的宽度；后面是「N 首歌」[LogCountColumn] 和 ▶。 */
+private val LogPersonColumn = 260.dp
+private val LogCountColumn = 76.dp
+private val LogColumnGap = 16.dp
+
 /** 时间轴上的圆点。 */
 private class RailDot(val size: Dp, val top: Dp, val fill: Color, val border: Color? = null)
 
 /** 一行日志：左边时间、中间竖线和圆点、右边内容。竖线贯穿整行，未播出的部分画成虚线。 */
 @Composable
 private fun RailRow(
+    modifier: Modifier = Modifier,
     timeWidth: Dp,
     railWidth: Dp,
     timeTop: Dp,
@@ -188,7 +246,7 @@ private fun RailRow(
     content: @Composable () -> Unit,
 ) {
     val lineColor = radikoPalette().lineStrong
-    Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+    Row(modifier = modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         Box(
             modifier = Modifier.width(timeWidth).padding(top = timeTop),
             contentAlignment = Alignment.TopEnd,
@@ -225,9 +283,12 @@ private fun ProgramLine(
     replaying: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
+    /** 可以回听时：点节目名或右边的 ▶，从这一档开头回听。 */
+    onPlay: (() -> Unit)?,
     timeWidth: Dp,
     railWidth: Dp,
     wide: Boolean,
+    columns: Boolean,
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
@@ -269,12 +330,64 @@ private fun ProgramLine(
                 }
             }
         }
+        if (columns) {
+            // 宽栏：节目名（回听中的标在后面）| 主持人 | N 首歌 | ▶，各占一列对齐。
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 11.dp, bottom = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(LogColumnGap),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .then(if (onPlay != null) Modifier.clickable(role = Role.Button, onClick = onPlay) else Modifier),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = program.title,
+                        style = playerTextStyle(15, if (past) FontWeight.Medium else FontWeight.SemiBold),
+                        color = textColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (replaying) {
+                        Text(
+                            text = strings.replayingBadge,
+                            style = playerTextStyle(11, FontWeight.SemiBold),
+                            color = palette.onReplay,
+                            modifier = Modifier
+                                .background(palette.replay, RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = program.performer.orEmpty(),
+                    style = playerTextStyle(13),
+                    color = palette.ink2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.width(LogPersonColumn),
+                )
+                Box(modifier = Modifier.width(LogCountColumn), contentAlignment = Alignment.CenterEnd) { countButton() }
+                Box(modifier = Modifier.width(32.dp)) {
+                    onPlay?.let { play -> PlayCircle(label = strings.playProgram(program.title), onClick = play) }
+                }
+            }
+            return@RailRow
+        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 10.dp),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .then(if (onPlay != null) Modifier.clickable(role = Role.Button, onClick = onPlay) else Modifier),
+            ) {
                 Text(
                     text = program.title,
                     style = playerTextStyle(15, if (past) FontWeight.Medium else FontWeight.SemiBold),
@@ -306,6 +419,13 @@ private fun ProgramLine(
                 if (!wide) countButton()
             }
             if (wide) countButton()
+            onPlay?.let { play ->
+                PlayCircle(
+                    label = strings.playProgram(program.title),
+                    onClick = play,
+                    modifier = Modifier.offset(y = (-6).dp),
+                )
+            }
         }
     }
 }
@@ -319,6 +439,7 @@ private fun SongLine(
     timeWidth: Dp,
     railWidth: Dp,
     wide: Boolean,
+    columns: Boolean,
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
@@ -331,6 +452,40 @@ private fun SongLine(
         dot = RailDot(size = 5.dp, top = 21.dp, fill = if (active) palette.replay else palette.ink2),
         time = { Text(time, style = playerTextStyle(12), color = palette.ink2) },
     ) {
+        if (columns) {
+            // 宽栏：封面 + 歌名 | 歌手 | （空，对齐节目的「N 首歌」）| ▶。
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(LogColumnGap),
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    SongArtwork(imageUrl = song.imageUrl, size = 36.dp, placeholder = palette.surfaceSunken, corner = 5)
+                    Text(
+                        text = song.title,
+                        style = playerTextStyle(14, if (active) FontWeight.SemiBold else FontWeight.Medium),
+                        color = if (active) palette.replay else palette.ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = song.artist,
+                    style = playerTextStyle(13),
+                    color = palette.ink2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.width(LogPersonColumn),
+                )
+                Spacer(modifier = Modifier.width(LogCountColumn))
+                PlayCircle(label = strings.playFromSong(time), onClick = onPlaySong?.let { play -> { play(program, song) } })
+            }
+            return@RailRow
+        }
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -366,31 +521,41 @@ private fun SongLine(
                     Text(song.artist, style = playerTextStyle(12), color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            val label = strings.playFromSong(time)
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .border(1.dp, palette.lineStrong, CircleShape)
-                    .clickable(enabled = onPlaySong != null, role = Role.Button) { onPlaySong?.invoke(program, song) }
-                    .semantics {
-                        contentDescription = label
-                        if (onPlaySong == null) disabled()
-                    }
-                    .alpha(if (onPlaySong == null) 0.35f else 1f),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(PlayerIcons.Play, contentDescription = null, tint = palette.ink, modifier = Modifier.size(12.dp))
-            }
+            PlayCircle(
+                label = strings.playFromSong(time),
+                onClick = onPlaySong?.let { play -> { play(program, song) } },
+            )
         }
+    }
+}
+
+/** 日志里的 ▶：32dp 细边圆钮。[onClick] 为 null 时置灰、不能点。歌和可回听的节目共用。 */
+@Composable
+private fun PlayCircle(label: String, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val palette = radikoPalette()
+    Box(
+        modifier = modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .border(1.dp, palette.lineStrong, CircleShape)
+            .clickable(enabled = onClick != null, role = Role.Button) { onClick?.invoke() }
+            .semantics {
+                contentDescription = label
+                if (onClick == null) disabled()
+            }
+            .alpha(if (onClick == null) 0.35f else 1f),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(PlayerIcons.Play, contentDescription = null, tint = palette.ink, modifier = Modifier.size(12.dp))
     }
 }
 
 /** 「现在」：时间写在韓紅花小牌子上，右边一条红线。 */
 @Composable
-private fun NowLine(time: String, timeWidth: Dp, railWidth: Dp) {
+private fun NowLine(time: String, timeWidth: Dp, railWidth: Dp, modifier: Modifier = Modifier) {
     val palette = radikoPalette()
     RailRow(
+        modifier = modifier,
         timeWidth = timeWidth,
         railWidth = railWidth,
         timeTop = 4.dp,

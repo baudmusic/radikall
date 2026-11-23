@@ -13,6 +13,9 @@ const SOLO_LOGO = { maxW: 76, maxH: 46, area: 2000 };
  * 横向卡片：左边是「封面 + 白色台标签条」组成的媒体块；右边从上到下是
  * 台名眉标（小字，地区标签跟在后面）、节目名（最多两行）、「结束时间 · 主持人」，底部 2px 细线是节目进度。
  * 台标很小时（NHK 东京/大阪、联播同一节目的不同台）靠眉标区分电台。
+ *
+ * variant="tile"：桌面宽屏的海报卡片——上面 16:9 节目图（台标白牌压在左下角，底边细线是节目进度），
+ * 下面台名、节目名两行、「结束时间 · 主持人」。字号和横向卡片一样。Compose 的 StationTile 是同一套设计。
  */
 export function StationCard({
   station,
@@ -24,6 +27,7 @@ export function StationCard({
   endLabel,
   areaLabel,
   emphasized = false,
+  variant = "row",
   onSelect,
 }: {
   station: StationSummary;
@@ -41,15 +45,80 @@ export function StationCard({
   areaLabel?: string | null;
   /** 驾驶模式：放大，隐藏主持人。 */
   emphasized?: boolean;
+  variant?: "row" | "tile";
   onSelect: () => void;
 }) {
+  const scale = emphasized ? 1.2 : 1;
   const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
   const coverUrl = program?.imageUrl && program.imageUrl !== failedCoverUrl ? program.imageUrl : null;
-  const scale = emphasized ? 1.2 : 1;
   const performer = emphasized ? null : program?.performer;
   // 没有节目数据时台名本身就是标题，不再重复放眉标；台号和地区标签放到下面一行。
   const unavailable = programState === "unavailable";
   const meta = program ? [endLabel, performer].filter(Boolean).join(" · ") : unavailable ? station.id : null;
+  const copy = (
+    <>
+      {unavailable ? null : (
+        <span className="station-eyebrow">
+          {active ? <EqualizerIcon playing={playing} /> : null}
+          <span className="station-eyebrow-name">{station.name}</span>
+          {areaLabel ? <span className="station-card-area">{areaLabel}</span> : null}
+        </span>
+      )}
+      {programState === "loading" ? (
+        <span className="station-skeleton" aria-hidden="true">
+          <span />
+          <span />
+        </span>
+      ) : (
+        <strong className="station-program-title">{program?.title ?? station.name}</strong>
+      )}
+      {meta || (unavailable && areaLabel) ? (
+        <span className="station-program-meta">
+          {unavailable && areaLabel ? <span className="station-card-area">{areaLabel}</span> : null}
+          {meta ? <span className="station-program-meta-text">{meta}</span> : null}
+        </span>
+      ) : null}
+    </>
+  );
+
+  if (variant === "tile") {
+    return (
+      <button
+        type="button"
+        className={`station-tile ${active ? "active" : ""}`}
+        aria-label={program ? `${station.name}：${program.title}` : station.name}
+        onClick={onSelect}
+      >
+        <span className="tile-media">
+          {coverUrl ? (
+            <>
+              <img
+                className="tile-cover"
+                src={coverUrl}
+                alt=""
+                loading="lazy"
+                referrerPolicy="no-referrer"
+                onError={() => setFailedCoverUrl(coverUrl)}
+              />
+              <span className="tile-logo">
+                <StationLogo station={station} size={STRIP_LOGO} scale={1} />
+              </span>
+            </>
+          ) : (
+            <span className="tile-solo">
+              <StationLogo station={station} size={SOLO_LOGO} scale={1.3} />
+            </span>
+          )}
+          {program ? (
+            <span className="tile-progress" aria-hidden="true">
+              <i style={{ width: `${(progress * 100).toFixed(1)}%` }} />
+            </span>
+          ) : null}
+        </span>
+        <span className="tile-copy">{copy}</span>
+      </button>
+    );
+  }
 
   return (
     <button
@@ -78,29 +147,7 @@ export function StationCard({
         )}
       </span>
 
-      <span className="station-copy">
-        {unavailable ? null : (
-          <span className="station-eyebrow">
-            {active ? <EqualizerIcon playing={playing} /> : null}
-            <span className="station-eyebrow-name">{station.name}</span>
-            {areaLabel ? <span className="station-card-area">{areaLabel}</span> : null}
-          </span>
-        )}
-        {programState === "loading" ? (
-          <span className="station-skeleton" aria-hidden="true">
-            <span />
-            <span />
-          </span>
-        ) : (
-          <strong className="station-program-title">{program?.title ?? station.name}</strong>
-        )}
-        {meta || (unavailable && areaLabel) ? (
-          <span className="station-program-meta">
-            {unavailable && areaLabel ? <span className="station-card-area">{areaLabel}</span> : null}
-            {meta ? <span className="station-program-meta-text">{meta}</span> : null}
-          </span>
-        ) : null}
-      </span>
+      <span className="station-copy">{copy}</span>
 
       {program ? (
         <span className="station-progress" style={{ width: `${(progress * 100).toFixed(1)}%` }} aria-hidden="true" />

@@ -81,6 +81,9 @@ class AppStrings internal constructor(
     private val language: AppLanguage,
 ) {
     val settingsTitle: String get() = text("设置", "設定", "Settings", "設定", "설정")
+    val back: String get() = text("返回", "返回", "Back", "戻る", "뒤로")
+    val interfaceLanguage: String get() = text("界面语言", "介面語言", "Interface language", "表示言語", "표시 언어")
+    val clearAction: String get() = text("清除", "清除", "Clear", "削除", "지우기")
     val settingsSubtitle: String get() = text(
         "这里可以控制地区、播放、闹钟、网络、主题和系统行为。",
         "這裡可以控制地區、播放、鬧鐘、網路、主題和系統行為。",
@@ -88,7 +91,7 @@ class AppStrings internal constructor(
         "地域、再生、アラーム、ネットワーク、テーマ、システム動作をここで調整できます。",
         "여기에서 지역, 재생, 알람, 네트워크, 테마, 시스템 동작을 조정할 수 있습니다.",
     )
-    val languageSectionTitle: String get() = text("0. 语言", "0. 語言", "0. Language", "0. 言語", "0. 언어")
+    val languageSectionTitle: String get() = text("语言", "語言", "Language", "言語", "언어")
     val languageSectionDescription: String get() = text(
         "立即切换应用界面语言。",
         "立即切換應用介面語言。",
@@ -96,7 +99,7 @@ class AppStrings internal constructor(
         "アプリの表示言語をすぐに切り替えます。",
         "앱 표시 언어를 바로 전환합니다.",
     )
-    val regionSectionTitle: String get() = text("1. 地域与解锁", "1. 地域與解鎖", "1. Region & Unlock", "1. 地域と解放", "1. 지역 및 해제")
+    val regionSectionTitle: String get() = text("地域与解锁", "地域與解鎖", "Region & Unlock", "地域と解放", "지역 및 해제")
     val regionSectionDescription: String get() = text(
         "控制启动时默认加载的地区。",
         "控制啟動時預設載入的地區。",
@@ -104,7 +107,7 @@ class AppStrings internal constructor(
         "起動時に読み込む地域を設定します。",
         "시작 시 기본으로 불러올 지역을 설정합니다.",
     )
-    val playbackSectionTitle: String get() = text("2. 播放与音频设置", "2. 播放與音訊設定", "2. Playback & Audio", "2. 再生と音声設定", "2. 재생 및 오디오 설정")
+    val playbackSectionTitle: String get() = text("播放与音频设置", "播放與音訊設定", "Playback & Audio", "再生と音声設定", "재생 및 오디오 설정")
     val playbackSectionDescription: String get() = text(
         "控制启动自动播放、后台播放和音频焦点行为。",
         "控制啟動自動播放、背景播放和音訊焦點行為。",
@@ -112,7 +115,7 @@ class AppStrings internal constructor(
         "起動時の自動再生、バックグラウンド再生、音声フォーカス動作を設定します。",
         "자동 재생, 백그라운드 재생, 오디오 포커스 동작을 설정합니다.",
     )
-    val timerSectionTitle: String get() = text("3. 定时与闹铃", "3. 定時與鬧鈴", "3. Timers & Alarm", "3. タイマーとアラーム", "3. 타이머 및 알람")
+    val timerSectionTitle: String get() = text("定时与闹铃", "定時與鬧鈴", "Timers & Alarm", "タイマーとアラーム", "타이머 및 알람")
     val timerSectionDescription: String get() = text(
         "睡眠定时器和每日电台闹钟。",
         "睡眠定時器與每日電台鬧鐘。",
@@ -120,7 +123,7 @@ class AppStrings internal constructor(
         "スリープタイマーと毎日のラジオアラームです。",
         "취침 타이머와 매일 라디오 알람입니다.",
     )
-    val networkSectionTitle: String get() = text("4. 网络与流量", "4. 網路與流量", "4. Network & Data", "4. ネットワークと通信量", "4. 네트워크 및 데이터")
+    val networkSectionTitle: String get() = text("网络与流量", "網路與流量", "Network & Data", "ネットワークと通信量", "네트워크 및 데이터")
     val networkSectionDescription: String get() = text(
         "限制移动网络播放，并在需要时提醒确认。",
         "限制行動網路播放，並在需要時提醒確認。",
@@ -128,7 +131,7 @@ class AppStrings internal constructor(
         "モバイル通信での再生制限や確認を設定します。",
         "모바일 데이터 재생 제한과 확인 알림을 설정합니다.",
     )
-    val appearanceSectionTitle: String get() = text("5. 外观与交互", "5. 外觀與互動", "5. Appearance & Interaction", "5. 外観と操作", "5. 외관 및 상호작용")
+    val appearanceSectionTitle: String get() = text("外观与交互", "外觀與互動", "Appearance & Interaction", "外観と操作", "외관 및 상호작용")
     val appearanceSectionDescription: String get() = text(
         "主题模式和驾驶模式。",
         "主題模式與駕駛模式。",
@@ -136,7 +139,7 @@ class AppStrings internal constructor(
         "テーマモードとドライブモードです。",
         "테마 모드와 드라이빙 모드입니다.",
     )
-    val desktopSectionTitle: String get() = text("6. 桌面行为", "6. 桌面行為", "6. Desktop Behavior", "6. デスクトップ動作", "6. 데스크톱 동작")
+    val desktopSectionTitle: String get() = text("桌面行为", "桌面行為", "Desktop Behavior", "デスクトップ動作", "데스크톱 동작")
     val desktopSectionDescription: String get() = text(
         "决定点击关闭按钮时如何处理桌面窗口。",
         "決定點擊關閉按鈕時如何處理桌面視窗。",
@@ -144,7 +147,7 @@ class AppStrings internal constructor(
         "デスクトップで閉じるボタンを押した時の動作を設定します。",
         "데스크톱에서 닫기 버튼을 눌렀을 때의 동작을 설정합니다.",
     )
-    val generalSectionTitle: String get() = text("7. 系统常规", "7. 系統常規", "7. General", "7. 一般", "7. 일반")
+    val generalSectionTitle: String get() = text("系统常规", "系統常規", "General", "一般", "일반")
     val generalSectionDescription: String get() = text(
         "缓存清理、版本号与开源许可。",
         "快取清理、版本號與開源授權。",
@@ -161,6 +164,10 @@ class AppStrings internal constructor(
         "방송국, 코드 또는 지역 검색...",
     )
     val allAreas: String get() = text("全国", "全國", "All Japan", "全国", "전국")
+
+    /** 首页桌面宽屏「东京」后面的「15 个电台」。 */
+    fun stationCount(count: Int): String =
+        text("$count 个电台", "$count 個電台", if (count == 1) "1 station" else "$count stations", "$count 局", "방송국 ${count}곳")
     val nationwideSection: String get() = text("全国播出", "全國播出", "Nationwide", "全国放送", "전국 방송")
     val otherAreasSection: String get() = text("其他地区", "其他地區", "Other areas", "他の地域", "다른 지역")
     val serviceAreasLabel: String get() = text("可收听地区", "可收聽地區", "Available in", "聴取可能エリア", "청취 가능 지역")
@@ -346,6 +353,10 @@ class AppStrings internal constructor(
 
     fun playFromSong(time: String): String =
         text("从 $time 这首开始听", "從 $time 這首開始聽", "Play from the $time song", "$time の曲から聴く", "$time 곡부터 듣기")
+
+    /** 日志里已经播完、可以回听的节目右边的 ▶。 */
+    fun playProgram(title: String): String =
+        text("从头回听「$title」", "從頭回聽「$title」", "Replay “$title” from the start", "「$title」を最初から聴く", "「$title」 처음부터 다시 듣기")
 
     val aboutProgramTitle: String get() = text("关于本节目", "關於本節目", "About this program", "この番組について", "프로그램 소개")
     val readMore: String get() = text("展开全文", "展開全文", "Read more", "続きを読む", "더 보기")
@@ -578,6 +589,10 @@ class AppStrings internal constructor(
     val aboutTitle: String get() = text("关于 / 开源许可", "關於 / 開源授權", "About / Open-source notices", "このアプリについて / オープンソース表記", "정보 / 오픈소스 고지")
 
     val trayPlaybackControl: String get() = text("系统托盘播放控制", "系統匣播放控制", "Tray Playback Controls", "システムトレイ再生コントロール", "트레이 재생 제어")
+    val trayStopped: String get() = text("已停止", "已停止", "Stopped", "停止中", "정지됨")
+    val trayOpenApp: String get() = text("打开 Radikall", "打開 Radikall", "Open Radikall", "Radikall を開く", "Radikall 열기")
+    val trayQuit: String get() = text("退出", "退出", "Quit", "終了", "종료")
+    val close: String get() = text("关闭", "關閉", "Close", "閉じる", "닫기")
     val currentlyNotPlaying: String get() = text("当前未播放", "目前未播放", "Not currently playing", "現在は未再生", "현재 재생 중이 아님")
     val nowPlayingStatus: String get() = text("正在播放", "正在播放", "Now playing", "再生中", "재생 중")
     val noProgramPlaying: String get() = text(
@@ -694,11 +709,11 @@ val aboutSiteUrl: String get() = "https://baudstudio.com"
 val aboutCheckUpdate: String get() = text("检查更新", "檢查更新", "Check for Updates", "アップデートを確認", "업데이트 확인")
 val aboutCheckUpdateUrl: String get() = "https://github.com/baudmusic/radikall/releases/latest"
 val aboutFontNotice: String get() = text(
-    "界面使用 Noto Sans JP 字体，遵循 SIL Open Font License 1.1（OFL）授权。",
-    "介面使用 Noto Sans JP 字體，遵循 SIL Open Font License 1.1（OFL）授權。",
-    "The interface uses the Noto Sans JP font under the SIL Open Font License 1.1 (OFL).",
-    "UI には Noto Sans JP フォントを使用しており、SIL Open Font License 1.1（OFL）に従います。",
-    "인터페이스에는 SIL Open Font License 1.1(OFL)을 따르는 Noto Sans JP 글꼴을 사용합니다.",
+    "界面使用 Noto Sans JP 字体，并补入了 Noto Sans SC 的简体字；两者均遵循 SIL Open Font License 1.1（OFL）授权。",
+    "介面使用 Noto Sans JP 字體，並補入了 Noto Sans SC 的簡體字；兩者均遵循 SIL Open Font License 1.1（OFL）授權。",
+    "The interface uses the Noto Sans JP font, with Simplified Chinese characters added from Noto Sans SC. Both are licensed under the SIL Open Font License 1.1 (OFL).",
+    "UI には Noto Sans JP フォントを使用し、簡体字は Noto Sans SC から補っています。いずれも SIL Open Font License 1.1（OFL）に従います。",
+    "인터페이스에는 Noto Sans JP 글꼴을 사용하며, 간체자는 Noto Sans SC에서 보충했습니다. 두 글꼴 모두 SIL Open Font License 1.1(OFL)을 따릅니다.",
 )
 val aboutDisclaimerLabel: String get() = text("免责声明", "免責聲明", "Disclaimer", "免責事項", "면책 조항")
 val aboutDisclaimerBody: String get() = text(
