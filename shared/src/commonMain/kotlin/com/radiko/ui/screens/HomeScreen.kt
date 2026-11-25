@@ -1,32 +1,27 @@
 package com.radiko.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.Dp
-import com.radiko.ui.components.LocalWindowChrome
-import com.radiko.ui.components.WindowControls
-import com.radiko.ui.components.windowDragArea
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -35,7 +30,9 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,15 +41,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.radiko.i18n.appStrings
 import com.radiko.platform.PlatformRuntimeInfo
@@ -62,9 +66,13 @@ import com.radiko.program.progressAt
 import com.radiko.station.ALL_AREAS_ID
 import com.radiko.station.StationCatalog
 import com.radiko.station.StationRegistry
+import com.radiko.ui.components.LocalWindowChrome
+import com.radiko.ui.components.WindowControls
+import com.radiko.ui.components.windowDragArea
 import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.viewmodel.PlaybackMode
 import com.radiko.ui.viewmodel.RadikoAppGraph
+import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -145,11 +153,29 @@ fun HomeScreen(
         }
     }
 
+    val haptic = rememberTouchHaptic()
+    // 换地区、第一次有卡片时，前 8 张依次淡入（只在手机上，见 staggeredEnter）。
+    val enterStartedAt = remember(stationState.currentAreaId, stationState.sections.isNotEmpty()) { TimeSource.Monotonic.markNow() }
+    val enterIndex = remember(stationState.sections) {
+        stationState.sections.flatMap { it.stations }.withIndex().associate { (index, station) -> station.id to index }
+    }
+    // 手机上播放页推上来时，主页退到后面缩小一点，跟着往下拖的距离慢慢回来（canvas「手机端动效」第 5 条）。
+    val sheetDrag = remember { SheetDragState() }
+    // 从节目表点了回听的节目：播放页回到最顶上（节目表还盖着的时候就回去，滑走时看到的是舞台）。
+    val playerScrollToTop = remember { mutableIntStateOf(0) }
+    val behind = animateFloatAsState(
+        targetValue = if (nowPlayingState.isVisible) 1f else 0f,
+        animationSpec = if (nowPlayingState.isVisible) RadikoMotion.sheetOpen() else RadikoMotion.sheetClose(),
+        label = "home_behind",
+    )
+    val page = radikoPalette().page
+    val behindColor = if (page.luminance() < 0.5f) Color.Black else radikoPalette().ink
+
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize().then(if (touchMotion) Modifier.background(behindColor) else Modifier)) {
             // 横卡的栏数跟着宽度走（canvas「主页 · 横卡」）：≥1400 三栏，980–1399 两栏，手机一栏；驾驶模式卡片更大。
             val wide = maxWidth >= WideLayoutBreakpoint
             val columns = when {
@@ -161,7 +187,30 @@ fun HomeScreen(
             val sidePadding = if (wide) 32.dp else 16.dp
             var searchOpen by remember { mutableStateOf(false) }
             val showMobileSearch = !wide && !drivingModeEnabled && (searchOpen || stationState.searchQuery.isNotEmpty())
-            Column(modifier = Modifier.fillMaxSize()) {
+            val recede = touchMotion && !wide
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (recede) {
+                            Modifier.graphicsLayer {
+                                val progress = behind.value * (1f - (sheetDrag.offset / 700.dp.toPx()).coerceIn(0f, 1f))
+                                if (progress > 0f) {
+                                    val factor = 1f - 0.08f * progress
+                                    scaleX = factor
+                                    scaleY = factor
+                                    translationY = 6.dp.toPx() * progress
+                                    transformOrigin = TransformOrigin(0.5f, 0f)
+                                    shape = RoundedCornerShape(14.dp * progress)
+                                    clip = true
+                                }
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .then(if (touchMotion) Modifier.background(page) else Modifier),
+            ) {
                 if (showHeader) {
                     HomeHeader(
                         wide = wide,
@@ -270,24 +319,34 @@ fun HomeScreen(
                                     StationCard(
                                         station = station,
                                         isActive = isActive,
-                                        onClick = { playerViewModel.playStation(station.id) },
+                                        onClick = {
+                                            haptic()
+                                            playerViewModel.playStation(station.id)
+                                        },
                                         program = program,
-                                        isPlaying = playerState.isPlaying && isActive,
+                                        isPlaying = playerState.isPlaying && !playerState.isLoading && isActive,
                                         programState = programState,
                                         progress = program?.progressAt(clockNow) ?: 0f,
                                         endLabel = program?.let { strings.untilTime(it.endAt) },
                                         emphasized = drivingModeEnabled,
                                         areaLabel = areaLabel,
                                         wide = wide,
+                                        modifier = Modifier.staggeredEnter(enterIndex[station.id] ?: -1, enterStartedAt),
                                     )
                                 }
                             }
                         }
                     }
 
+                    // 刚按下还没查到节目时，播放条先用首页列表里这个台正在播的节目，不显示空的提示语。
+                    val barProgram = playerState.currentProgram
+                        ?: playerState.currentStation?.let { nowPrograms[it.id].programAt(clockNow) }
                     PlayerBar(
                         playerState = playerState,
-                        onTogglePlayback = playerViewModel::togglePlayback,
+                        onTogglePlayback = {
+                            haptic()
+                            playerViewModel.togglePlayback()
+                        },
                         onClick = {
                             playerState.currentStation?.let { station ->
                                 nowPlayingViewModel.show(station.id)
@@ -299,8 +358,9 @@ fun HomeScreen(
                             }
                         },
                         drivingModeEnabled = drivingModeEnabled,
-                        liveProgress = playerState.currentProgram?.progressAt(clockNow),
-                        untilLabel = playerState.currentProgram?.let { strings.untilTime(it.endAt) },
+                        liveProgress = barProgram?.progressAt(clockNow),
+                        untilLabel = barProgram?.let { strings.untilTime(it.endAt) },
+                        fallbackProgram = barProgram,
                         wide = wide,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
@@ -318,8 +378,10 @@ fun HomeScreen(
                     },
                     openProgram = { program ->
                         // 从节目表点了可回听的节目：回到播放页，整页变成回听，停在节目开头，不自动播放。
-                        nowPlayingViewModel.hideSchedule()
+                        // 先切成回听、回到顶部，再让节目表滑走，露出来的就是已经换好的韓紅花舞台。
                         playerViewModel.playTimefree(program, autoPlay = false)
+                        playerScrollToTop.intValue += 1
+                        nowPlayingViewModel.hideSchedule()
                     },
                     backToLive = playerViewModel::returnToLive,
                 )
@@ -330,7 +392,10 @@ fun HomeScreen(
                 playerState = playerState,
                 nowPlayingState = nowPlayingState,
                 onDismiss = { nowPlayingViewModel.hide() },
-                onTogglePlayback = playerViewModel::togglePlayback,
+                onTogglePlayback = {
+                    haptic()
+                    playerViewModel.togglePlayback()
+                },
                 onOpenSchedule = { nowPlayingViewModel.showSchedule() },
                 onSelectArea = { areaId ->
                     // 从详情页跳去某个地区浏览：清掉搜索词，让列表直接显示那个地区。
@@ -340,13 +405,16 @@ fun HomeScreen(
                 },
                 replayActions = replayActions,
                 onRequestProgramSongs = nowPlayingViewModel::loadProgramSongs,
+                dragState = sheetDrag,
+                scrollToTopRequest = playerScrollToTop.intValue,
             )
 
             // 完整节目表叠在播放页上面，从右边滑进来；返回时回到播放页。
             AnimatedVisibility(
                 visible = nowPlayingState.isVisible && nowPlayingState.isScheduleVisible,
-                enter = slideInHorizontally(initialOffsetX = { it }),
-                exit = slideOutHorizontally(targetOffsetX = { it }),
+                // 和播放页的「往左退」同一条曲线、同样 0.38 秒。
+                enter = slideInHorizontally(tween(durationMillis = 380, easing = RadikoMotion.EaseSlide)) { it },
+                exit = slideOutHorizontally(tween(durationMillis = 380, easing = RadikoMotion.EaseSlide)) { it },
             ) {
                 ScheduleScreen(
                     station = playerState.currentStation,

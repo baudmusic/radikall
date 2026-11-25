@@ -1,5 +1,15 @@
 package com.radiko.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import com.radiko.ui.components.LocalWindowChrome
 import com.radiko.ui.components.WindowControls
@@ -460,12 +470,24 @@ private fun DateStrip(
             itemsIndexed(days, key = { _, day -> day }) { index, day ->
                 val date = dayKeyDate(day)
                 val selected = day == selectedDayKey
-                val color = if (day < todayKey) palette.ink2 else palette.ink
+                // 悬停字 0.24 秒变韓紅花；选中时下面的红线 0.42 秒从中间长出来，换日时旧的那条同时收回去。
+                val tabInteraction = remember { MutableInteractionSource() }
+                val color = animatedHoverTint(
+                    interactionSource = tabInteraction,
+                    rest = if (day < todayKey) palette.ink2 else palette.ink,
+                    hover = if (selected) (if (day < todayKey) palette.ink2 else palette.ink) else palette.accent,
+                )
+                val underline by animateFloatAsState(
+                    targetValue = if (selected) 1f else 0f,
+                    animationSpec = RadikoMotion.slide(),
+                    label = "date_tab_underline",
+                )
                 Column(
                     modifier = Modifier
                         .width(52.dp)
                         .height(56.dp)
-                        .clickable(role = Role.Tab) { onSelectDay(index) }
+                        .hoverIfSupported(tabInteraction)
+                        .clickable(interactionSource = tabInteraction, indication = null, role = Role.Tab) { onSelectDay(index) }
                         .semantics { this.selected = selected },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -488,9 +510,9 @@ private fun DateStrip(
                     }
                     Box(
                         Modifier
-                            .fillMaxWidth()
+                            .fillMaxWidth(underline.coerceIn(0f, 1f))
                             .height(2.dp)
-                            .background(if (selected) palette.accent else Color.Transparent),
+                            .background(palette.accent.copy(alpha = underline.coerceIn(0f, 1f))),
                     )
                 }
             }
@@ -564,12 +586,29 @@ private fun ScheduleProgramRow(
     val subColor = if (status == ProgramStatus.NotReplayable) palette.ink3 else palette.ink2
     val onClick = programClick(status, program, onOpenReplay, onBack, onShowDetail = onToggle)
     val canExpand = status == ProgramStatus.Upcoming || (status == ProgramStatus.Replayable && onOpenReplay == null)
+    val rowInteraction = remember { MutableInteractionSource() }
+    val titleColor = animatedHoverTint(rowInteraction, rest = ink, hover = if (onClick != null) palette.accent else ink)
+    val playFrame = animatedFrame(rowInteraction, restColor = palette.lineStrong, hoverScale = 1.08f, pressScale = 0.94f)
+    val playTint = animatedHoverTint(rowInteraction, rest = palette.ink2, hover = palette.lineHover)
+    val chevronTurn by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = RadikoMotion.scale(),
+        label = "schedule_row_chevron",
+    )
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
+                .then(
+                    if (onClick != null) {
+                        Modifier
+                            .hoverIfSupported(rowInteraction)
+                            .clickable(interactionSource = rowInteraction, indication = null, role = Role.Button, onClick = onClick)
+                    } else {
+                        Modifier
+                    },
+                )
                 .semantics {
                     if (canExpand) stateDescription = if (expanded) strings.collapse else strings.readMore
                 },
@@ -589,7 +628,7 @@ private fun ScheduleProgramRow(
                         Text(
                             text = program.title,
                             style = playerTextStyle(15, if (onAir) FontWeight.SemiBold else FontWeight.Medium),
-                            color = ink,
+                            color = titleColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -614,11 +653,12 @@ private fun ScheduleProgramRow(
                     ProgramStatus.Replayable -> Box(
                         modifier = Modifier
                             .size(30.dp)
-                            .border(1.dp, palette.lineStrong, CircleShape)
+                            .scaled(playFrame.scale)
+                            .border(1.dp, playFrame.border, CircleShape)
                             .semantics { contentDescription = strings.replayAvailable },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(PlayerIcons.Play, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(12.dp))
+                        Icon(PlayerIcons.Play, contentDescription = null, tint = playTint, modifier = Modifier.size(12.dp))
                     }
                     ProgramStatus.NotReplayable -> Text(
                         text = strings.replayUnavailable,
@@ -627,10 +667,10 @@ private fun ScheduleProgramRow(
                         modifier = Modifier.padding(top = 3.dp),
                     )
                     ProgramStatus.Upcoming -> Icon(
-                        if (expanded) PlayerIcons.ChevronUp else PlayerIcons.ChevronDown,
+                        PlayerIcons.ChevronDown,
                         contentDescription = null,
                         tint = palette.ink2,
-                        modifier = Modifier.padding(top = 2.dp).size(18.dp),
+                        modifier = Modifier.padding(top = 2.dp).size(18.dp).rotate(chevronTurn),
                     )
                     ProgramStatus.OnAir -> Unit
                 }
@@ -645,7 +685,11 @@ private fun ScheduleProgramRow(
                 )
             }
         }
-        if (expanded && canExpand) {
+        AnimatedVisibility(
+            visible = expanded && canExpand,
+            enter = expandVertically(animationSpec = tween(durationMillis = 320, easing = RadikoMotion.Ease)) + fadeIn(tween(durationMillis = 240)),
+            exit = shrinkVertically(animationSpec = tween(durationMillis = 320, easing = RadikoMotion.Ease)) + fadeOut(tween(durationMillis = 160)),
+        ) {
             ProgramDetailBody(
                 program = program,
                 status = status,
@@ -763,7 +807,14 @@ private fun WeekSchedule(
                         )
                     }
                 }
-                selected?.let { program ->
+                AnimatedContent(
+                    targetState = selected,
+                    transitionSpec = { fadeIn(tween(durationMillis = 240)) togetherWith fadeOut(tween(durationMillis = 160)) },
+                    contentKey = { it?.let { program -> "${program.stationId}:${program.startAt}" } },
+                    label = "schedule_detail_pane",
+                ) { shownProgram ->
+                    val program = shownProgram ?: return@AnimatedContent
+                    val closeInteraction = remember { MutableInteractionSource() }
                     Column(
                         modifier = Modifier
                             .width(DetailPaneWidth)
@@ -776,12 +827,17 @@ private fun WeekSchedule(
                             Box(
                                 modifier = Modifier
                                     .size(32.dp)
-                                    .clip(CircleShape)
-                                    .clickable(role = Role.Button) { selected = null }
+                                    .hoverIfSupported(closeInteraction)
+                                    .clickable(interactionSource = closeInteraction, indication = null, role = Role.Button) { selected = null }
                                     .semantics { contentDescription = strings.closeDetail },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Icon(PlayerIcons.Close, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    PlayerIcons.Close,
+                                    contentDescription = null,
+                                    tint = animatedHoverTint(closeInteraction, rest = palette.ink2),
+                                    modifier = Modifier.size(16.dp),
+                                )
                             }
                         }
                         ProgramDetailBody(
@@ -827,18 +883,22 @@ private fun WeekPager(
 
 @Composable
 private fun PagerButton(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    val palette = radikoPalette()
+    val interactionSource = remember { MutableInteractionSource() }
+    val tint = animatedHoverTint(interactionSource, rest = palette.ink, hover = if (enabled) palette.accent else palette.ink)
     Box(
         modifier = Modifier
             .size(40.dp)
-            .clip(CircleShape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .scaled(animatedPressScale(interactionSource, hoverScale = 1f, pressScale = 0.9f, enabled = enabled))
+            .hoverIfSupported(interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             icon,
             contentDescription = null,
-            tint = radikoPalette().ink.copy(alpha = if (enabled) 1f else 0.35f),
+            tint = tint.copy(alpha = if (enabled) 1f else 0.35f),
             modifier = Modifier.size(18.dp),
         )
     }

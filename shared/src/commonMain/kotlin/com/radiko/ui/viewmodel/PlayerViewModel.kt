@@ -126,7 +126,7 @@ class PlayerViewModel internal constructor(
 
     /**
      * 现在想放的东西：直播哪个台，或者回听哪档节目（位置在 [PlayerState.mode] 里）。停止、暂停后为 null。
-     * 换台时 [PlayerState.currentStation] 要等新台开播成功才更新，重连得用这个。
+     * [PlayerState.currentStation] 一按下就换成新台（界面即按即有），重连也用这个。
      */
     private var activeTarget: PlaybackTarget? = null
 
@@ -145,7 +145,10 @@ class PlayerViewModel internal constructor(
     init {
         scope.launch {
             radioPlayer.isPlaying.collect { isPlaying ->
-                _state.update { it.copy(isPlaying = isPlaying) }
+                // 转圈一直转到真的出声为止：会话交给播放器以后它还要缓冲，中间不能先变回三角。
+                _state.update {
+                    it.copy(isPlaying = isPlaying, isLoading = if (isPlaying && playerHasSession) false else it.isLoading)
+                }
             }
         }
         scope.launch {
@@ -481,15 +484,18 @@ class PlayerViewModel internal constructor(
             programRefreshJob?.cancel()
             programRefreshJob = null
         }
+        // 即按即有：选中的台和转圈马上出现，不等认证、取流和查节目（那些要好几秒）。
+        // 换了台，上一个台的节目先清掉；界面在拿到新节目前用首页列表里的节目顶着。
+        _state.update {
+            it.copy(
+                currentStation = station,
+                currentProgram = if (it.currentStation?.id == station.id) it.currentProgram else null,
+                isLoading = true,
+                pendingMobileDataStationId = null,
+                error = null,
+            )
+        }
         activePlayJob = scope.launch {
-            _state.update {
-                it.copy(
-                    isLoading = true,
-                    pendingMobileDataStationId = null,
-                    error = null,
-                )
-            }
-
             runCatching {
                 val authSession = sessions.authSession(
                     station = station,
@@ -548,7 +554,8 @@ class PlayerViewModel internal constructor(
                         currentStation = station,
                         currentProgram = program,
                         playbackAreaId = areaId,
-                        isLoading = false,
+                        // 播放器还在缓冲就接着转圈，出声时（isPlaying 变 true）再停。
+                        isLoading = !radioPlayer.isPlaying.value,
                         error = null,
                     )
                 }

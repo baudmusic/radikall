@@ -23,6 +23,7 @@ fun RadikallAppRoot(
     val settingsRepository = remember { RadikoAppGraph.settingsRepository }
     val settingsState by settingsRepository.state.collectAsState()
 
+    InstallImageLoader()
     LaunchedEffect(Unit) {
         RadikoAppGraph.playerViewModel.restorePlaybackIfNeeded()
     }

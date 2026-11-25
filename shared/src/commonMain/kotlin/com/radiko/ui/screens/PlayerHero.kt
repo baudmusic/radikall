@@ -1,5 +1,14 @@
 package com.radiko.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import com.radiko.ui.components.LocalWindowChrome
 import com.radiko.ui.components.WindowControls
@@ -79,6 +88,25 @@ internal data class HeroColors(
     /** 画在彩色舞台上（而不是页面底色上）。 */
     val onStage: Boolean,
 )
+
+/** 直播 ↔ 回听时舞台的颜色 0.32 秒渐变，不一下子从瑠璃跳成韓紅花。 */
+@Composable
+internal fun HeroColors.animated(): HeroColors {
+    val spec = tween<Color>(durationMillis = 320, easing = RadikoMotion.Ease)
+    @Composable
+    fun fade(color: Color, label: String): Color = animateColorAsState(color, spec, label = label).value
+    return copy(
+        background = fade(background, "hero_background"),
+        ink = fade(ink, "hero_ink"),
+        ink2 = fade(ink2, "hero_ink2"),
+        panel = fade(panel, "hero_panel"),
+        border = fade(border, "hero_border"),
+        trackAvailable = fade(trackAvailable, "hero_track_available"),
+        trackUnavailable = fade(trackUnavailable, "hero_track_unavailable"),
+        playBackground = fade(playBackground, "hero_play_background"),
+        playContent = fade(playContent, "hero_play_content"),
+    )
+}
 
 internal fun RadikoPalette.heroColors(replay: Boolean, followPageColor: Boolean): HeroColors = when {
     replay -> replayStage().let { stagePalette ->
@@ -362,16 +390,27 @@ internal fun RecentSongStrip(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SongArtwork(imageUrl = song.imageUrl, size = artworkSize, placeholder = colors.panel, corner = if (wide) 7 else 6)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(song.title, style = playerTextStyle(15, FontWeight.SemiBold), color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                text = subtitle ?: "${song.artist} · ${strings.songAiredAt(calendarClock(song.startCompact))}",
-                style = playerTextStyle(13),
-                color = colors.ink2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        // 换歌时整条 0.24 秒淡入淡出，不是一下子跳成新的。
+        AnimatedContent(
+            targetState = song,
+            transitionSpec = { fadeIn(tween(durationMillis = 240)) togetherWith fadeOut(tween(durationMillis = 240)) },
+            contentKey = { "${it.startCompact}:${it.title}" },
+            modifier = Modifier.weight(1f),
+            label = "recent_song",
+        ) { shown ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SongArtwork(imageUrl = shown.imageUrl, size = artworkSize, placeholder = colors.panel, corner = if (wide) 7 else 6)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(shown.title, style = playerTextStyle(15, FontWeight.SemiBold), color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = subtitle ?: "${shown.artist} · ${strings.songAiredAt(calendarClock(shown.startCompact))}",
+                        style = playerTextStyle(13),
+                        color = colors.ink2,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
         }
         Icon(
             PlayerIcons.MusicNote,
@@ -418,7 +457,14 @@ internal fun HeroBody(
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         ProgramCover(imageUrl = model.imageUrl, station = station, panelColor = colors.panel)
-        ProgramHeading(model = model, colors = colors, wide = wide, modifier = Modifier.padding(top = if (wide) 18.dp else 16.dp))
+        ProgramHeading(
+            model = model,
+            colors = colors,
+            wide = wide,
+            modifier = Modifier
+                .padding(top = if (wide) 18.dp else 16.dp)
+                .fadeInOnChange(model.title to model.performer),
+        )
         ProgressScrubber(
             progress = model.progress,
             onSeek = onSeek,
@@ -441,14 +487,27 @@ internal fun HeroBody(
             colors = colors,
             modifier = Modifier.padding(top = 10.dp),
         )
-        model.recentSong?.let { song ->
-            RecentSongStrip(
-                song = song,
-                colors = colors,
-                wide = wide,
-                subtitle = model.recentSongSubtitle,
-                modifier = Modifier.padding(top = if (wide) 18.dp else 16.dp),
-            )
+        // 歌单取到以后这一条展开淡入；收起时用最后那首把动画放完。
+        var lastSong by remember { mutableStateOf(model.recentSong) }
+        var lastSubtitle by remember { mutableStateOf(model.recentSongSubtitle) }
+        if (model.recentSong != null) {
+            lastSong = model.recentSong
+            lastSubtitle = model.recentSongSubtitle
+        }
+        AnimatedVisibility(
+            visible = model.recentSong != null,
+            enter = expandVertically(tween(durationMillis = 320, easing = RadikoMotion.Ease)) + fadeIn(tween(durationMillis = 320, delayMillis = 60)),
+            exit = shrinkVertically(tween(durationMillis = 280, easing = RadikoMotion.Ease)) + fadeOut(tween(durationMillis = 160)),
+        ) {
+            lastSong?.let { song ->
+                RecentSongStrip(
+                    song = song,
+                    colors = colors,
+                    wide = wide,
+                    subtitle = lastSubtitle,
+                    modifier = Modifier.padding(top = if (wide) 18.dp else 16.dp),
+                )
+            }
         }
     }
 }

@@ -1,11 +1,18 @@
 package com.radiko.ui.screens
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,12 +21,16 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,10 +43,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -59,11 +72,13 @@ private fun TextStyle.scaled(factor: Float): TextStyle =
 enum class StationProgramState { READY, LOADING, UNAVAILABLE }
 
 /**
- * 横卡（canvas「主页 · 横卡」）：墨色细框圆角卡，左边 16:9 节目图，右边从上到下是
- * 「台名（地区标签跟在后面）…… 结束时间」、节目名（最多两行）、主持人；卡片底边就是节目进度
- * （瑠璃，正在收听的那张是韓紅花）。图上不再压白牌台标——台名写在右边第一行；没有节目图时框里放台标。
+ * 电台卡片：墨色细框圆角卡，卡片底边就是节目进度（瑠璃，正在收听的那张是韓紅花）。
  * 悬停细框渐变成瑠璃、卡片放大到 102%；按下缩回（见 [animatedFrame]）。正在收听：韓紅花双线框。
- * [wide]：桌面宽屏（节目图 160×90），否则手机和窄窗口（112×63）。Web 端 webApp/src/StationCard.tsx 是同一套设计。
+ * - [wide]（桌面宽屏，canvas「方案 A」）：左边 16:9 节目图（160×90）；中间「台名（地区标签）…… 结束时间」、
+ *   节目名两行、主持人；最右边一栏台标，一眼扫过去好找台。
+ * - 否则（手机和窄窗口，最早那一版）：左边上面是封面、下面一条白底台标（96×86）；
+ *   右边台名、节目名两行、「结束时间 · 主持人」。
+ * Web 端 webApp/src/StationCard.tsx 是同一套设计。
  */
 @Composable
 fun StationCard(
@@ -94,14 +109,21 @@ fun StationCard(
         selectedColor = if (isActive) palette.accent else null,
     )
     val scale = if (emphasized) 1.2f else 1f
-    val mediaWidth = (if (wide) 160.dp else 112.dp) * (if (emphasized) 1.28f else 1f)
-    val padding = if (wide) 12.dp else 10.dp
+    // 桌面卡片右边留 14、底边留 15（进度线 3dp）；手机卡片紧一点。
+    val padding = if (wide) {
+        PaddingValues(start = 12.dp, top = 12.dp, end = 14.dp, bottom = 15.dp)
+    } else {
+        PaddingValues(start = 10.dp, top = 10.dp, end = 12.dp, bottom = 12.dp)
+    }
+    val sideLogoWidth = 88.dp * scale
 
     val performer = if (emphasized) null else program?.performer?.takeIf { it.isNotBlank() }
     // 没有节目数据时台名本身就是标题，不再重复放眉标；台号和地区标签放到下面一行。
     val unavailable = programState == StationProgramState.UNAVAILABLE
+    // 手机：第三行是「结束时间 · 主持人」；桌面：结束时间在第一行右边，第三行只有主持人。
     val meta = when {
-        program != null -> performer
+        program != null && wide -> performer
+        program != null -> listOfNotNull(endLabel, performer).joinToString(" · ").ifEmpty { null }
         unavailable -> station.id
         else -> null
     }
@@ -124,11 +146,20 @@ fun StationCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = padding, top = padding, end = padding + 2.dp, bottom = padding + 3.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.Top,
+                .padding(padding),
+            horizontalArrangement = Arrangement.spacedBy(if (wide) 14.dp else 12.dp),
+            verticalAlignment = if (wide) Alignment.Top else Alignment.CenterVertically,
         ) {
-            StationMedia(station = station, coverUrl = program?.imageUrl, width = mediaWidth, scale = scale)
+            if (wide) {
+                WideMedia(
+                    station = station,
+                    coverUrl = program?.imageUrl,
+                    width = 160.dp * (if (emphasized) 1.25f else 1f),
+                    scale = scale,
+                )
+            } else {
+                CompactMedia(station = station, coverUrl = program?.imageUrl, scale = scale)
+            }
 
             Column(modifier = Modifier.weight(1f)) {
                 if (!unavailable) {
@@ -137,7 +168,20 @@ fun StationCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         val eyebrowColor = if (isActive) palette.accent else radikoSecondaryTextColor()
-                        if (isActive) {
+                        // 手机上选中时音柱从底部弹出来，台名跟着让出位置（canvas「手机端动效」第 3 条）。
+                        // 没选中、也没在收起动画里的卡片什么都不建，列表滚动时不多花功夫。
+                        val eqState = remember { MutableTransitionState(isActive) }
+                        eqState.targetState = isActive
+                        if (touchMotion && (eqState.currentState || eqState.targetState)) {
+                            AnimatedVisibility(
+                                visibleState = eqState,
+                                enter = expandHorizontally(RadikoMotion.pop(), expandFrom = Alignment.Start) +
+                                    scaleIn(RadikoMotion.pop(), initialScale = 0f, transformOrigin = TransformOrigin(0.5f, 1f)),
+                                exit = shrinkHorizontally(tween(240, easing = RadikoMotion.Ease)) + fadeOut(tween(240, easing = RadikoMotion.Ease)),
+                            ) {
+                                EqualizerIcon(playing = isPlaying, color = eyebrowColor)
+                            }
+                        } else if (!touchMotion && isActive) {
                             EqualizerIcon(playing = isPlaying, color = eyebrowColor)
                         }
                         Text(
@@ -147,49 +191,76 @@ fun StationCard(
                             color = eyebrowColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
+                            modifier = if (wide) Modifier.weight(1f) else Modifier.weight(1f, fill = false),
                         )
                         if (areaLabel != null) {
                             AreaTag(text = areaLabel)
                         }
-                        if (program != null && endLabel != null) {
+                        if (wide && program != null && endLabel != null) {
                             Text(text = endLabel, style = metaStyle, color = eyebrowColor, maxLines = 1)
                         }
                     }
                 }
-                if (programState == StationProgramState.LOADING) {
-                    LoadingLines()
-                } else {
-                    Text(
-                        text = program?.title ?: station.name,
-                        style = titleStyle,
-                        fontWeight = FontWeight.SemiBold,
-                        color = radikoPrimaryTextColor(),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(top = 5.dp),
-                    )
-                }
-                if (meta != null || (unavailable && areaLabel != null)) {
-                    Row(
-                        modifier = Modifier.padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (unavailable && areaLabel != null) {
-                            AreaTag(text = areaLabel)
-                        }
-                        if (meta != null) {
-                            Text(
-                                text = meta,
-                                style = metaStyle,
-                                color = radikoSecondaryTextColor(),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                // 节目信息加载出来、或者换了一档节目时，这一块淡入（不再「啪」地冒出来）。
+                Column(
+                    modifier = Modifier
+                        .fadeInOnChange(if (programState == StationProgramState.LOADING) null else program?.title ?: station.id)
+                        .animateContentSize(animationSpec = tween(durationMillis = 320, easing = RadikoMotion.Ease)),
+                ) {
+                    if (programState == StationProgramState.LOADING) {
+                        LoadingLines()
+                    } else {
+                        Text(
+                            text = program?.title ?: station.name,
+                            style = titleStyle,
+                            fontWeight = FontWeight.SemiBold,
+                            color = radikoPrimaryTextColor(),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = if (wide) 5.dp else 4.dp),
+                        )
+                    }
+                    if (meta != null || (unavailable && areaLabel != null)) {
+                        Row(
+                            modifier = Modifier.padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (unavailable && areaLabel != null) {
+                                AreaTag(text = areaLabel)
+                            }
+                            if (meta != null) {
+                                Text(
+                                    text = meta,
+                                    style = metaStyle,
+                                    color = radikoSecondaryTextColor(),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
+            }
+            if (wide) {
+                Spacer(modifier = Modifier.width(sideLogoWidth + 2.dp))
+            }
+        }
+
+        if (wide) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .padding(top = 12.dp, end = 14.dp, bottom = 15.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                SideLogo(
+                    station = station,
+                    scale = scale,
+                    modifier = Modifier
+                        .width(sideLogoWidth)
+                        .fillMaxHeight(),
+                )
             }
         }
 
@@ -212,9 +283,9 @@ fun StationCard(
     }
 }
 
-/** 16:9 的节目图；没有节目图时同样大小的框里放台标（台标按白底设计，深色模式下也是胡粉底板）。 */
+/** 桌面：16:9 的节目图；没有节目图时同样大小的框里放台标（台标按白底设计，深色模式下也是胡粉底板）。 */
 @Composable
-private fun StationMedia(
+private fun WideMedia(
     station: Station,
     coverUrl: String?,
     width: Dp,
@@ -243,6 +314,79 @@ private fun StationMedia(
             )
         } else {
             CroppedStationLogo(station = station, size = LogoSize.Solo.scaled(scale))
+        }
+    }
+}
+
+/**
+ * 手机：96×86 的媒体块，上面 16:10 封面，下面一条白底台标签条；没有封面时整块放台标。
+ * 台标按白底设计，深色模式下也是胡粉底板。
+ */
+@Composable
+private fun CompactMedia(
+    station: Station,
+    coverUrl: String?,
+    scale: Float,
+) {
+    val palette = radikoPalette()
+    var failedCoverUrl by remember { mutableStateOf<String?>(null) }
+    val shownCover = coverUrl?.takeIf { it.isNotBlank() && it != failedCoverUrl }
+    val width = 96.dp * scale
+    val mediaShape = RoundedCornerShape(10.dp)
+
+    Column(
+        modifier = Modifier
+            .size(width = width, height = width * 86f / 96f)
+            .clip(mediaShape)
+            .background(palette.plate, mediaShape)
+            .border(width = 1.dp, color = palette.line, shape = mediaShape),
+    ) {
+        if (shownCover != null) {
+            AsyncImage(
+                model = shownCover,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                onError = { failedCoverUrl = shownCover },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(width * 0.625f),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                CroppedStationLogo(station = station, size = LogoSize.Strip.scaled(scale))
+            }
+        } else {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CroppedStationLogo(station = station, size = LogoSize.Solo.scaled(scale))
+            }
+        }
+    }
+}
+
+/** 桌面卡片最右边的台标栏：左边一根细线和文字隔开；台标放在胡粉小底板上（浅色下和页面同色，深色下是白底）。 */
+@Composable
+private fun SideLogo(
+    station: Station,
+    scale: Float,
+    modifier: Modifier = Modifier,
+) {
+    val palette = radikoPalette()
+    Box(
+        modifier = modifier.drawBehind {
+            drawRect(color = palette.line, size = Size(1.dp.toPx(), size.height))
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .background(palette.plate, RoundedCornerShape(5.dp))
+                .padding(horizontal = 5.dp, vertical = 3.dp),
+        ) {
+            CroppedStationLogo(station = station, size = LogoSize.Side.scaled(scale))
         }
     }
 }

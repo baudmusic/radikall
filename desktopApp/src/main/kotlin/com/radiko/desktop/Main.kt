@@ -1,5 +1,6 @@
 package com.radiko.desktop
 
+import com.radiko.ui.app.InstallImageLoader
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -184,6 +185,7 @@ fun main() = application {
             )
         }
 
+        InstallImageLoader()
         RadikoTheme(themeMode = settingsState.themeMode) {
             ProvideAppLocalization(language = settingsState.language) {
                 CompositionLocalProvider(LocalWindowChrome provides windowChrome) {

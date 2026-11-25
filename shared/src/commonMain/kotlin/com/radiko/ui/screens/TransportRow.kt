@@ -1,5 +1,7 @@
 package com.radiko.ui.screens
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,24 +54,36 @@ internal fun TransportRow(
             isPlaying -> strings.stop
             else -> strings.play
         }
+        // 播放键：悬停放大到 106%，按下缩到 94%（canvas「动效」）。
+        val playInteraction = remember { MutableInteractionSource() }
+        val playScale = animatedPressScale(playInteraction, hoverScale = 1.06f, pressScale = 0.94f, enabled = !isLoading)
         Box(
             modifier = Modifier
                 .size(64.dp)
+                .scaled(playScale)
                 .clip(CircleShape)
                 .background(colors.playBackground)
-                .clickable(enabled = !isLoading, role = Role.Button, onClick = onTogglePlayback)
+                .hoverIfSupported(playInteraction)
+                .clickable(interactionSource = playInteraction, indication = null, enabled = !isLoading, role = Role.Button, onClick = onTogglePlayback)
                 .semantics { contentDescription = playLabel },
             contentAlignment = Alignment.Center,
         ) {
-            when {
-                isLoading -> CircularProgressIndicator(
+            if (isLoading) {
+                CircularProgressIndicator(
                     color = colors.playContent,
                     strokeWidth = 2.dp,
                     modifier = Modifier.size(22.dp),
                 )
-                isPlaying && replay -> Icon(PlayerIcons.Pause, contentDescription = null, tint = colors.playContent, modifier = Modifier.size(22.dp))
-                isPlaying -> Icon(PlayerIcons.Stop, contentDescription = null, tint = colors.playContent, modifier = Modifier.size(20.dp))
-                else -> Icon(PlayerIcons.Play, contentDescription = null, tint = colors.playContent, modifier = Modifier.size(24.dp))
+            } else {
+                // 手机上播放 / 停止 / 暂停图标交叉缩放淡入。
+                GlyphSwap(icon = if (isPlaying) (if (replay) PlayerIcons.Pause else PlayerIcons.Stop) else PlayerIcons.Play) { icon ->
+                    val iconSize = when (icon) {
+                        PlayerIcons.Pause -> 22.dp
+                        PlayerIcons.Stop -> 20.dp
+                        else -> 24.dp
+                    }
+                    Icon(icon, contentDescription = null, tint = colors.playContent, modifier = Modifier.size(iconSize))
+                }
             }
         }
 
@@ -85,11 +99,20 @@ private fun SkipButton(
     onClick: (() -> Unit)?,
     colors: HeroColors,
 ) {
+    // 前进后退：悬停放大到 110%，按下缩到 90%（手机上 88%，松手弹回，有轻触感）；置灰时不动。
+    val interactionSource = remember { MutableInteractionSource() }
+    val haptic = rememberTouchHaptic()
+    val scale = animatedPressScale(interactionSource, hoverScale = 1.1f, pressScale = 0.9f, enabled = onClick != null)
     Box(
         modifier = Modifier
             .size(48.dp)
+            .scaled(scale)
             .clip(CircleShape)
-            .clickable(enabled = onClick != null, role = Role.Button) { onClick?.invoke() }
+            .hoverIfSupported(interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, enabled = onClick != null, role = Role.Button) {
+                haptic()
+                onClick?.invoke()
+            }
             .semantics {
                 contentDescription = label
                 if (onClick == null) disabled()
