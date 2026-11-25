@@ -17,8 +17,10 @@ import { useMediaSession } from "./mediaSession";
 import { playerCopy } from "./nowPlaying/copy";
 import { ChevronIcon, ExternalIcon } from "./nowPlaying/icons";
 import { NowPlayingPage } from "./nowPlaying/NowPlayingPage";
+import { useSheetDrag } from "./nowPlaying/useSheetDrag";
 import { SchedulePage } from "./schedule/SchedulePage";
 import { StationCard } from "./StationCard";
+import { haptic, installImageFade, installTouchPress } from "./touchMotion";
 import { StationSection } from "./StationSection";
 import {
   ALL_AREAS_ID,
@@ -88,7 +90,7 @@ const DEFAULT_PLAYBACK_STATE: PlaybackState = {
 
 const DETAILS_REFRESH_MS = 60_000;
 const EMPTY_PROGRAMS: ProgramEntry[] = [];
-const OVERLAY_ANIMATION_MS = 280;
+const OVERLAY_ANIMATION_MS = 400;
 const SWIPE_TRIGGER_PX = 72;
 const HOME_SWIPE_EDGE_ZONE_PX = 180;
 
@@ -107,8 +109,8 @@ export default function App() {
   const replayRef = useRef<PlaybackState["replay"]>(null);
   const replayEndedRef = useRef<() => void>(() => undefined);
   const nowPlayingPanelRef = useRef<HTMLElement | null>(null);
+  const appShellRef = useRef<HTMLDivElement | null>(null);
   const homeSwipeRef = useRef<SwipeGestureState | null>(null);
-  const nowPlayingSwipeRef = useRef<SwipeGestureState | null>(null);
 
   const [bootstrap, setBootstrap] = useState<BootstrapResponse | null>(null);
   const [settings, setSettings] = useState<WebSettings | null>(null);
@@ -127,7 +129,6 @@ export default function App() {
   const [cacheClearMessage, setCacheClearMessage] = useState<string | null>(null);
   const [installPromptEvent, setInstallPromptEvent] = useState<DeferredInstallPromptEvent | null>(null);
   const [installGuideDismissed, setInstallGuideDismissed] = useState(false);
-  const [sheetDragOffset, setSheetDragOffset] = useState(0);
 
   const deferredSearch = useDeferredValue(searchInput);
   const language = settings?.language ?? "en";
@@ -329,10 +330,17 @@ export default function App() {
 
   useEffect(() => {
     if (overlay !== "now-playing") {
-      setSheetDragOffset(0);
       setScheduleOpen(false);
     }
   }, [overlay]);
+
+  // 手机端触摸动效：按下延迟、滑动取消、快速轻点补一次回弹（touchMotion.ts）。
+  useEffect(() => installTouchPress(), []);
+  // 图片下载好再淡入，不突然冒出来。
+  useEffect(() => installImageFade(), []);
+
+  // 播放页往下拖收起（手机和平板的触摸、桌面的鼠标都可以）。
+  useSheetDrag(nowPlayingPanelRef, appShellRef, overlay === "now-playing" && overlayStage !== "closing", () => hideOverlay());
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -451,7 +459,6 @@ export default function App() {
   }, [detailRequestStation?.id]);
 
   function showSettings(): void {
-    setSheetDragOffset(0);
     startTransition(() => openOverlay("settings"));
   }
 
@@ -459,14 +466,12 @@ export default function App() {
     if (detailStation == null) {
       return;
     }
-    setSheetDragOffset(0);
+    // 手机上播放页像卡片一样推上来，主页退到后面缩小一点：以当前屏幕的顶边为中心缩，顶边露出圆角。
+    appShellRef.current?.style.setProperty("--behind-y", `${window.scrollY}px`);
     startTransition(() => openOverlay("now-playing"));
   }
 
-  function hideOverlay(preserveSheetOffset = false): void {
-    if (!preserveSheetOffset) {
-      setSheetDragOffset(0);
-    }
+  function hideOverlay(): void {
     closeOverlay();
   }
 
@@ -513,57 +518,6 @@ export default function App() {
     if (homeSwipeRef.current?.pointerId === event.pointerId) {
       homeSwipeRef.current = null;
     }
-  }
-
-  function handleNowPlayingPointerDown(event: ReactPointerEvent<HTMLElement>): void {
-    if (overlay !== "now-playing") {
-      nowPlayingSwipeRef.current = null;
-      return;
-    }
-
-    const panel = nowPlayingPanelRef.current;
-    nowPlayingSwipeRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      triggered: false,
-      armedAtTop: (panel?.scrollTop ?? 0) <= 0,
-    };
-  }
-
-  function handleNowPlayingPointerMove(event: ReactPointerEvent<HTMLElement>): void {
-    const gesture = nowPlayingSwipeRef.current;
-    const panel = nowPlayingPanelRef.current;
-    if (gesture == null || panel == null || gesture.pointerId !== event.pointerId || overlay !== "now-playing") {
-      return;
-    }
-
-    const deltaX = event.clientX - gesture.startX;
-    const deltaY = event.clientY - gesture.startY;
-
-    if (!gesture.armedAtTop) {
-      gesture.armedAtTop = panel.scrollTop <= 0;
-    }
-    if (!gesture.armedAtTop || !isSwipeVertical(deltaX, deltaY) || deltaY <= 0) {
-      return;
-    }
-
-    const nextOffset = Math.min(deltaY * 0.92, window.innerHeight * 0.72);
-    setSheetDragOffset(nextOffset);
-  }
-
-  function handleNowPlayingPointerEnd(event: ReactPointerEvent<HTMLElement>): void {
-    const gesture = nowPlayingSwipeRef.current;
-    if (gesture == null || gesture.pointerId !== event.pointerId) {
-      return;
-    }
-
-    nowPlayingSwipeRef.current = null;
-    if (sheetDragOffset >= SWIPE_TRIGGER_PX) {
-      hideOverlay(true);
-      return;
-    }
-    setSheetDragOffset(0);
   }
 
   // 认证地区必须覆盖该电台才能放流：优先用正在浏览的地区，其次沿用上次播放成功的地区，
@@ -880,6 +834,7 @@ export default function App() {
 
   function togglePlaybackFromBar(): void {
     if (playback.currentStation != null) {
+      haptic();
       togglePlayback(playback.currentStation);
     }
   }
@@ -987,9 +942,20 @@ export default function App() {
     );
   }
 
+  // 播放页打开时主页退到后面（只在手机的触摸布局里有样式）：opening 先按关着摆好，下一帧变成 open 开始过渡。
+  const sheetState = overlay === "now-playing" ? (overlayStage === "open" ? "open" : "closed") : undefined;
+  // 首页卡片按顺序编号，换地区时前 8 张依次淡入（只在触摸设备上有动画）。
+  let enterIndex = 0;
+
   return (
-    <div className={`app-shell ${settings?.drivingModeEnabled ? "driving" : ""}`}>
+    <div
+      ref={appShellRef}
+      className={`app-shell ${settings?.drivingModeEnabled ? "driving" : ""}`}
+      data-sheet={sheetState}
+    >
       <audio ref={audioRef} preload="metadata" />
+
+      <div className="home-layer">
 
       {/* 顶栏只有一行（canvas「顶栏 · 每个页面只有一行」）：标志、细竖线、地区；右边搜索和设置。 */}
       <header className="home-header">
@@ -1086,6 +1052,7 @@ export default function App() {
       ) : null}
 
       <main
+        key={selectedAreaId}
         className="station-stage"
         onPointerDown={handleHomePointerDown}
         onPointerMove={handleHomePointerMove}
@@ -1124,23 +1091,31 @@ export default function App() {
                       : null
                   }
                   emphasized={drivingMode}
-                  onSelect={() => void startPlayback(station)}
+                  layout={wideLayout ? "wide" : "compact"}
+                  enterIndex={enterIndex++}
+                  onSelect={() => {
+                    haptic();
+                    void startPlayback(station);
+                  }}
                 />
               );
             })}
           </StationSection>
         ))}
       </main>
+      </div>
 
       {/* 底部播放条：悬浮的圆角小卡（canvas「主页 · 横卡」），直播瑠璃、回听韓紅花；底边是进度。 */}
       <footer className="player-dock">
-        <div className={`player-bar ${playback.replay != null ? "replay" : ""}`}>
+        <div className={`player-bar ${playback.replay != null ? "replay" : ""}`} data-press="bar">
           <button
             type="button"
             className="player-bar-main"
             disabled={detailStation == null}
             onClick={showNowPlaying}
           >
+            {/* 换台时整块换成新的内容，从下面滑进来（手机上）。 */}
+            <span className="player-bar-swap" key={playback.currentStation?.id ?? "idle"}>
             {playback.currentStation != null && barProgram?.imageUrl ? (
               <img className="player-bar-art" src={barProgram.imageUrl} alt="" referrerPolicy="no-referrer" />
             ) : null}
@@ -1155,6 +1130,7 @@ export default function App() {
                 {playback.replay != null ? playback.replay.program.title : playerProgramTitle}
               </span>
             </span>
+            </span>
           </button>
           {playback.currentStation != null && playback.replay == null && playingSlot != null ? (
             <span className="player-bar-time tnum">{formatUntil(language, playingSlot.endAt)}</span>
@@ -1162,6 +1138,7 @@ export default function App() {
           <button
             type="button"
             className="player-bar-action"
+            data-press="round"
             aria-label={playback.isLoading
               ? t(language, "loading")
               : playback.isPlaying
@@ -1172,10 +1149,11 @@ export default function App() {
           >
             {playback.isLoading ? (
               <span className="player-bar-spinner" aria-hidden="true" />
-            ) : playback.isPlaying ? (
-              playback.replay != null ? <PauseGlyph /> : <StopGlyph />
             ) : (
-              <PlayGlyph />
+              // 播放和停止图标交叉缩放淡入（手机上）。
+              <span className="glyph-swap" key={playback.isPlaying ? (playback.replay != null ? "pause" : "stop") : "play"}>
+                {playback.isPlaying ? (playback.replay != null ? <PauseGlyph /> : <StopGlyph />) : <PlayGlyph />}
+              </span>
             )}
           </button>
           {barProgress != null ? (
@@ -1325,17 +1303,12 @@ export default function App() {
           className="overlay-shell"
           data-overlay-view="now-playing"
           data-overlay-stage={overlayStage}
-          data-sheet-dragging={sheetDragOffset > 0 ? "true" : "false"}
+          data-schedule={scheduleLayer.isMounted ? scheduleLayer.stage : undefined}
         >
           <div className="overlay-backdrop" onClick={() => hideOverlay()} />
           <section
             ref={nowPlayingPanelRef}
             className="overlay-panel now-playing-panel"
-            style={{ "--sheet-drag-offset": `${sheetDragOffset}px` } as CSSProperties}
-            onPointerDown={handleNowPlayingPointerDown}
-            onPointerMove={handleNowPlayingPointerMove}
-            onPointerUp={handleNowPlayingPointerEnd}
-            onPointerCancel={handleNowPlayingPointerEnd}
           >
             <NowPlayingPage
               language={language}
@@ -1354,6 +1327,7 @@ export default function App() {
               onClose={() => hideOverlay()}
               onTogglePlay={() => {
                 if (detailStation != null) {
+                  haptic();
                   togglePlayback(detailStation);
                 }
               }}
@@ -1554,7 +1528,18 @@ function Segmented({
         />
       ) : null}
       {options.map((option) => (
-        <button key={option.label} type="button" role="radio" aria-checked={option.selected} onClick={option.onSelect}>
+        <button
+          key={option.label}
+          type="button"
+          role="radio"
+          aria-checked={option.selected}
+          onClick={() => {
+            if (!option.selected) {
+              haptic();
+            }
+            option.onSelect();
+          }}
+        >
           {option.label}
         </button>
       ))}
@@ -1703,7 +1688,10 @@ function SettingsSwitch({
   onChange: (checked: boolean) => void;
 }) {
   return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} className="switch" onClick={() => onChange(!checked)}>
+    <button type="button" role="switch" aria-checked={checked} aria-label={label} className="switch" onClick={() => {
+      haptic();
+      onChange(!checked);
+    }}>
       <span />
     </button>
   );

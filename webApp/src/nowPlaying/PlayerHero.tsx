@@ -68,8 +68,11 @@ export function PlayerHero({
         </div>
       )}
       <div className="player-meta tnum">{meta}</div>
-      <h1 className="player-title clamp2">{program?.title ?? station.name}</h1>
-      {program?.performer ? <div className="player-performer clip1">{program.performer}</div> : null}
+      {/* 节目信息取到、或者换了一档时淡入（key 变了就是新的一块）。 */}
+      <h1 key={program?.title ?? station.id} className="player-title clamp2 appear">{program?.title ?? station.name}</h1>
+      {program?.performer ? (
+        <div key={program.performer} className="player-performer clip1 appear">{program.performer}</div>
+      ) : null}
       {children}
     </section>
   );

@@ -234,7 +234,8 @@ export function BroadcastLog({
           {copy.today} {dayLabel(today, language)}
         </span>
       </div>
-      <div ref={rowsRef} className="log-rows">{rows}</div>
+      {/* 节目表取到时整块淡入（只在「没有」和「有」之间切换时，平时更新不动）。 */}
+      <div key={programs.length > 0 ? "loaded" : "empty"} ref={rowsRef} className="log-rows appear">{rows}</div>
       <button type="button" className="log-schedule-link" onClick={onOpenSchedule}>
         <span>{copy.fullSchedule(todayProgramCount)}</span>
         <ChevronIcon direction="right" size={18} />
@@ -333,7 +334,9 @@ function LogProgram({
   const countButton = count != null && onToggle != null ? (
     <button type="button" className="log-count" aria-expanded={expanded} onClick={onToggle}>
       {count}
-      <ChevronIcon direction={expanded ? "up" : "down"} size={14} />
+      <span className="log-count-chevron">
+        <ChevronIcon direction="down" size={14} />
+      </span>
     </button>
   ) : null;
   const playButton = onPlay != null ? (

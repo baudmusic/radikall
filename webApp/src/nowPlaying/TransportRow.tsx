@@ -1,3 +1,4 @@
+import { haptic } from "../touchMotion";
 import type { PlayerCopy } from "./copy";
 import { PauseIcon, PlayIcon, SkipIcon, StopIcon } from "./icons";
 
@@ -28,15 +29,20 @@ export function TransportRow({
       <button
         type="button"
         className="transport-skip"
+        data-press="round"
         aria-label={copy.back15}
         disabled={onBack == null}
-        onClick={() => onBack?.()}
+        onClick={() => {
+          haptic();
+          onBack?.();
+        }}
       >
         <SkipIcon direction="back" seconds={15} />
       </button>
       <button
         type="button"
         className={`transport-play ${isLoading ? "loading" : ""}`}
+        data-press="round"
         aria-label={label}
         aria-busy={isLoading}
         disabled={isLoading}
@@ -44,18 +50,23 @@ export function TransportRow({
       >
         {isLoading ? (
           <span className="transport-spinner" aria-hidden="true" />
-        ) : isPlaying ? (
-          replay ? <PauseIcon /> : <StopIcon />
         ) : (
-          <PlayIcon />
+          // 播放和停止 / 暂停图标交叉缩放淡入（手机上）。
+          <span className="glyph-swap" key={isPlaying ? (replay ? "pause" : "stop") : "play"}>
+            {isPlaying ? replay ? <PauseIcon /> : <StopIcon /> : <PlayIcon />}
+          </span>
         )}
       </button>
       <button
         type="button"
         className="transport-skip"
+        data-press="round"
         aria-label={copy.forward30}
         disabled={onForward == null}
-        onClick={() => onForward?.()}
+        onClick={() => {
+          haptic();
+          onForward?.();
+        }}
       >
         <SkipIcon direction="forward" seconds={30} />
       </button>

@@ -1,18 +1,24 @@
 import { useState } from "react";
+import type { CSSProperties } from "react";
 import { fitLogo, wideLogoUrl } from "./stationLogo";
 import type { StationProgramSlot, StationSummary } from "./types";
 
 /** ready：有当前节目；loading：还没拿到数据；unavailable：请求过但没有（失败或该台不在数据里）。 */
 export type StationProgramState = "ready" | "loading" | "unavailable";
 
-// 没有节目图时，台标放在和节目图同样大小的框里。驾驶模式整体放大 1.2 倍。
+// 换地区时前几张卡片依次淡入（只在触摸设备上，见 styles.css 的 card-enter）；后面的直接出现。
+const ENTER_STAGGER_COUNT = 8;
+
+// 台标尺寸：手机封面下面的签条、桌面右边的台标栏、没有封面时整块放台标。驾驶模式整体放大 1.2 倍。
+const STRIP_LOGO = { maxW: 80, maxH: 18, area: 720 };
+const SIDE_LOGO = { maxW: 74, maxH: 26, area: 1500 };
 const SOLO_LOGO = { maxW: 96, maxH: 44, area: 2400 };
 
 /**
- * 横卡（canvas「主页 · 横卡」）：墨色细框圆角卡，左边 16:9 节目图，右边从上到下是
- * 「台名（地区标签跟在后面）…… 结束时间」、节目名（最多两行）、主持人；卡片底边就是节目进度。
- * 图上不再压白牌台标——台名已经写在右边第一行；没有节目图时框里放台标。
- * 桌面、手机都是这一种卡片，只是图的大小和栏数不同（见 styles.css 的 .station-grid）。Compose 的 StationCard 是同一套设计。
+ * 电台卡片：墨色细框圆角卡，卡片底边就是节目进度。Compose 的 StationCard 是同一套设计。
+ * - wide（桌面，canvas「方案 A」）：左边 16:9 节目图；中间「台名（地区标签）…… 结束时间」、节目名两行、主持人；
+ *   最右边一栏台标，一眼扫过去好找台。
+ * - compact（手机，最早那一版）：左边上面是封面、下面一条白底台标；右边台名、节目名两行、「结束时间 · 主持人」。
  */
 export function StationCard({
   station,
@@ -24,6 +30,8 @@ export function StationCard({
   endLabel,
   areaLabel,
   emphasized = false,
+  layout = "wide",
+  enterIndex,
   onSelect,
 }: {
   station: StationSummary;
@@ -41,6 +49,9 @@ export function StationCard({
   areaLabel?: string | null;
   /** 驾驶模式：放大，隐藏主持人。 */
   emphasized?: boolean;
+  layout?: "wide" | "compact";
+  /** 在列表里的顺序：前 8 张进场时依次错开 35ms。 */
+  enterIndex?: number;
   onSelect: () => void;
 }) {
   const scale = emphasized ? 1.2 : 1;
@@ -49,25 +60,43 @@ export function StationCard({
   const performer = emphasized ? null : program?.performer;
   // 没有节目数据时台名本身就是标题，不再重复放眉标；台号和地区标签放到下面一行。
   const unavailable = programState === "unavailable";
-  const meta = program ? performer : unavailable ? station.id : null;
+  const compact = layout === "compact";
+  // 手机：第三行是「结束时间 · 主持人」；桌面：结束时间在第一行右边，第三行只有主持人。
+  const meta = program
+    ? compact ? [endLabel, performer].filter(Boolean).join(" · ") || null : performer
+    : unavailable ? station.id : null;
+  const cover = coverUrl ? (
+    <img
+      className="station-cover"
+      src={coverUrl}
+      alt=""
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onError={() => setFailedCoverUrl(coverUrl)}
+    />
+  ) : null;
 
+  const staggered = enterIndex != null && enterIndex < ENTER_STAGGER_COUNT;
   return (
     <button
       type="button"
-      className={`station-card ${active ? "active" : ""}`}
+      className={`station-card ${compact ? "compact" : "wide"} ${active ? "active" : ""}`}
+      data-press="card"
+      data-enter={staggered ? "" : undefined}
+      style={staggered ? ({ "--enter-i": enterIndex } as CSSProperties) : undefined}
       aria-label={program ? `${station.name}：${program.title}` : station.name}
       onClick={onSelect}
     >
       <span className={`station-media ${coverUrl ? "" : "solo"}`}>
-        {coverUrl ? (
-          <img
-            className="station-cover"
-            src={coverUrl}
-            alt=""
-            loading="lazy"
-            referrerPolicy="no-referrer"
-            onError={() => setFailedCoverUrl(coverUrl)}
-          />
+        {cover != null && compact ? (
+          <>
+            {cover}
+            <span className="station-logo-strip">
+              <StationLogo station={station} size={STRIP_LOGO} scale={scale} />
+            </span>
+          </>
+        ) : cover != null ? (
+          cover
         ) : (
           <StationLogo station={station} size={SOLO_LOGO} scale={scale} />
         )}
@@ -79,7 +108,7 @@ export function StationCard({
             {active ? <EqualizerIcon playing={playing} /> : null}
             <span className="station-eyebrow-name">{station.name}</span>
             {areaLabel ? <span className="station-card-area">{areaLabel}</span> : null}
-            {program && endLabel ? <span className="station-until tnum">{endLabel}</span> : null}
+            {program && endLabel && !compact ? <span className="station-until tnum">{endLabel}</span> : null}
           </span>
         )}
         {programState === "loading" ? (
@@ -88,15 +117,25 @@ export function StationCard({
             <span />
           </span>
         ) : (
-          <strong className="station-program-title">{program?.title ?? station.name}</strong>
+          <strong key={program?.title ?? station.id} className="station-program-title appear">
+            {program?.title ?? station.name}
+          </strong>
         )}
         {meta || (unavailable && areaLabel) ? (
-          <span className="station-program-meta">
+          <span key={meta ?? ""} className="station-program-meta appear">
             {unavailable && areaLabel ? <span className="station-card-area">{areaLabel}</span> : null}
             {meta ? <span className="station-program-meta-text">{meta}</span> : null}
           </span>
         ) : null}
       </span>
+
+      {compact ? null : (
+        <span className="station-side-logo" aria-hidden="true">
+          <span className="logo-plate">
+            <StationLogo station={station} size={SIDE_LOGO} scale={scale} />
+          </span>
+        </span>
+      )}
 
       {program ? (
         <span className="station-progress" aria-hidden="true">

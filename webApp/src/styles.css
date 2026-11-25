@@ -85,6 +85,12 @@
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-slide: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+  /* 手机端触摸动效的弹簧（canvas「手机端动效」）：松手回弹阻尼 0.55、迷你播放条 / 播放页弹回 0.75、音柱弹出 0.45。 */
+  --spring-press: linear(0, 0.0358, 0.1278, 0.2546, 0.3984, 0.5447, 0.683, 0.8059, 0.9092, 0.9912, 1.0518, 1.0927, 1.1164, 1.1258, 1.1241, 1.1145, 1.0996, 1.0819, 1.0633, 1.0454, 1.0292, 1.0153, 1.0041, 0.9956, 0.9897, 0.986, 0.9843, 0.9841, 0.9851, 0.9868, 0.9889, 0.9913, 0.9936, 0.9957, 0.9975, 0.9991, 1.0003, 1.0011, 1.0016, 1.0019, 1);
+  --spring-up: linear(0, 0.0193, 0.0695, 0.1405, 0.2242, 0.314, 0.405, 0.4936, 0.5771, 0.6539, 0.7229, 0.7836, 0.8361, 0.8806, 0.9176, 0.9477, 0.9717, 0.9904, 1.0044, 1.0145, 1.0214, 1.0256, 1.0278, 1.0284, 1.0278, 1.0263, 1.0242, 1.0218, 1.0193, 1.0167, 1.0142, 1.0118, 1.0097, 1.0077, 1.006, 1.0046, 1.0033, 1.0023, 1.0014, 1.0008, 1);
+  --spring-pop: linear(0, 0.0534, 0.1885, 0.3699, 0.5667, 0.755, 0.9178, 1.0454, 1.1344, 1.186, 1.2049, 1.198, 1.1728, 1.1369, 1.0966, 1.0573, 1.0227, 0.995, 0.9752, 0.9633, 0.9582, 0.9587, 0.9633, 0.9704, 0.9786, 0.9868, 0.9941, 1.0001, 1.0044, 1.0072, 1.0085, 1.0086, 1.0078, 1.0064, 1.0047, 1.003, 1.0015, 1.0002, 0.9992, 0.9986, 1);
+  /* 播放页推上来时，主页退到后面露出的底色。 */
+  --behind: var(--nc-sumi);
   color-scheme: light;
   accent-color: var(--nc-karakurenai);
   --font-sans: "Noto Sans JP Web", "PingFang SC", "Hiragino Sans", "Microsoft YaHei UI", sans-serif;
@@ -94,6 +100,7 @@
 /* 深色「漆黑与朱」：墨的底，层次用少量胡粉叠出来；整页只有韓紅花一种强色。 */
 :root[data-theme="dark"] {
   --page: var(--nc-sumi);
+  --behind: #000;
   --surface: color-mix(in srgb, var(--nc-gofun) 5%, var(--nc-sumi));
   --surface-sunken: color-mix(in srgb, var(--nc-gofun) 9%, var(--nc-sumi));
   --line: color-mix(in srgb, var(--nc-shironeri) 10%, transparent);
@@ -128,6 +135,22 @@ html,
 body,
 #root {
   min-height: 100%;
+}
+
+/* 不支持 linear() 的旧浏览器：弹簧退回成一条带一点回弹的贝塞尔曲线。 */
+@supports not (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring-press: cubic-bezier(0.34, 1.2, 0.64, 1);
+    --spring-up: cubic-bezier(0.22, 1.08, 0.36, 1);
+    --spring-pop: var(--ease-spring);
+  }
+}
+
+/* 播放页推上来时主页退后的进度（0 关着、1 打开），注册成数字才能过渡。 */
+@property --sheet-p {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
 }
 
 /* 这个 App 不需要下拉刷新：往回划列表、下拉收起播放页时都容易误触。
@@ -169,6 +192,8 @@ a {
 
 .app-shell {
   min-height: 100vh;
+  /* 任何东西都不许把页面横向撑宽：手机浏览器会因此缩放整页，底部的播放条会被挤出屏幕。 */
+  overflow-x: clip;
   background: var(--page);
   color: var(--ink);
 }
@@ -251,8 +276,21 @@ a {
 
 @media (max-width: 979px) {
   .home-bar {
+    position: relative;
     height: 60px;
     margin-right: -10px;
+  }
+
+  /* 手机上地区菜单铺满顶栏的宽度（和卡片左右对齐），不再从按钮左下角往右伸出屏幕。 */
+  .home-bar .area-picker {
+    position: static;
+  }
+
+  .home-bar .area-menu-panel {
+    left: 0;
+    right: 10px;
+    width: auto;
+    transform-origin: top center;
   }
 
   .brand-logo {
@@ -584,18 +622,20 @@ a {
 }
 
 /*
- * 横卡：墨色细框圆角卡，左图右字；卡片底边就是节目进度（瑠璃，正在收听的那张是韓紅花）。
- * 图上不再压白牌台标——台名就写在右边第一行。悬停细框渐变成瑠璃、卡片放大到 102%；按下缩回。
+ * 电台卡片：墨色细框圆角卡，卡片底边就是节目进度（瑠璃，正在收听的那张是韓紅花）。
+ * 桌面（.wide，canvas「方案 A」）：左边 16:9 节目图，中间台名、节目名、主持人，最右边一栏台标，一眼扫过去好找台。
+ *   悬停细框渐变成瑠璃、卡片放大到 102%；按下缩回。
+ * 手机（.compact，最早那一版）：左边上面是封面、下面一条白底台标；右边台名、节目名两行、「结束时间 · 主持人」。
  */
 .station-card {
-  --media-w: 112px;
-  --media-h: 63px;
+  --media-w: 160px;
+  --media-h: 90px;
   position: relative;
   display: flex;
   align-items: flex-start;
   gap: 14px;
   width: 100%;
-  padding: 10px 12px 13px 10px;
+  padding: 12px 14px 15px 12px;
   overflow: hidden;
   border: 1px solid var(--line-strong);
   border-radius: 12px;
@@ -609,12 +649,12 @@ a {
     transform 320ms var(--ease);
 }
 
-@media (min-width: 980px) {
-  .station-card {
-    --media-w: 160px;
-    --media-h: 90px;
-    padding: 12px 14px 15px 12px;
-  }
+.station-card.compact {
+  --media-w: 96px;
+  --media-h: calc(var(--media-w) * 86 / 96);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px 12px 10px;
 }
 
 .station-card.active {
@@ -633,20 +673,63 @@ a {
   }
 }
 
-.station-card:active {
-  transform: scale(0.985);
-  transition-duration: 120ms;
+@media (hover: hover) {
+  .station-card:active {
+    transform: scale(0.985);
+    transition-duration: 120ms;
+  }
 }
 
-/* 手机没有悬停：按住时细框变瑠璃、卡片缩到 98%，松手弹回。 */
+/*
+ * 手机没有悬停（canvas「手机端动效 · 触摸优先」）：手指按住 80ms 后卡片缩到 97%、墨色细框加深一级，不填底色、不变蓝；
+ * 松手用弹簧回到 100%，带一点点回弹。一滑动就取消，快速轻点也补一次完整的按下和回弹（touchMotion.ts）。
+ * 换地区、第一次加载时前 8 张依次淡入上移 12px，每张错开 35ms。
+ */
 @media (hover: none) {
-  .station-card:active {
-    border-color: var(--info);
-    transform: scale(0.98);
+  .station-card {
+    transition:
+      border-color 240ms var(--ease),
+      box-shadow 240ms var(--ease),
+      transform 520ms var(--spring-press);
   }
 
-  .station-card.active:active {
+  .station-card[data-pressed] {
+    border-color: color-mix(in srgb, var(--ink) 42%, transparent);
+    transform: scale(0.97);
+    transition:
+      border-color 240ms var(--ease),
+      box-shadow 240ms var(--ease),
+      transform 140ms var(--ease);
+  }
+
+  .station-card.active[data-pressed] {
     border-color: var(--accent);
+  }
+
+  .station-card[data-enter] {
+    animation: card-enter 380ms var(--ease) backwards;
+    animation-delay: calc(var(--enter-i, 0) * 35ms);
+  }
+
+  /* 选中的台：音柱从底部弹出来，台名跟着让出位置。 */
+  .station-eq {
+    transform-origin: 50% 100%;
+    animation: eq-pop 560ms var(--spring-pop) backwards;
+  }
+}
+
+@keyframes card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+@keyframes eq-pop {
+  from {
+    width: 0;
+    margin-right: -8px;
+    transform: scaleY(0);
   }
 }
 
@@ -671,6 +754,52 @@ a {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+/* 手机的媒体块：上面 16:10 封面，下面一条白底台标（台标按白底设计，深色模式下也是胡粉底板）。 */
+.station-card.compact .station-media {
+  flex-direction: column;
+  justify-content: flex-start;
+  border-radius: 10px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.station-card.compact .station-media.solo {
+  justify-content: center;
+}
+
+.station-card.compact .station-cover {
+  flex: none;
+  height: calc(var(--media-w) * 0.625);
+}
+
+.station-logo-strip {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+}
+
+/* 桌面最右边的台标栏：和文字之间一根细线；台标放在胡粉小底板上（浅色下和页面同色，深色下是白底）。 */
+.station-side-logo {
+  flex: none;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 88px;
+  margin-left: 2px;
+  border-left: 1px solid var(--line);
+}
+
+.logo-plate {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 5px;
+  border-radius: 5px;
+  background: var(--plate);
 }
 
 /* 外框只框住墨迹，整张台标图在框里往左上挪，把透明边藏到框外（尺寸由 stationLogo.ts 算好）。 */
@@ -770,6 +899,11 @@ a {
   to {
     transform: scaleY(1);
   }
+}
+
+.station-card.compact .station-program-title,
+.station-card.compact .station-program-meta {
+  margin-top: 4px;
 }
 
 .station-program-title {
@@ -950,6 +1084,23 @@ a {
 
 .player-bar-main:disabled {
   cursor: default;
+}
+
+/* 节目图和文字包在一起：换台时整块换成新的（key 变了），手机上从下面滑进来。 */
+.player-bar-swap {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  height: 100%;
+}
+
+/* 播放键里的图标：状态一变就换一个新的，手机上交叉缩放淡入。 */
+.glyph-swap {
+  display: grid;
+  place-items: center;
+  line-height: 0;
 }
 
 .player-bar-art {
@@ -1785,8 +1936,13 @@ a {
   transform: translateY(var(--sheet-drag-offset, 0px));
 }
 
-.overlay-shell[data-sheet-dragging="true"][data-overlay-view="now-playing"] .now-playing-panel {
+/* 往下拖时跟手，没拖够就用弹簧弹回（nowPlaying/useSheetDrag.ts）。 */
+.overlay-shell[data-overlay-stage][data-overlay-view="now-playing"] .now-playing-panel[data-dragging] {
   transition: none;
+}
+
+.overlay-shell[data-overlay-stage][data-overlay-view="now-playing"] .now-playing-panel[data-settling] {
+  transition: transform 560ms var(--spring-up);
 }
 
 .player-page {
@@ -1819,6 +1975,16 @@ a {
 
 :root[data-theme="dark"] .player-page[data-mode="replay"] {
   --hero-panel: var(--replay-panel);
+}
+
+/* 直播 ↔ 回听：舞台的颜色 0.32 秒渐变，不一下子从瑠璃跳成韓紅花。 */
+.player-topbar,
+.player-hero,
+.player-cover-fallback,
+.scrubber-fill,
+.scrubber-tick,
+.scrubber-thumb {
+  transition: background-color 320ms var(--ease), color 320ms var(--ease);
 }
 
 .player-topbar {
@@ -2113,7 +2279,10 @@ a {
   background: var(--play-bg);
   color: var(--play-fg);
   cursor: pointer;
-  transition: transform 240ms var(--ease);
+  transition:
+    transform 240ms var(--ease),
+    background-color 320ms var(--ease),
+    color 320ms var(--ease);
 }
 
 .transport-play:hover:not(:disabled) {
@@ -3047,7 +3216,17 @@ a {
   background: var(--page);
   color: var(--ink);
   transform: translateX(100%);
-  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 380ms var(--ease-slide);
+  box-shadow: -8px 0 30px color-mix(in srgb, var(--nc-sumi) 12%, transparent);
+}
+
+/* 节目表盖上来时播放页往左退 22%，关掉时跟着推回来（像 iOS 的返回）；回听从这里进来时就不是干巴巴地露出来。 */
+.now-playing-panel > .player-page {
+  transition: transform 380ms var(--ease-slide);
+}
+
+.overlay-shell[data-schedule="open"] .now-playing-panel > .player-page {
+  transform: translateX(-22%);
 }
 
 .schedule-panel[data-stage="open"] {
@@ -3792,8 +3971,17 @@ button.week-block:hover {
 }
 
 .driving .station-card {
-  --media-w: 144px;
-  --media-h: 81px;
+  --media-w: 200px;
+  --media-h: 112px;
+}
+
+.driving .station-card.compact {
+  --media-w: 116px;
+  --media-h: calc(var(--media-w) * 86 / 96);
+}
+
+.driving .station-side-logo {
+  width: 106px;
 }
 
 .driving .station-program-title {
@@ -3827,6 +4015,257 @@ button.week-block:hover {
   }
 }
 
+/*
+ * 节目表和播出日志的动效（canvas「动效」，和原生 App 一样）：
+ * 日期标签悬停字变韓紅花、选中的红线渐显；可点的节目行悬停时节目名变韓紅花、▶ 的细框变瑠璃并放大；
+ * 展开 / 收起的箭头转过去；展开出来的详情和歌曲淡入并往下滑一点。
+ */
+.day-tab,
+.schedule-back,
+.program-detail-close,
+.week-nav button,
+.schedule-now {
+  transition:
+    color 240ms var(--ease),
+    border-color 420ms var(--ease-slide),
+    opacity 240ms var(--ease);
+}
+
+.day-tab:hover:not(.selected) {
+  color: var(--accent);
+}
+
+.schedule-title,
+.schedule-chevron,
+.log-count-chevron {
+  transition:
+    color 240ms var(--ease),
+    transform 320ms var(--ease);
+}
+
+button.schedule-row:hover .schedule-title {
+  color: var(--accent);
+}
+
+.schedule-play {
+  transition:
+    border-color 240ms var(--ease),
+    color 240ms var(--ease),
+    transform 320ms var(--ease);
+}
+
+button.schedule-row:hover .schedule-play {
+  border-color: var(--info);
+  color: var(--info);
+  transform: scale(1.08);
+}
+
+.schedule-chevron.open,
+.log-count[aria-expanded="true"] .log-count-chevron {
+  transform: rotate(180deg);
+}
+
+.log-count-chevron {
+  display: inline-flex;
+}
+
+.schedule-expansion,
+.log-song {
+  animation: reveal-down 320ms var(--ease) both;
+}
+
+/*
+ * 手机端触摸动效（canvas「手机端动效 · 触摸优先」）。只在没有悬停的设备上生效，桌面的悬停动效不变。
+ * - 圆形按钮（播放 / 停止、后退 15 秒、前进 30 秒）：按下缩到 88%，松手弹回。
+ * - 迷你播放条：第一次出现从底部弹上来；按住缩到 98%；换台时内容从下面滑进来；图标交叉缩放淡入。
+ * - 进度条：按住时圆点变大一圈，时间气泡放在手指上方 44px（手指会挡住圆点）。
+ */
+@media (hover: none) {
+  .player-bar {
+    animation: dock-rise 620ms var(--spring-up) backwards;
+    transition:
+      transform 480ms var(--spring-press),
+      background-color 240ms var(--ease);
+  }
+
+  .player-bar[data-pressed] {
+    transform: scale(0.98);
+    transition:
+      transform 120ms var(--ease),
+      background-color 240ms var(--ease);
+  }
+
+  .player-bar-swap {
+    animation: dock-swap 280ms var(--ease) backwards;
+  }
+
+  .glyph-swap {
+    animation: glyph-in 220ms var(--ease) backwards;
+  }
+
+  .player-bar-action,
+  .transport-play,
+  .transport-skip {
+    transition:
+      transform 480ms var(--spring-press),
+      opacity 240ms var(--ease),
+      background-color 320ms var(--ease),
+      color 320ms var(--ease);
+  }
+
+  .player-bar-action:active:not(:disabled),
+  .transport-play:active:not(:disabled),
+  .transport-skip:active:not(:disabled) {
+    transform: none;
+  }
+
+  /* 按下以后马上进入加载（按钮变成不可点），也要把这一下弹跳放完：这里不看 :disabled。 */
+  [data-press="round"][data-pressed] {
+    transform: scale(0.88);
+    transition:
+      transform 100ms var(--ease),
+      opacity 240ms var(--ease),
+      background-color 320ms var(--ease),
+      color 320ms var(--ease);
+  }
+
+  .scrubber-thumb {
+    transition: transform 240ms var(--ease);
+  }
+
+  .scrubber-hit.dragging .scrubber-thumb {
+    transform: scale(1.5);
+  }
+
+  .scrubber-bubble {
+    bottom: 59px;
+  }
+}
+
+/*
+ * 手机上的播放页像 iOS 的卡片一样从下面推上来：顶上留出状态栏和 10px，露出退到后面的主页圆角顶边；
+ * 主页以当前屏幕顶边为中心缩到 92%（--behind-y 是打开时的滚动位置），后面是墨色。没有灰色遮罩。
+ */
+@media (hover: none) and (max-width: 979px) {
+  .app-shell[data-sheet] {
+    background: var(--behind);
+    transition: --sheet-p 380ms var(--ease-slide);
+  }
+
+  .app-shell[data-sheet="open"] {
+    --sheet-p: 1;
+    transition-duration: 460ms;
+  }
+
+  .app-shell[data-sheet][data-sheet-drag] {
+    transition: none;
+  }
+
+  .app-shell[data-sheet][data-sheet-settle] {
+    transition: --sheet-p 560ms var(--spring-up);
+  }
+
+  .app-shell[data-sheet] .home-layer {
+    min-height: 100vh;
+    background: var(--page);
+    transform-origin: 50% var(--behind-y, 0px);
+    transform: translateY(calc(6px * var(--sheet-p))) scale(calc(1 - 0.08 * var(--sheet-p)));
+    clip-path: inset(var(--behind-y, 0px) 0 0 0 round calc(14px * var(--sheet-p)));
+  }
+
+  .overlay-shell[data-overlay-view="now-playing"] .overlay-backdrop {
+    display: none;
+  }
+
+  .now-playing-panel {
+    top: calc(10px + env(safe-area-inset-top));
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -8px 30px color-mix(in srgb, var(--nc-sumi) 16%, transparent);
+    transition: transform 380ms var(--ease-slide);
+  }
+
+  .overlay-shell[data-overlay-stage="open"][data-overlay-view="now-playing"] .now-playing-panel {
+    transition-duration: 460ms;
+  }
+
+  .now-playing-panel .player-topbar {
+    position: relative;
+    padding-top: 14px;
+  }
+
+  /* 顶上的小横条：提示可以往下拖。 */
+  .now-playing-panel .player-topbar::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 6px;
+    width: 36px;
+    height: 5px;
+    margin-left: -18px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--hero-ink) 50%, transparent);
+  }
+}
+
+@keyframes dock-rise {
+  from {
+    transform: translateY(calc(100% + 40px));
+  }
+}
+
+@keyframes dock-swap {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes glyph-in {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+/*
+ * 加载出来的东西不「啪」地冒出来：文字块出现（或者换了内容，key 变了）时 0.32 秒淡入、上移 4px；
+ * 图片下载好以后再淡入（touchMotion.ts 的 installImageFade 打上 data-loaded）。两端都一样，桌面也用。
+ */
+.appear {
+  animation: appear 320ms var(--ease) both;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+:is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img) {
+  opacity: 0;
+  transition: opacity 320ms var(--ease);
+  /* 万一没收到 load（脚本出错之类），6 秒后也一定显示出来。 */
+  animation: img-fallback-show 0s 6s forwards;
+}
+
+:is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img)[data-loaded] {
+  opacity: 1;
+}
+
+@keyframes img-fallback-show {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes reveal-down {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
 /* 系统打开「减少动态效果」：只保留颜色渐变，不放大、不滑动。 */
 @media (prefers-reduced-motion: reduce) {
   .station-eq.playing i,
@@ -3853,5 +4292,45 @@ button.week-block:hover {
   .settings-nav-dot,
   .switch span {
     transition: none;
+  }
+
+  :is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img) {
+    transition: none;
+  }
+
+  .schedule-expansion,
+  .log-song,
+  .appear,
+  .station-card[data-enter],
+  .station-eq,
+  .player-bar,
+  .player-bar-swap,
+  .glyph-swap {
+    animation: none;
+  }
+
+  /* 播放页不滑，改成 150ms 淡入淡出；主页也不退后。 */
+  .now-playing-panel {
+    opacity: 0;
+    transform: none !important;
+    transition: opacity 150ms ease !important;
+  }
+
+  .overlay-shell[data-overlay-stage="open"][data-overlay-view="now-playing"] .now-playing-panel {
+    opacity: 1;
+  }
+
+  .app-shell[data-sheet] .home-layer,
+  .now-playing-panel > .player-page {
+    transform: none !important;
+    clip-path: none !important;
+  }
+
+  .scrubber-thumb {
+    transform: none !important;
+  }
+
+  button.schedule-row:hover .schedule-play {
+    transform: none;
   }
 }
