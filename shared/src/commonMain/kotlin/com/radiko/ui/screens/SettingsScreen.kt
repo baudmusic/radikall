@@ -784,6 +784,7 @@ private fun SettingsSegmented(
 ) {
     val palette = radikoPalette()
     val fill = LocalStackedControl.current
+    val haptic = rememberTouchHaptic()
     val selectedIndex = options.indexOfFirst { it.second }
     val indicator by animateFloatAsState(
         targetValue = selectedIndex.coerceAtLeast(0).toFloat(),
@@ -805,7 +806,10 @@ private fun SettingsSegmented(
                 ),
             )
             options.forEachIndexed { index, (label, selected) ->
-                SegmentCell(label = label, selected = selected, compact = fill, onClick = { onSelect(index) })
+                SegmentCell(label = label, selected = selected, compact = fill, onClick = {
+                    if (!selected) haptic()
+                    onSelect(index)
+                })
             }
         },
     ) { measurables, constraints ->
@@ -861,6 +865,7 @@ private fun SettingsSwitch(
     val palette = radikoPalette()
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val haptic = rememberTouchHaptic()
     val off = palette.ink.copy(alpha = 0.55f)
     val track by animateColorAsState(if (checked) palette.info else Color.Transparent, RadikoMotion.color(), label = "switch_track")
     val edge by animateColorAsState(if (checked) palette.info else off, RadikoMotion.color(), label = "switch_edge")
@@ -888,7 +893,10 @@ private fun SettingsSwitch(
                 interactionSource = interactionSource,
                 indication = null,
                 role = Role.Switch,
-                onValueChange = onCheckedChange,
+                onValueChange = {
+                    haptic()
+                    onCheckedChange(it)
+                },
             )
             .semantics { contentDescription = label },
         contentAlignment = Alignment.CenterStart,

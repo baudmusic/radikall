@@ -31,6 +31,9 @@ internal data class LogoSize(val maxWidth: Dp, val maxHeight: Dp, val area: Floa
 
         /** 没有封面时，整块媒体区只放台标。 */
         val Solo = LogoSize(maxWidth = 76.dp, maxHeight = 46.dp, area = 2000f)
+
+        /** 桌面卡片最右边的台标栏（88dp 宽）。 */
+        val Side = LogoSize(maxWidth = 74.dp, maxHeight = 26.dp, area = 1500f)
     }
 }
 

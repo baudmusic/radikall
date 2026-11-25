@@ -1,22 +1,25 @@
 package com.radiko.ui.screens
 
-import com.radiko.ui.components.LocalWindowChrome
-import androidx.compose.foundation.layout.height
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -33,6 +36,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -50,6 +56,7 @@ import com.radiko.station.OnAirSong
 import com.radiko.station.ProgramEntry
 import com.radiko.station.Station
 import com.radiko.station.StationCatalog
+import com.radiko.ui.components.LocalWindowChrome
 import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.viewmodel.NowPlayingState
 import com.radiko.ui.viewmodel.PlaybackMode
@@ -94,11 +101,20 @@ fun NowPlayingSheet(
     followPageColor: Boolean = false,
     replayActions: ReplayActions? = null,
     onRequestProgramSongs: (ProgramEntry) -> Unit = {},
+    /** 往下拖的位移，主页用它决定退回来多少；不传就自己记。 */
+    dragState: SheetDragState? = null,
+    /** 每加 1，播放页回到最顶上（从节目表点了回听的节目：节目表还盖着时就先回去）。 */
+    scrollToTopRequest: Int = 0,
 ) {
+    val drag = dragState ?: remember { SheetDragState() }
+    LaunchedEffect(isVisible) {
+        if (isVisible) drag.offset = 0f
+    }
+    // 手机上推上来 0.46 秒、收起 0.38 秒（canvas「手机端动效」第 5 条）；桌面照旧。
     AnimatedVisibility(
         visible = isVisible,
-        enter = slideInVertically(initialOffsetY = { it }),
-        exit = slideOutVertically(targetOffsetY = { it }),
+        enter = if (touchMotion) slideInVertically(RadikoMotion.sheetOpen()) { it } else slideInVertically(initialOffsetY = { it }),
+        exit = if (touchMotion) slideOutVertically(RadikoMotion.sheetClose()) { it } else slideOutVertically(targetOffsetY = { it }),
     ) {
         val strings = appStrings()
         val palette = radikoPalette()
@@ -114,7 +130,7 @@ fun NowPlayingSheet(
         val program = timefree?.program ?: liveProgram
         val replayOnAir = timefree != null && timefree.program.statusAt(now) == ProgramStatus.OnAir
         val actions = replayActions.activeReplayActions()
-        val colors = palette.heroColors(replay = replay, followPageColor = followPageColor)
+        val colors = palette.heroColors(replay = replay, followPageColor = followPageColor).animated()
         val hero = if (timefree != null) {
             replayHeroModel(timefree.program, songs, timefree.position, now, strings)
         } else {
@@ -181,223 +197,262 @@ fun NowPlayingSheet(
         }
         val onBackToLive = actions?.backToLive
         val scrollState = rememberScrollState()
+        LaunchedEffect(scrollToTopRequest) {
+            if (scrollToTopRequest > 0) scrollState.scrollTo(0)
+        }
+        // 节目表盖上来时播放页往左退 22%，关掉时跟着推回来（像 iOS 的返回），和节目表的滑动同一条曲线。
+        val scheduleShift = animateFloatAsState(
+            targetValue = if (nowPlayingState.isScheduleVisible) 1f else 0f,
+            animationSpec = tween(durationMillis = 380, easing = RadikoMotion.EaseSlide),
+            label = "schedule_parallax",
+        )
 
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.page),
-        ) {
-            val wide = maxWidth >= WideLayoutBreakpoint
-            val threeColumns = maxWidth >= ThreeColumnBreakpoint
-            val columns = wideColumns(maxWidth, threeColumns)
-            val heroBody: @Composable (Modifier) -> Unit = { modifier ->
-                HeroBody(
-                    model = hero,
-                    station = station,
-                    colors = colors,
-                    isPlaying = playerState.isPlaying,
-                    isLoading = playerState.isLoading,
-                    onTogglePlayback = onTogglePlayback,
-                    onSeek = onSeek,
-                    onRewind = onRewind,
-                    onForward = onForward,
-                    wide = wide,
-                    replay = replay,
-                    describe = describe,
-                    modifier = modifier,
-                )
-            }
-            // fillHeight：占满给它的高度、在里面滚动；columns：宽栏里排成对齐的几列（方案 C）。
-            val log: @Composable (Modifier, Boolean, Boolean) -> Unit = { modifier, fillHeight, columns ->
-                BroadcastLog(
-                    entries = logEntries,
-                    now = now,
-                    isLoading = nowPlayingState.isLoadingSchedule,
-                    todayProgramCount = todayCount,
-                    onOpenSchedule = onOpenSchedule,
-                    onPlaySong = onPlaySong,
-                    onPlayProgram = onPlayProgram,
-                    wide = wide,
-                    replayingStartAt = timefree?.program?.startAt,
-                    activeSongStart = hero.recentSong?.startCompact?.takeIf { replay },
-                    fillHeight = fillHeight,
-                    columns = columns,
-                    modifier = modifier,
-                )
-            }
-            // sideBySide：方案 C 里地图和说明、按钮左右排。
-            val areas: @Composable (Modifier, Boolean) -> Unit = { modifier, sideBySide ->
-                station?.let {
-                    ServiceAreaSection(
-                        station = it,
-                        browsingAreaId = playerState.currentAreaId,
-                        playbackAreaId = playerState.playbackAreaId,
-                        onSelectArea = onSelectArea,
+        // 手机（触摸、窄屏）：播放页像 iOS 的卡片一样推上来，顶上让出状态栏和 10dp，露出退到后面的主页圆角顶边；
+        // 页面滚到顶以后往下拉，播放页跟着手指走（rememberSheetDragConnection）。
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val sheetStyle = touchMotion && maxWidth < WideLayoutBreakpoint
+            val dragConnection = rememberSheetDragConnection(drag, onDismiss)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { translationX = -0.22f * size.width * scheduleShift.value }
+                    .then(
+                        if (sheetStyle) {
+                            Modifier
+                                .statusBarsPadding()
+                                .padding(top = 10.dp)
+                                .graphicsLayer { translationY = drag.offset }
+                                .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                                .nestedScroll(dragConnection)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .background(palette.page),
+            ) {
+                val wide = maxWidth >= WideLayoutBreakpoint
+                val threeColumns = maxWidth >= ThreeColumnBreakpoint
+                val columns = wideColumns(maxWidth, threeColumns)
+                val heroBody: @Composable (Modifier) -> Unit = { modifier ->
+                    HeroBody(
+                        model = hero,
+                        station = station,
+                        colors = colors,
+                        isPlaying = playerState.isPlaying,
+                        isLoading = playerState.isLoading,
+                        onTogglePlayback = onTogglePlayback,
+                        onSeek = onSeek,
+                        onRewind = onRewind,
+                        onForward = onForward,
                         wide = wide,
-                        sideBySide = sideBySide,
+                        replay = replay,
+                        describe = describe,
                         modifier = modifier,
                     )
                 }
-            }
-
-            if (wide) {
-                // 桌面宽屏：整页正好填满窗口，不再整页滚动，各栏在自己里面滚动。
-                // 980–1199dp 两栏；更宽时窗口矮用三栏，窗口高（见 TallLayoutMinHeight）用方案 C。
-                val heroScroll = rememberScrollState()
-                val areasScroll = rememberScrollState()
-                val density = LocalDensity.current
-                // 窗口缩回手机宽度时，日志回到往后两档。
-                DisposableEffect(Unit) { onDispose { fillLogHeight = 0.dp } }
-                val cardShape = RoundedCornerShape(20.dp)
-                val heroCard: @Composable () -> Unit = {
-                    heroBody(
-                        Modifier
-                            .background(colors.background, cardShape)
-                            .border(1.dp, colors.border, cardShape)
-                            .padding(20.dp),
+                // fillHeight：占满给它的高度、在里面滚动；columns：宽栏里排成对齐的几列（方案 C）。
+                val log: @Composable (Modifier, Boolean, Boolean) -> Unit = { modifier, fillHeight, columns ->
+                    BroadcastLog(
+                        entries = logEntries,
+                        now = now,
+                        isLoading = nowPlayingState.isLoadingSchedule,
+                        todayProgramCount = todayCount,
+                        onOpenSchedule = onOpenSchedule,
+                        onPlaySong = onPlaySong,
+                        onPlayProgram = onPlayProgram,
+                        wide = wide,
+                        replayingStartAt = timefree?.program?.startAt,
+                        activeSongStart = hero.recentSong?.startCompact?.takeIf { replay },
+                        fillHeight = fillHeight,
+                        columns = columns,
+                        modifier = modifier,
                     )
                 }
-                val measureLog = Modifier.onSizeChanged { fillLogHeight = with(density) { it.height.toDp() } }
-                Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
-                    PlayerTopBar(
-                        station = station,
-                        subtitle = subtitle,
-                        colors = palette.heroColors(replay = false, followPageColor = true),
-                        replay = replay,
-                        onDismiss = onDismiss,
-                        onBackToLive = onBackToLive,
-                        wide = true,
-                        modifier = Modifier
-                            .statusBarsPadding()
-                            .height(72.dp)
-                            .padding(start = 20.dp, end = if (LocalWindowChrome.current != null) 8.dp else 24.dp),
-                    )
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .weight(1f)
-                            .align(Alignment.CenterHorizontally)
-                            .widthIn(max = WideContentMaxWidth)
-                            .fillMaxWidth(),
-                    ) {
-                        if (threeColumns && maxHeight >= TallLayoutMinHeight) {
-                            // 方案 C：左边舞台卡片 + 关于本节目，一起滚动；右边日志占满、排成对齐的几列，地区横排在最底下。
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(start = 24.dp, end = 32.dp, top = 20.dp, bottom = 16.dp),
-                                horizontalArrangement = Arrangement.spacedBy(48.dp),
-                            ) {
-                                Column(
+                // sideBySide：方案 C 里地图和说明、按钮左右排。
+                val areas: @Composable (Modifier, Boolean) -> Unit = { modifier, sideBySide ->
+                    station?.let {
+                        ServiceAreaSection(
+                            station = it,
+                            browsingAreaId = playerState.currentAreaId,
+                            playbackAreaId = playerState.playbackAreaId,
+                            onSelectArea = onSelectArea,
+                            wide = wide,
+                            sideBySide = sideBySide,
+                            modifier = modifier,
+                        )
+                    }
+                }
+
+                if (wide) {
+                    // 桌面宽屏：整页正好填满窗口，不再整页滚动，各栏在自己里面滚动。
+                    // 980–1199dp 两栏；更宽时窗口矮用三栏，窗口高（见 TallLayoutMinHeight）用方案 C。
+                    val heroScroll = rememberScrollState()
+                    val areasScroll = rememberScrollState()
+                    val density = LocalDensity.current
+                    // 窗口缩回手机宽度时，日志回到往后两档。
+                    DisposableEffect(Unit) { onDispose { fillLogHeight = 0.dp } }
+                    val cardShape = RoundedCornerShape(20.dp)
+                    val heroCard: @Composable () -> Unit = {
+                        heroBody(
+                            Modifier
+                                .background(colors.background, cardShape)
+                                .border(1.dp, colors.border, cardShape)
+                                .padding(20.dp),
+                        )
+                    }
+                    val measureLog = Modifier.onSizeChanged { fillLogHeight = with(density) { it.height.toDp() } }
+                    Column(modifier = Modifier.fillMaxSize().navigationBarsPadding()) {
+                        PlayerTopBar(
+                            station = station,
+                            subtitle = subtitle,
+                            colors = palette.heroColors(replay = false, followPageColor = true),
+                            replay = replay,
+                            onDismiss = onDismiss,
+                            onBackToLive = onBackToLive,
+                            wide = true,
+                            modifier = Modifier
+                                .statusBarsPadding()
+                                .height(72.dp)
+                                .padding(start = 20.dp, end = if (LocalWindowChrome.current != null) 8.dp else 24.dp),
+                        )
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .weight(1f)
+                                .align(Alignment.CenterHorizontally)
+                                .widthIn(max = WideContentMaxWidth)
+                                .fillMaxWidth(),
+                        ) {
+                            if (threeColumns && maxHeight >= TallLayoutMinHeight) {
+                                // 方案 C：左边舞台卡片 + 关于本节目，一起滚动；右边日志占满、排成对齐的几列，地区横排在最底下。
+                                Row(
                                     modifier = Modifier
-                                        .width(440.dp)
-                                        .fillMaxHeight()
-                                        .verticalScroll(heroScroll),
+                                        .fillMaxSize()
+                                        .padding(start = 24.dp, end = 32.dp, top = 20.dp, bottom = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(48.dp),
                                 ) {
-                                    heroCard()
-                                    AboutProgram(program = program, wide = true, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
-                                }
-                                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                    log(Modifier.weight(1f).then(measureLog), true, true)
-                                    areas(Modifier.padding(top = 16.dp), true)
-                                }
-                            }
-                        } else {
-                            // 三栏 / 两栏：舞台卡片和地区都按自然高度，不拉伸；放不下时在各自那栏里滚动。
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(start = 24.dp, end = 24.dp, top = 24.dp),
-                                horizontalArrangement = Arrangement.spacedBy(columns.gap),
-                                verticalAlignment = Alignment.Top,
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .width(columns.hero)
-                                        .fillMaxHeight()
-                                        .verticalScroll(heroScroll)
-                                        .padding(bottom = 24.dp),
-                                ) {
-                                    heroCard()
-                                    // 不够宽放三栏时，地区放到舞台卡片下面，中间一栏整个留给日志。
-                                    if (!threeColumns) {
-                                        areas(Modifier.padding(top = 28.dp), false)
-                                    }
-                                }
-                                BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                    // 展开全文后简介最多占这一栏的 45%，在自己里面滚动，日志一直留在下面。
-                                    val aboutMaxHeight = maxHeight * 0.45f
-                                    Column(modifier = Modifier.fillMaxSize()) {
-                                        AboutProgram(
-                                            program = program,
-                                            wide = true,
-                                            scrollable = true,
-                                            modifier = Modifier.heightIn(max = aboutMaxHeight),
-                                        )
-                                        HorizontalDivider(thickness = 1.dp, color = palette.line, modifier = Modifier.padding(top = 16.dp))
-                                        log(Modifier.padding(top = 18.dp, bottom = 8.dp).weight(1f).then(measureLog), true, false)
-                                    }
-                                }
-                                if (threeColumns) {
                                     Column(
                                         modifier = Modifier
-                                            .width(columns.areas)
+                                            .width(440.dp)
                                             .fillMaxHeight()
-                                            .verticalScroll(areasScroll)
+                                            .verticalScroll(heroScroll),
+                                    ) {
+                                        heroCard()
+                                        AboutProgram(program = program, wide = true, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                        log(Modifier.weight(1f).then(measureLog), true, true)
+                                        areas(Modifier.padding(top = 16.dp), true)
+                                    }
+                                }
+                            } else {
+                                // 三栏 / 两栏：舞台卡片和地区都按自然高度，不拉伸；放不下时在各自那栏里滚动。
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(start = 24.dp, end = 24.dp, top = 24.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(columns.gap),
+                                    verticalAlignment = Alignment.Top,
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .width(columns.hero)
+                                            .fillMaxHeight()
+                                            .verticalScroll(heroScroll)
                                             .padding(bottom = 24.dp),
                                     ) {
-                                        areas(Modifier, false)
+                                        heroCard()
+                                        // 不够宽放三栏时，地区放到舞台卡片下面，中间一栏整个留给日志。
+                                        if (!threeColumns) {
+                                            areas(Modifier.padding(top = 28.dp), false)
+                                        }
+                                    }
+                                    BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                        // 展开全文后简介最多占这一栏的 45%，在自己里面滚动，日志一直留在下面。
+                                        val aboutMaxHeight = maxHeight * 0.45f
+                                        Column(modifier = Modifier.fillMaxSize()) {
+                                            AboutProgram(
+                                                program = program,
+                                                wide = true,
+                                                scrollable = true,
+                                                modifier = Modifier.heightIn(max = aboutMaxHeight),
+                                            )
+                                            HorizontalDivider(thickness = 1.dp, color = palette.line, modifier = Modifier.padding(top = 16.dp))
+                                            log(Modifier.padding(top = 18.dp, bottom = 8.dp).weight(1f).then(measureLog), true, false)
+                                        }
+                                    }
+                                    if (threeColumns) {
+                                        Column(
+                                            modifier = Modifier
+                                                .width(columns.areas)
+                                                .fillMaxHeight()
+                                                .verticalScroll(areasScroll)
+                                                .padding(bottom = 24.dp),
+                                        ) {
+                                            areas(Modifier, false)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-            } else {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(scrollState)
-                        .edgeSwipeAction(
-                            enabled = isVisible,
-                            direction = EdgeSwipeDirection.Down,
-                            canTrigger = { scrollState.value == 0 },
-                            onTrigger = onDismiss,
-                        )
-                        .navigationBarsPadding()
-                        .padding(bottom = 32.dp),
-                ) {
+                } else {
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .background(colors.background)
-                            .statusBarsPadding()
-                            .padding(bottom = 22.dp),
+                            .fillMaxSize()
+                            .verticalScroll(scrollState)
+                            .edgeSwipeAction(
+                                // 手机上用跟手的下拉（外层的 nestedScroll）；桌面窄窗口用鼠标拖照旧。
+                                enabled = isVisible && !sheetStyle,
+                                direction = EdgeSwipeDirection.Down,
+                                canTrigger = { scrollState.value == 0 },
+                                onTrigger = onDismiss,
+                            )
+                            .navigationBarsPadding()
+                            .padding(bottom = 32.dp),
                     ) {
-                        PlayerTopBar(
-                            station = station,
-                            subtitle = subtitle,
-                            colors = colors,
-                            replay = replay,
-                            onDismiss = onDismiss,
-                            onBackToLive = onBackToLive,
-                            modifier = Modifier.padding(start = 8.dp, end = 20.dp, top = 10.dp, bottom = 6.dp),
-                        )
-                        heroBody(Modifier.padding(horizontal = 20.dp))
-                    }
-                    AboutProgram(program = program, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp))
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = palette.line,
-                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp),
-                    )
-                    log(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp), false, false)
-                    if (station != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(colors.background)
+                                .statusBarsPadding()
+                                .padding(bottom = 22.dp),
+                        ) {
+                            if (sheetStyle) {
+                                // 顶上的小横条：提示可以往下拖。
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterHorizontally)
+                                        .padding(top = 6.dp)
+                                        .size(width = 36.dp, height = 5.dp)
+                                        .background(colors.ink.copy(alpha = 0.5f), RoundedCornerShape(3.dp)),
+                                )
+                            }
+                            PlayerTopBar(
+                                station = station,
+                                subtitle = subtitle,
+                                colors = colors,
+                                replay = replay,
+                                onDismiss = onDismiss,
+                                onBackToLive = onBackToLive,
+                                modifier = Modifier.padding(start = 8.dp, end = 20.dp, top = 10.dp, bottom = 6.dp),
+                            )
+                            heroBody(Modifier.padding(horizontal = 20.dp))
+                        }
+                        AboutProgram(program = program, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp))
                         HorizontalDivider(
                             thickness = 1.dp,
                             color = palette.line,
-                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
+                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp),
                         )
-                        areas(Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp), false)
+                        log(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp), false, false)
+                        if (station != null) {
+                            HorizontalDivider(
+                                thickness = 1.dp,
+                                color = palette.line,
+                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
+                            )
+                            areas(Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp), false)
+                        }
                     }
                 }
             }

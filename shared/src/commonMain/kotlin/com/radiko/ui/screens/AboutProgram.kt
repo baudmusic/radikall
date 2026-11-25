@@ -1,5 +1,9 @@
 package com.radiko.ui.screens
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -63,6 +67,10 @@ internal fun AboutProgram(
             onTextLayout = { layout -> if (!expanded) overflows = layout.hasVisualOverflow },
             modifier = Modifier
                 .padding(top = if (wide) 8.dp else 10.dp)
+                // 简介取到（或者换了一档）时淡入。
+                .fadeInOnChange(about)
+                // 展开 / 收起时高度 0.32 秒过渡，不再一下子跳开。
+                .animateContentSize(animationSpec = tween(durationMillis = 320, easing = RadikoMotion.Ease))
                 .then(if (scrollable) Modifier.weight(1f, fill = false).verticalScroll(textScroll) else Modifier),
         )
         if (overflows || expanded || url != null) {
@@ -104,10 +112,14 @@ internal fun TextAction(
     textSize: Int = 14,
 ) {
     val color = radikoPalette().info
+    val interactionSource = remember { MutableInteractionSource() }
+    val alpha = animatedHoverAlpha(interactionSource)
     Row(
         modifier = modifier
             .height(height)
-            .clickable(role = Role.Button, onClick = onClick),
+            .alpha(alpha)
+            .hoverIfSupported(interactionSource)
+            .clickable(interactionSource = interactionSource, indication = null, role = Role.Button, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {

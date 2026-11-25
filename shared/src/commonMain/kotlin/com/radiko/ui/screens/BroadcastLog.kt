@@ -1,5 +1,16 @@
 package com.radiko.ui.screens
 
+import androidx.compose.runtime.SideEffect
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.runtime.key
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,7 +82,7 @@ private sealed interface LogLine {
     }
 
     /** [playable]：这首所在的那一档能回听（播完且能回听，或正在播且 radiko 允许追着回听），▶ 才能点。 */
-    data class Song(val song: OnAirSong, val program: ProgramEntry, val playable: Boolean) : LogLine {
+    data class Song(val song: OnAirSong, val program: ProgramEntry, val playable: Boolean, val visible: Boolean = true) : LogLine {
         override val start: String get() = song.startCompact
     }
 
@@ -120,17 +131,20 @@ internal fun BroadcastLog(
         entries.forEach { entry ->
             add(LogLine.Program(entry))
             val replaying = entry.program.startAt == replayingStartAt
-            if (entry.status == ProgramStatus.OnAir || replaying || entry.program.startAt in expanded) {
-                val playable = entry.status == ProgramStatus.Replayable ||
-                    (entry.status == ProgramStatus.OnAir && entry.program.timefreeAvailable)
-                entry.songs.forEach { add(LogLine.Song(it, entry.program, playable)) }
-            }
+            // 收起的歌也放在列表里（visible = false），展开 / 收起时才有高度和淡入淡出的过渡。
+            val open = entry.status == ProgramStatus.OnAir || replaying || entry.program.startAt in expanded
+            val playable = entry.status == ProgramStatus.Replayable ||
+                (entry.status == ProgramStatus.OnAir && entry.program.timefreeAvailable)
+            entry.songs.forEach { add(LogLine.Song(it, entry.program, playable, visible = open)) }
         }
         if (isNotEmpty()) {
             val index = indexOfFirst { it.start > nowCompact }.takeIf { it >= 0 } ?: size
             add(index, LogLine.Now(nowCompact))
         }
     }
+    // 日志已经显示过内容以后，后来才取到的歌（按时段取回来的）展开着淡入，而不是一下子插进来。
+    val shown = remember { LogShown() }
+    SideEffect { if (lines.isNotEmpty()) shown.hasContent = true }
     val today = now.toLocalDateTime(TimeZone.of("Asia/Tokyo")).date
     val timeWidth = if (wide) 52.dp else 46.dp
     val railWidth = if (wide) 30.dp else 26.dp
@@ -149,7 +163,7 @@ internal fun BroadcastLog(
                 Modifier.padding(top = 6.dp).weight(1f, fill = false).verticalScroll(rowsScroll)
             } else {
                 Modifier.padding(top = 6.dp)
-            },
+            }.fadeInOnChange(lines.isEmpty()),
         ) {
             if (lines.isEmpty()) {
                 Text(
@@ -160,6 +174,7 @@ internal fun BroadcastLog(
                 )
             }
             lines.forEach { line ->
+                key(line.key()) {
                 when (line) {
                     is LogLine.Program -> ProgramLine(
                         entry = line.entry,
@@ -181,22 +196,30 @@ internal fun BroadcastLog(
                         wide = wide,
                         columns = columns,
                     )
-                    is LogLine.Song -> SongLine(
-                        song = line.song,
-                        program = line.program,
-                        active = replayingStartAt != null && line.song.startCompact == activeSongStart,
-                        onPlaySong = onPlaySong?.takeIf { line.playable },
-                        timeWidth = timeWidth,
-                        railWidth = railWidth,
-                        wide = wide,
-                        columns = columns,
-                    )
+                    is LogLine.Song -> AnimatedVisibility(
+                        visibleState = remember { MutableTransitionState(line.visible && !shown.hasContent) }
+                            .apply { targetState = line.visible },
+                        enter = expandVertically(animationSpec = tween(durationMillis = 320, easing = RadikoMotion.Ease)) + fadeIn(tween(durationMillis = 240)),
+                        exit = shrinkVertically(animationSpec = tween(durationMillis = 320, easing = RadikoMotion.Ease)) + fadeOut(tween(durationMillis = 160)),
+                    ) {
+                        SongLine(
+                            song = line.song,
+                            program = line.program,
+                            active = replayingStartAt != null && line.song.startCompact == activeSongStart,
+                            onPlaySong = onPlaySong?.takeIf { line.playable },
+                            timeWidth = timeWidth,
+                            railWidth = railWidth,
+                            wide = wide,
+                            columns = columns,
+                        )
+                    }
                     is LogLine.Now -> NowLine(
                         time = calendarClock(line.start),
                         timeWidth = timeWidth,
                         railWidth = railWidth,
                         modifier = Modifier.onPlaced { nowLineY = it.positionInParent().y.toInt() },
                     )
+                }
                 }
             }
         }
@@ -208,11 +231,14 @@ internal fun BroadcastLog(
             }
         }
         HorizontalDivider(thickness = 1.dp, color = palette.line, modifier = Modifier.padding(top = 4.dp))
+        val scheduleInteraction = remember { MutableInteractionSource() }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
-                .clickable(role = Role.Button, onClick = onOpenSchedule),
+                .alpha(animatedHoverAlpha(scheduleInteraction))
+                .hoverIfSupported(scheduleInteraction)
+                .clickable(interactionSource = scheduleInteraction, indication = null, role = Role.Button, onClick = onOpenSchedule),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -224,6 +250,13 @@ internal fun BroadcastLog(
             Icon(PlayerIcons.ChevronRight, contentDescription = null, tint = palette.info, modifier = Modifier.size(18.dp))
         }
     }
+}
+
+/** 每一行在列表里的身份：展开、收起时同一行的动画状态不会串到别的行上。 */
+private fun LogLine.key(): String = when (this) {
+    is LogLine.Program -> "p:${entry.program.startAt}"
+    is LogLine.Song -> "s:${program.startAt}:${song.startCompact}:${song.title}"
+    is LogLine.Now -> "now"
 }
 
 /** 宽日志（columns）里主持人 / 歌手那一列的宽度；后面是「N 首歌」[LogCountColumn] 和 ▶。 */
@@ -322,17 +355,28 @@ private fun ProgramLine(
         val countButton: @Composable () -> Unit = {
             // 回听中的那一档歌已经全部展开，不用再折叠。
             if (past && !replaying && entry.songs.isNotEmpty()) {
+                // 「N 首歌 ▾」：悬停变浅，展开时箭头 0.32 秒转过去。
+                val countInteraction = remember { MutableInteractionSource() }
+                val turn by animateFloatAsState(
+                    targetValue = if (expanded) 180f else 0f,
+                    animationSpec = RadikoMotion.scale(),
+                    label = "song_count_chevron",
+                )
                 Row(
-                    modifier = Modifier.height(32.dp).clickable(role = Role.Button, onClick = onToggle),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .alpha(animatedHoverAlpha(countInteraction))
+                        .hoverIfSupported(countInteraction)
+                        .clickable(interactionSource = countInteraction, indication = null, role = Role.Button, onClick = onToggle),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Text(strings.songCount(entry.songs.size), style = playerTextStyle(13, FontWeight.Medium), color = palette.info)
                     Icon(
-                        if (expanded) PlayerIcons.ChevronUp else PlayerIcons.ChevronDown,
+                        PlayerIcons.ChevronDown,
                         contentDescription = null,
                         tint = palette.info,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(14.dp).rotate(turn),
                     )
                 }
             }
@@ -607,4 +651,9 @@ private fun NowLine(time: String, timeWidth: Dp, railWidth: Dp, modifier: Modifi
             Box(Modifier.fillMaxWidth().height(1.dp).background(palette.accent))
         }
     }
+}
+
+/** 日志是不是已经显示过内容（不是 State：只在新的一行第一次出现时读一下）。 */
+private class LogShown {
+    var hasContent = false
 }

@@ -1,5 +1,8 @@
 package com.radiko.ui.screens
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -70,6 +73,21 @@ internal fun ProgressScrubber(
     val seekable = onSeek != null
 
     var trackWidth by remember { mutableStateOf(0) }
+    // 手机上拖过一首歌的开头时轻轻一震（canvas「手机端动效」第 8 条）。
+    val haptic = rememberTouchHaptic()
+    val currentTicks by rememberUpdatedState(ticks)
+    // 圆点：悬停在进度条上时稍大，按住拖动时再大一点（0.32 秒，主曲线）；手机上按住时从 8 变 12，手指挡不住。
+    val trackInteraction = remember { MutableInteractionSource() }
+    val trackHovered by trackInteraction.collectIsHoveredAsState()
+    val thumbRadius by animateDpAsState(
+        targetValue = when {
+            dragFraction != null -> if (touchMotion) 12.dp else 10.dp
+            trackHovered && seekable -> 9.dp
+            else -> 8.dp
+        },
+        animationSpec = RadikoMotion.scale(),
+        label = "scrubber_thumb",
+    )
 
     Column(modifier = modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -78,6 +96,7 @@ internal fun ProgressScrubber(
                 .fillMaxWidth()
                 .height(30.dp)
                 .onSizeChanged { trackWidth = it.width }
+                .hoverIfSupported(trackInteraction)
                 .semantics {
                     contentDescription = strings.programProgress
                     if (valueText.isNotBlank()) stateDescription = valueText
@@ -104,7 +123,12 @@ internal fun ProgressScrubber(
                                         dragFraction?.let { currentOnSeek?.invoke(it) }
                                         break
                                     }
-                                    dragFraction = fractionAt(change.position.x)
+                                    val previous = dragFraction
+                                    val next = fractionAt(change.position.x)
+                                    if (previous != null && currentTicks.any { (it - previous) * (it - next) < 0f }) {
+                                        haptic()
+                                    }
+                                    dragFraction = next
                                     change.consume()
                                 }
                                 dragFraction = null
@@ -143,7 +167,7 @@ internal fun ProgressScrubber(
                     if (seekable) {
                         drawCircle(
                             color = colors.ink,
-                            radius = 8.dp.toPx(),
+                            radius = thumbRadius.toPx(),
                             center = Offset(size.width * shown, trackTop + trackHeight / 2f),
                         )
                     }
@@ -181,7 +205,9 @@ private fun ScrubBubbleView(bubble: ScrubBubble, fraction: Float, trackWidth: In
                 val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
                 layout(0, 0) {
                     val x = (trackWidth * fraction - placeable.width * fraction).roundToInt()
-                    placeable.place(x, -placeable.height - 4.dp.roundToPx())
+                    // 手机上气泡放在手指上方 44dp（手指按在进度条中间，会挡住下面的东西）。
+                    val gap = if (touchMotion) 29.dp else 4.dp
+                    placeable.place(x, -placeable.height - gap.roundToPx())
                 }
             }
             .widthIn(max = 260.dp)

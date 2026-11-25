@@ -202,7 +202,30 @@ class PlayerViewModelTest {
         assertEquals(pastStart + 12.minutes + 30.seconds, request.timefree?.seekAt)
         assertTrue(request.streamUrl.endsWith("seek=20261122221230"))
         assertEquals(pastStart + 12.minutes + 30.seconds, timefree.position)
+        assertTrue(state.isLoading, "会话交给播放器以后还在缓冲，接着转圈")
+
+        player.startSounding()
+        runCurrent()
         assertFalse(state.isLoading)
+        assertTrue(state.isPlaying)
+    }
+
+    @Test
+    fun selectionAndSpinnerAppearBeforeTheSessionIsReady() = vmTest {
+        vm.playStation("TBS")
+        // 还没跑任何协程（认证、取流都没开始），界面已经是新台、在转圈。
+        assertEquals("TBS", state.currentStation?.id)
+        assertTrue(state.isLoading)
+        runCurrent()
+        assertTrue(state.isLoading, "播放器还没出声")
+        player.startSounding()
+        runCurrent()
+        assertFalse(state.isLoading)
+
+        vm.playStation("LFR")
+        assertEquals("LFR", state.currentStation?.id)
+        assertNull(state.currentProgram, "上一个台的节目不能留在新台上")
+        assertTrue(state.isLoading)
     }
 
     @Test

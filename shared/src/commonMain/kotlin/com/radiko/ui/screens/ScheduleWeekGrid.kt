@@ -1,5 +1,10 @@
 package com.radiko.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -364,6 +369,22 @@ private fun WeekBlockView(
     val time = broadcastClock(program.startAt, dayKey)
     val title = if (offAir) strings.offAir else program.title
     val clickable = !offAir && status != ProgramStatus.NotReplayable
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val onAir = status == ProgramStatus.OnAir
+    // 正在播的那档默认就是选中的，仍然用红框表示「正在播」。
+    val restBorder = when {
+        onAir -> palette.accent
+        selected -> palette.info
+        status == ProgramStatus.Replayable -> palette.lineStrong
+        else -> palette.line
+    }
+    val borderColor by animateColorAsState(
+        targetValue = if (hovered && clickable && !onAir && !selected) palette.lineHover else restBorder,
+        animationSpec = RadikoMotion.color(),
+        label = "week_block_border",
+    )
+    val pressScale = animatedPressScale(interactionSource, hoverScale = 1f, pressScale = 0.97f, enabled = clickable)
 
     Box(
         modifier = Modifier
@@ -371,19 +392,25 @@ private fun WeekBlockView(
             .fillMaxWidth()
             .offset(y = MinuteHeight * block.startMinute)
             .height(height.dp)
+            .scaled(pressScale)
             .clip(shape)
             .background(background)
             .then(
-                when {
-                    // 正在播的那档默认就是选中的，仍然用红框表示「正在播」。
-                    status == ProgramStatus.OnAir -> Modifier.border(2.dp, palette.accent, shape)
-                    selected -> Modifier.border(2.dp, palette.info, shape)
-                    blocked || offAir -> Modifier.dashedBorder(palette.lineStrong, 6.dp)
-                    status == ProgramStatus.Replayable -> Modifier.border(1.dp, palette.lineStrong, shape)
-                    else -> Modifier.border(1.dp, palette.line, shape)
+                if (blocked || offAir) {
+                    Modifier.dashedBorder(palette.lineStrong, 6.dp)
+                } else {
+                    Modifier.border(if (onAir || selected) 2.dp else 1.dp, borderColor, shape)
                 },
             )
-            .then(if (clickable) Modifier.clickable(role = Role.Button) { onClick(program, status) } else Modifier)
+            .then(
+                if (clickable) {
+                    Modifier
+                        .hoverIfSupported(interactionSource)
+                        .clickable(interactionSource = interactionSource, indication = null, role = Role.Button) { onClick(program, status) }
+                } else {
+                    Modifier
+                },
+            )
             .semantics { this.selected = selected }
             .padding(if (tiny || bare) PaddingValues(horizontal = 6.dp) else PaddingValues(horizontal = 7.dp, vertical = 4.dp)),
     ) {
