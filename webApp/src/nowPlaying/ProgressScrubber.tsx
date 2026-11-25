@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import { haptic } from "../touchMotion";
 
 export interface ProgressScrubberProps {
   /** 播放位置（0–1）。 */
@@ -65,7 +66,12 @@ export function ProgressScrubber({
       return;
     }
     event.stopPropagation();
-    setDragFraction(fractionAt(event.clientX));
+    const next = fractionAt(event.clientX);
+    // 手指拖过一首歌的开头：轻轻一震（只在触摸设备上）。
+    if (event.pointerType !== "mouse" && ticks.some((tick) => (tick - dragFraction) * (tick - next) < 0)) {
+      haptic();
+    }
+    setDragFraction(next);
   }
 
   function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>): void {

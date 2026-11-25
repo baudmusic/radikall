@@ -208,8 +208,8 @@ function ScheduleRow({
       ) : status === "not-replayable" ? (
         <span className="schedule-blocked">{copy.notReplayable}</span>
       ) : status === "upcoming" ? (
-        <span className="schedule-chevron">
-          <ChevronIcon direction={expanded ? "up" : "down"} size={18} />
+        <span className={`schedule-chevron ${expanded ? "open" : ""}`}>
+          <ChevronIcon direction="down" size={18} />
         </span>
       ) : null}
       {status === "on-air" ? (

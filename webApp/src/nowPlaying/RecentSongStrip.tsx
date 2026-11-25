@@ -7,7 +7,7 @@ import { MusicIcon } from "./icons";
  */
 export function RecentSongStrip({ song, note }: { song: OnAirSong; note: string | null }) {
   return (
-    <div className="song-strip">
+    <div key={`${song.title}-${song.artist}`} className="song-strip appear">
       <SongArt song={song} className="song-strip-art" />
       <div className="song-strip-copy">
         <div className="clip1 song-strip-title">{song.title}</div>

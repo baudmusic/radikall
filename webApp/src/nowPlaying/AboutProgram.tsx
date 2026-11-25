@@ -23,7 +23,12 @@ export function AboutProgram({
 
   useLayoutEffect(() => {
     const element = textRef.current;
-    if (element == null || expanded) {
+    // 换成没有简介的节目时，上一档留下的「文字超出」要清掉，不然会多出一个「展开全文」。
+    if (element == null) {
+      setOverflowing(false);
+      return;
+    }
+    if (expanded) {
       return;
     }
     const measure = () => setOverflowing(element.scrollHeight > element.clientHeight + 1);
@@ -37,9 +42,9 @@ export function AboutProgram({
     <section className="about">
       <h2 className="section-title">{copy.aboutTitle}</h2>
       {blocks.length === 0 ? (
-        <p className="about-empty">{copy.noDescription}</p>
+        <p className="about-empty appear">{copy.noDescription}</p>
       ) : (
-        <div ref={textRef} className={`about-text ${expanded ? "expanded" : ""}`}>
+        <div key={text} ref={textRef} className={`about-text appear ${expanded ? "expanded" : ""}`}>
           {blocks.map((block, index) => (
             <p key={`${index}-${block.slice(0, 16)}`}>{block}</p>
           ))}
