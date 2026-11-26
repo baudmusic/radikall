@@ -1,5 +1,9 @@
 package com.radiko.ui.screens
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.animation.AnimatedVisibility
@@ -440,6 +444,8 @@ fun HomeScreen(
 
             playerState.pendingMobileDataStationId?.let { stationId ->
                 val stationName = StationRegistry.getStation(stationId)?.name ?: stationId
+                // 同意一次后这次启动里不再问；勾了「不再提示」就把设置里的确认关掉（设置里可以再打开）。
+                var dontAskAgain by remember { mutableStateOf(false) }
                 AlertDialog(
                     onDismissRequest = playerViewModel::dismissMobileDataPlaybackPrompt,
                     title = {
@@ -449,13 +455,36 @@ fun HomeScreen(
                         )
                     },
                     text = {
-                        Text(
-                            text = strings.mobileDataPromptBody(stationName),
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                        )
+                        Column {
+                            Text(
+                                text = strings.mobileDataPromptBody(stationName),
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .padding(top = 12.dp)
+                                    .toggleable(value = dontAskAgain, role = Role.Checkbox, onValueChange = { dontAskAgain = it }),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = dontAskAgain,
+                                    onCheckedChange = null,
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = radikoPalette().info,
+                                        uncheckedColor = radikoPalette().ink.copy(alpha = 0.55f),
+                                        checkmarkColor = radikoPalette().page,
+                                    ),
+                                )
+                                Text(
+                                    text = strings.dontAskAgain,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(start = 8.dp),
+                                )
+                            }
+                        }
                     },
                     confirmButton = {
-                        TextButton(onClick = playerViewModel::confirmMobileDataPlayback) {
+                        TextButton(onClick = { playerViewModel.confirmMobileDataPlayback(dontAskAgain) }) {
                             Text(text = strings.continuePlayback, color = radikoPalette().accent)
                         }
                     },

@@ -138,11 +138,24 @@ class PlayerViewModel internal constructor(
 
     /** 移动网络确认框点「继续」后要做的事。 */
     private var pendingPlayback: (() -> Unit)? = null
+
+    /**
+     * 这次启动里已经同意过用移动网络播放：之后换台、回听都不再问（一般软件的做法），
+     * 下次启动再问一次。设置里把「用移动网络前确认」重新打开时也会重新开始问。
+     */
+    private var mobileDataApprovedThisLaunch = false
     private var recoveryAttempts = 0
     private var lastFailureAtMillis = 0L
     private var hasAttemptedStartupPlayback = false
 
     init {
+        scope.launch {
+            var confirming = settings.state.value.confirmMobileDataPlayback
+            settings.state.collect { current ->
+                if (current.confirmMobileDataPlayback && !confirming) mobileDataApprovedThisLaunch = false
+                confirming = current.confirmMobileDataPlayback
+            }
+        }
         scope.launch {
             radioPlayer.isPlaying.collect { isPlaying ->
                 // 转圈一直转到真的出声为止：会话交给播放器以后它还要缓冲，中间不能先变回三角。
@@ -242,8 +255,14 @@ class PlayerViewModel internal constructor(
         requestPlayback(stationId, bypassCellularConfirmation) { startLive(stationId) }
     }
 
-    fun confirmMobileDataPlayback() {
+    /**
+     * 移动网络确认框点了「继续播放」。之后这次启动里不再问；[dontAskAgain]（勾了「不再提示」）时
+     * 把设置里的确认关掉，以后都不问。
+     */
+    fun confirmMobileDataPlayback(dontAskAgain: Boolean = false) {
         if (_state.value.pendingMobileDataStationId == null) return
+        mobileDataApprovedThisLaunch = true
+        if (dontAskAgain) settings.disableMobileDataConfirmation()
         val start = pendingPlayback
         pendingPlayback = null
         _state.update { it.copy(pendingMobileDataStationId = null, error = null) }
@@ -437,6 +456,7 @@ class PlayerViewModel internal constructor(
             return
         }
         if (!bypassCellularConfirmation &&
+            !mobileDataApprovedThisLaunch &&
             current.confirmMobileDataPlayback &&
             connection == ConnectionType.CELLULAR
         ) {

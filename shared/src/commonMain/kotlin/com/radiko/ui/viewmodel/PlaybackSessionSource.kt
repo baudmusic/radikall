@@ -61,6 +61,8 @@ internal interface PlayerSettingsStore {
     val state: StateFlow<AppSettings>
     fun rememberLastStation(stationId: String)
     fun rememberLastArea(areaId: String)
+    /** 移动网络确认框里勾了「不再提示」：把设置里的「用移动网络前确认」关掉。 */
+    fun disableMobileDataConfirmation()
 }
 
 internal fun SettingsRepository.asPlayerSettingsStore(): PlayerSettingsStore {
@@ -69,5 +71,6 @@ internal fun SettingsRepository.asPlayerSettingsStore(): PlayerSettingsStore {
         override val state: StateFlow<AppSettings> get() = repository.state
         override fun rememberLastStation(stationId: String) = repository.rememberLastStation(stationId)
         override fun rememberLastArea(areaId: String) = repository.rememberLastArea(areaId)
+        override fun disableMobileDataConfirmation() = repository.updateConfirmMobileDataPlayback(false)
     }
 }
