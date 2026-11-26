@@ -119,6 +119,7 @@ class PlayerViewModelTest {
         override val state = MutableStateFlow(initial)
         override fun rememberLastStation(stationId: String) = state.update { it.copy(lastStationId = stationId) }
         override fun rememberLastArea(areaId: String) = state.update { it.copy(lastAreaId = areaId) }
+        override fun disableMobileDataConfirmation() = state.update { it.copy(confirmMobileDataPlayback = false) }
     }
 
     private class Harness(
@@ -127,6 +128,7 @@ class PlayerViewModelTest {
         val player: FakeRadioPlayer,
         val sessions: FakeSessions,
         val now: () -> Instant,
+        val settings: FakeSettings,
     ) {
         val state get() = vm.state.value
         val timefree get() = assertIs<PlaybackMode.Timefree>(state.mode)
@@ -147,16 +149,17 @@ class PlayerViewModelTest {
         }
         val player = FakeRadioPlayer()
         val sessions = FakeSessions().apply { currentProgram = onAir }
+        val fakeSettings = FakeSettings(settings)
         val vm = PlayerViewModel(
             sessions = sessions,
             radioPlayer = player,
-            settings = FakeSettings(settings),
+            settings = fakeSettings,
             clock = clock,
             connectionType = { connection },
             dispatcher = StandardTestDispatcher(testScheduler),
         )
         try {
-            Harness(this, vm, player, sessions, clock::now).apply {
+            Harness(this, vm, player, sessions, clock::now, fakeSettings).apply {
                 runCurrent()
                 block()
             }
@@ -549,6 +552,46 @@ class PlayerViewModelTest {
         runCurrent()
         assertNull(state.pendingMobileDataStationId)
         assertEquals(2, player.requests.size)
+    }
+
+    @Test
+    fun mobileDataIsAskedOncePerLaunch() = vmTest(connection = ConnectionType.CELLULAR) {
+        vm.playStation("TBS")
+        runCurrent()
+        assertEquals("TBS", state.pendingMobileDataStationId)
+
+        vm.confirmMobileDataPlayback()
+        runCurrent()
+        assertEquals(1, player.requests.size)
+
+        // 换台、停了再放都不再问。
+        vm.playStation("LFR")
+        runCurrent()
+        assertNull(state.pendingMobileDataStationId)
+        assertEquals("live://LFR", player.requests.last().streamUrl)
+        vm.stop()
+        vm.playStation("TBS")
+        runCurrent()
+        assertNull(state.pendingMobileDataStationId)
+        assertEquals(3, player.requests.size)
+        assertTrue(settings.state.value.confirmMobileDataPlayback, "没勾「不再提示」，设置不变")
+    }
+
+    @Test
+    fun dontAskAgainTurnsOffTheSettingAndReEnablingAsksAgain() = vmTest(connection = ConnectionType.CELLULAR) {
+        vm.playStation("TBS")
+        runCurrent()
+        vm.confirmMobileDataPlayback(dontAskAgain = true)
+        runCurrent()
+        assertFalse(settings.state.value.confirmMobileDataPlayback)
+        assertEquals(1, player.requests.size)
+
+        // 用户在设置里又把确认打开：重新开始问。
+        settings.state.update { it.copy(confirmMobileDataPlayback = true) }
+        runCurrent()
+        vm.playStation("LFR")
+        runCurrent()
+        assertEquals("LFR", state.pendingMobileDataStationId)
     }
 
     @Test

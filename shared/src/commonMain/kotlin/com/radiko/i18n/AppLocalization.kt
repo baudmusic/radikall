@@ -180,6 +180,7 @@ class AppStrings internal constructor(
     val noStationsFound: String get() = text("没有找到电台", "沒有找到電台", "No stations found", "放送局が見つかりません", "방송국을 찾을 수 없습니다")
     val mobileDataPromptTitle: String get() = text("使用移动网络播放？", "使用行動網路播放？", "Play on mobile data?", "モバイル回線で再生しますか？", "모바일 데이터로 재생할까요?")
     val continuePlayback: String get() = text("继续播放", "繼續播放", "Continue", "再生を続ける", "계속 재생")
+    val dontAskAgain: String get() = text("不再提示", "不再提示", "Don't ask again", "今後は確認しない", "다시 묻지 않기")
     val updateAvailableTitle: String get() = text("发现新版本", "發現新版本", "New version", "新しいバージョン", "새 버전")
     fun updateCurrentVersion(version: String): String =
         text("当前 $version", "目前 $version", "Current $version", "現在 $version", "현재 $version")
