@@ -801,6 +801,94 @@ val aboutCreditsUrl: String get() = "https://github.com/jackyzy823/rajiko"
         else -> dayOfWeek.name.take(3)
     }
 
+    // ===== 第五轮：分区导航、节目搜索、我的、开播提醒 =====
+    val tabRadio: String get() = text("电台", "電台", "Stations", "放送局", "방송국")
+    val tabSearch: String get() = text("搜索", "搜尋", "Search", "検索", "검색")
+    val tabMine: String get() = text("我的", "我的", "Library", "マイ", "보관함")
+    val searchProgramsPlaceholder: String get() = text("搜索节目、主持人、电台", "搜尋節目、主持人、電台", "Search programs, hosts, stations", "番組・出演者・放送局を検索", "프로그램, 진행자, 방송국 검색")
+    val recentSearches: String get() = text("最近搜索", "最近搜尋", "Recent searches", "最近の検索", "최근 검색")
+    val popularTitle: String get() = text("大家在回听", "大家在回聽", "Popular replays", "みんなが聴いている", "많이 듣는 다시 듣기")
+    fun popularSubtitle(area: String): String = text("$area · 过去 7 天", "$area · 過去 7 天", "$area · past 7 days", "$area・過去7日間", "$area · 최근 7일")
+    val searchSectionNow: String get() = text("正在播", "正在播", "On air now", "放送中", "방송 중")
+    val searchSectionUpcoming: String get() = text("将播出", "即將播出", "Coming up", "これから", "방송 예정")
+    val searchSectionPast: String get() = text("可以回听", "可以回聽", "Replay", "タイムフリー", "다시 듣기")
+    val searchSectionStations: String get() = text("电台", "電台", "Stations", "放送局", "방송국")
+    val searchUpcomingHint: String get() = text("点铃铛设开播提醒", "點鈴鐺設開播提醒", "Tap the bell for a reminder", "ベルで放送開始をお知らせ", "종을 눌러 알림 설정")
+    val searchPastHint: String get() = text("点 ▶ 从头听", "點 ▶ 從頭聽", "Tap ▶ to play from the start", "▶ で最初から再生", "▶ 처음부터 듣기")
+    val filterAll: String get() = text("全部", "全部", "All", "すべて", "전체")
+    val filterPast: String get() = text("可回听", "可回聽", "Replay", "タイムフリー", "다시 듣기")
+    val filterUpcoming: String get() = text("将播出", "即將播出", "Upcoming", "これから", "예정")
+    fun searchCount(area: String, count: Int): String = text("$area · 共 $count 档", "$area · 共 $count 檔", "$area · $count programs", "$area・${count}件", "$area · ${count}개")
+    val searchedAsPrefix: String get() = text("按 ", "按 ", "Showing results for ", "", "")
+    val searchedAsSuffix: String get() = text(" 搜索", " 搜尋", "", " で検索", " (으)로 검색")
+    fun searchOriginalInstead(query: String): String = text("仍搜「$query」", "仍搜「$query」", "Search “$query” instead", "「$query」で検索", "‘$query’ 그대로 검색")
+    val bestMatch: String get() = text("最佳匹配", "最佳匹配", "Top match", "ベストマッチ", "최적 결과")
+    fun aliasExplanation(alias: String): String = text("「$alias」是这档节目的通称", "「$alias」是這檔節目的通稱", "“$alias” is this program's nickname", "「$alias」はこの番組の通称", "‘$alias’은(는) 이 프로그램의 약칭")
+    fun replayOn(date: String): String = text("回听 $date", "回聽 $date", "Replay $date", "$date を聴く", "$date 다시 듣기")
+    fun remindOn(date: String): String = text("提醒 $date", "提醒 $date", "Remind $date", "$date にお知らせ", "$date 알림")
+    val favoriteAction: String get() = text("收藏", "收藏", "Save", "お気に入り", "즐겨찾기")
+    val favoritedLabel: String get() = text("已收藏", "已收藏", "Saved", "お気に入り済み", "즐겨찾기됨")
+    fun mentionsOnly(count: Int, key: String): String = text(
+        "另有 $count 档节目只在介绍里提到「$key」", "另有 $count 檔節目只在介紹裡提到「$key」",
+        "$count more only mention “$key” in their description", "ほかに紹介文で「$key」に触れている番組 ${count}件", "설명에만 ‘$key’이(가) 나오는 프로그램 ${count}개",
+    )
+    fun noSearchResults(query: String): String = text("没有找到「$query」", "沒有找到「$query」", "No results for “$query”", "「$query」は見つかりませんでした", "‘$query’ 검색 결과 없음")
+    fun alsoOnStations(total: Int): String = text("等 $total 台", "等 $total 台", "+${total - 1} stations", "ほか${total - 1}局", "외 ${total - 1}개 방송국")
+    val onAirNowTag: String get() = text("直播中", "直播中", "Live", "放送中", "방송 중")
+    val notReplayable: String get() = text("不能回听", "不能回聽", "Not available", "タイムフリー対象外", "다시 듣기 불가")
+    val continueListening: String get() = text("继续收听", "繼續收聽", "Continue listening", "続きから聴く", "이어 듣기")
+    val favoriteStationsTitle: String get() = text("收藏的电台", "收藏的電台", "Saved stations", "お気に入りの放送局", "즐겨찾는 방송국")
+    val favoriteStationsHint: String get() = text("点一下就开始听", "點一下就開始聽", "Tap to listen", "タップで再生", "탭하면 재생")
+    val favoriteProgramsTitle: String get() = text("收藏的节目", "收藏的節目", "Saved programs", "お気に入りの番組", "즐겨찾는 프로그램")
+    val favoriteProgramsHint: String get() = text("铃铛：每周开播提醒", "鈴鐺：每週開播提醒", "Bell: remind me weekly", "ベル：毎週お知らせ", "종: 매주 알림")
+    val upcomingRemindersTitle: String get() = text("即将提醒", "即將提醒", "Reminders", "お知らせ予定", "예정된 알림")
+    val replayTag: String get() = text("回听", "回聽", "Replay", "タイムフリー", "다시 듣기")
+    val addAction: String get() = text("添加", "新增", "Add", "追加", "추가")
+    fun listenedFor(minutes: Long): String = text("听了 $minutes 分钟", "聽了 $minutes 分鐘", "Listened $minutes min", "${minutes}分聴取", "${minutes}분 들음")
+    fun remainingShort(minutes: Long): String {
+        val h = minutes / 60
+        val m = minutes % 60
+        return if (h > 0) text("还剩 $h 小时 $m 分", "還剩 $h 小時 $m 分", "${h}h ${m}m left", "残り${h}時間${m}分", "${h}시간 ${m}분 남음")
+        else text("还剩 $m 分", "還剩 $m 分", "${m}m left", "残り${m}分", "${m}분 남음")
+    }
+    fun weeklyAt(day: String, time: String): String = text("每$day $time", "每$day $time", "Every $day $time", "毎週${day}曜 $time", "매주 ${day}요일 $time")
+    fun nextOn(label: String): String = text("下次 $label", "下次 $label", "Next $label", "次回 $label", "다음 $label")
+    val tonight: String get() = text("今晚", "今晚", "Tonight", "今夜", "오늘 밤")
+    val noHistoryYet: String get() = text("还没有收听记录", "還沒有收聽記錄", "Nothing here yet", "まだ聴取履歴がありません", "아직 들은 기록이 없습니다")
+    val noFavoriteStationsYet: String get() = text("在播放页顶栏点 ☆ 收藏电台", "在播放頁頂欄點 ☆ 收藏電台", "Tap ☆ on the player to save a station", "再生画面の ☆ で放送局を追加", "재생 화면의 ☆로 방송국 추가")
+    val noFavoriteProgramsYet: String get() = text("在播放页「关于本节目」里点 ☆ 收藏节目", "在播放頁「關於本節目」裡點 ☆ 收藏節目", "Tap ☆ under “About” to save a program", "「番組について」の ☆ で番組を追加", "‘프로그램 소개’의 ☆로 프로그램 추가")
+    val noRemindersYet: String get() = text("在搜索或节目表里点铃铛设提醒", "在搜尋或節目表裡點鈴鐺設提醒", "Tap a bell in search or the schedule", "検索や番組表のベルで設定", "검색이나 편성표의 종을 눌러 설정")
+    val reminderSheetTitle: String get() = text("开播提醒", "開播提醒", "Reminder", "放送開始のお知らせ", "방송 시작 알림")
+    val reminderAtStart: String get() = text("开播时", "開播時", "When it starts", "開始時", "시작할 때")
+    fun reminderMinutesBefore(minutes: Int): String = text("提前 $minutes 分钟", "提前 $minutes 分鐘", "$minutes min before", "${minutes}分前", "${minutes}분 전")
+    val reminderWeekly: String get() = text("每周都提醒", "每週都提醒", "Every week", "毎週お知らせ", "매주 알림")
+    val reminderWeeklyHint: String get() = text("每周这个时候播出时都提醒你，并加入收藏的节目", "每週這個時候播出時都提醒你，並加入收藏的節目", "Remind me each week and save the program", "毎週この時間にお知らせし、お気に入りに追加", "매주 알려 주고 즐겨찾기에 추가")
+    val reminderRemove: String get() = text("取消提醒", "取消提醒", "Remove reminder", "お知らせを解除", "알림 해제")
+    val doneAction: String get() = text("完成", "完成", "Done", "完了", "완료")
+    val reminderOnce: String get() = text("只提醒这一次", "只提醒這一次", "Just this once", "今回だけ", "이번만")
+    val reminderWeeklyShort: String get() = text("每周", "每週", "Weekly", "毎週", "매주")
+    fun reminderNotificationTitle(title: String): String = text("「$title」快开始了", "「$title」快開始了", "“$title” is about to start", "「$title」がまもなく始まります", "‘$title’ 곧 시작")
+    fun reminderNotificationBody(station: String, time: String): String = text("$station · $time 开播，点这里收听", "$station · $time 開播，點這裡收聽", "$station · starts at $time. Tap to listen.", "$station・${time}開始。タップで再生", "$station · $time 시작. 탭하여 듣기")
+    val reminderChannelName: String get() = text("开播提醒", "開播提醒", "Program reminders", "放送開始のお知らせ", "방송 시작 알림")
+    val favoriteStationAction: String get() = text("收藏这个台", "收藏這個台", "Save station", "放送局をお気に入りに追加", "방송국 즐겨찾기")
+    val unfavoriteStationAction: String get() = text("取消收藏这个台", "取消收藏這個台", "Remove saved station", "お気に入りから外す", "즐겨찾기 해제")
+    val favoriteProgramAction: String get() = text("收藏这档节目", "收藏這檔節目", "Save this program", "この番組をお気に入りに", "이 프로그램 즐겨찾기")
+    val favoriteProgramDone: String get() = text("已收藏这档节目", "已收藏這檔節目", "Program saved", "お気に入りに追加済み", "즐겨찾기됨")
+    val remindAction: String get() = text("提醒", "提醒", "Remind", "お知らせ", "알림")
+    fun showAllStations(count: Int): String = text("全部 $count 个电台", "全部 $count 個電台", "All $count stations", "全${count}局", "전체 ${count}개 방송국")
+    val showFewerStations: String get() = text("收起", "收起", "Show fewer", "閉じる", "접기")
+    fun moreAirings(count: Int): String = text("还有 $count 次播出", "還有 $count 次播出", if (count > 1) "$count more airings" else "1 more airing", "ほか${count}回の放送", "다른 방송 ${count}회")
+    val hideAirings: String get() = text("收起", "收起", "Hide", "閉じる", "접기")
+    val recentStationsTitle: String get() = text("最近听过的台", "最近聽過的台", "Recently played", "最近聴いた放送局", "최근 들은 방송국")
+    val recentStationsHint: String get() = text("点一下接着听直播", "點一下接著聽直播", "Tap to listen live", "タップでライブを再生", "탭하면 라이브 재생")
+    val continueListeningEmpty: String get() = text(
+        "回听过的节目会在这里，从上次停下的地方接着听",
+        "回聽過的節目會在這裡，從上次停下的地方接著聽",
+        "Replays you start show up here, ready to pick up where you left off",
+        "タイムフリーで聴いた番組は、ここから続きを再生できます",
+        "다시 듣기한 프로그램을 여기서 이어 들을 수 있어요",
+    )
+
     private fun text(
         simplifiedChinese: String,
         traditionalChinese: String,

@@ -105,6 +105,11 @@ class DesktopTrayController(
         }
     }
 
+    /** 托盘通知（开播提醒）。系统不支持托盘时什么都不做。 */
+    fun notify(title: String, body: String) {
+        trayIcon?.displayMessage(title, body, TrayIcon.MessageType.INFO)
+    }
+
     fun dispose() {
         hidePopup()
         trayIcon?.let { icon ->

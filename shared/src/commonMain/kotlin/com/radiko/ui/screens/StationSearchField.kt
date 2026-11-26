@@ -1,7 +1,11 @@
 package com.radiko.ui.screens
 
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -41,6 +45,10 @@ internal fun StationSearchField(
     modifier: Modifier = Modifier,
     height: Dp = 38.dp,
     autoFocus: Boolean = false,
+    /** 回车（键盘上的「搜索」）：节目搜索用它记进最近搜索。 */
+    onSubmit: (() -> Unit)? = null,
+    /** 清空按钮的无障碍说明。 */
+    clearLabel: String? = null,
 ) {
     val palette = radikoPalette()
     val interactionSource = remember { MutableInteractionSource() }
@@ -60,6 +68,8 @@ internal fun StationSearchField(
         value = query,
         onValueChange = onQueryChange,
         singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = if (onSubmit != null) ImeAction.Search else ImeAction.Default),
+        keyboardActions = KeyboardActions(onSearch = { onSubmit?.invoke() }),
         textStyle = playerTextStyle(14).copy(color = palette.ink),
         cursorBrush = SolidColor(palette.info),
         interactionSource = interactionSource,
@@ -72,16 +82,33 @@ internal fun StationSearchField(
                     .fillMaxWidth()
                     .height(height)
                     .border(1.dp, borderColor, shape)
-                    .padding(start = 14.dp, end = 16.dp),
+                    .padding(start = 14.dp, end = if (query.isEmpty()) 16.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(PlayerIcons.Search, contentDescription = null, tint = palette.ink3, modifier = Modifier.size(16.dp))
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) {
                         Text(placeholder, style = playerTextStyle(14), color = palette.ink3, maxLines = 1)
                     }
                     field()
+                }
+                // 有字时右边一个 ✕：一下清空，焦点留在框里接着输入。
+                if (query.isNotEmpty()) {
+                    val clearInteraction = remember { MutableInteractionSource() }
+                    val tint = animatedHoverTint(clearInteraction, rest = palette.ink2)
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .hoverIfSupported(clearInteraction)
+                            .clickable(interactionSource = clearInteraction, indication = null) {
+                                onQueryChange("")
+                                runCatching { focusRequester.requestFocus() }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(PlayerIcons.Close, contentDescription = clearLabel, tint = tint, modifier = Modifier.size(14.dp))
+                    }
                 }
             }
         },

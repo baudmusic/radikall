@@ -77,6 +77,8 @@ fun PlayerBar(
     untilLabel: String? = null,
     /** 刚按下、还没查到节目时先显示的节目（首页列表里这个台正在播的）。 */
     fallbackProgram: ProgramEntry? = null,
+    /** 下面没有分区导航时才让出系统导航栏的位置（有导航时由导航让）。 */
+    applyNavigationBarPadding: Boolean = true,
     wide: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
@@ -129,8 +131,8 @@ fun PlayerBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(start = 12.dp, end = 12.dp, bottom = if (wide) 20.dp else 16.dp),
+            .then(if (applyNavigationBarPadding) Modifier.navigationBarsPadding() else Modifier)
+            .padding(start = 12.dp, end = 12.dp, bottom = if (wide) 20.dp else if (applyNavigationBarPadding) 16.dp else 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Box(

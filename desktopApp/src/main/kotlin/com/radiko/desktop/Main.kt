@@ -1,5 +1,6 @@
 package com.radiko.desktop
 
+import com.radiko.platform.PlatformReminderScheduler
 import com.radiko.ui.app.InstallImageLoader
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -127,6 +128,9 @@ fun main() = application {
         }
 
         LaunchedEffect(Unit) {
+            // 收听记录、开播提醒；提醒到点时在托盘弹通知。
+            RadikoAppGraph.startBackgroundWork()
+            PlatformReminderScheduler.notifier = { title, body, _ -> trayController.notify(title, body) }
             playerViewModel.restorePlaybackIfNeeded()
         }
 

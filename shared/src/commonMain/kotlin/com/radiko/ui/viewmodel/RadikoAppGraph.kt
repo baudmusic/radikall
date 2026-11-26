@@ -1,5 +1,12 @@
 package com.radiko.ui.viewmodel
 
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import com.radiko.search.ProgramSearchRepository
+import com.radiko.platform.PlatformReminderScheduler
+import com.radiko.library.ListeningRecorder
+import com.radiko.library.LibraryRepository
 import com.radiko.auth.RadikoAuth
 import com.radiko.auth.TokenManager
 import com.radiko.platform.PlatformEnvironment
@@ -50,4 +57,26 @@ object RadikoAppGraph {
     }
 
     fun createStationListViewModel(): StationListViewModel = StationListViewModel()
+
+    /** 「我的」：收藏、收听记录、开播提醒、最近搜索（都存在本机）。提醒一变就重排系统闹钟 / 计时器。 */
+    val libraryRepository: LibraryRepository by lazy {
+        LibraryRepository().also { repository ->
+            repository.onRemindersChanged = { reminders -> runCatching { PlatformReminderScheduler.sync(reminders) } }
+        }
+    }
+
+    val programSearchRepository: ProgramSearchRepository by lazy { ProgramSearchRepository(httpClient) }
+
+    val searchViewModel: SearchViewModel by lazy { SearchViewModel(programSearchRepository, libraryRepository) }
+
+    private val backgroundScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
+    private var backgroundStarted = false
+
+    /** App 打开时调一次：开始记收听记录，把开播提醒排进系统。 */
+    fun startBackgroundWork() {
+        if (backgroundStarted) return
+        backgroundStarted = true
+        ListeningRecorder(libraryRepository).start(backgroundScope, playerViewModel.state)
+        runCatching { PlatformReminderScheduler.sync(libraryRepository.state.value.reminders) }
+    }
 }

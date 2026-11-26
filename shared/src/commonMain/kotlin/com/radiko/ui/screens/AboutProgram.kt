@@ -1,5 +1,9 @@
 package com.radiko.ui.screens
 
+import com.radiko.ui.viewmodel.RadikoAppGraph
+import com.radiko.library.FavoriteProgram
+import androidx.compose.runtime.collectAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -47,6 +51,8 @@ internal fun AboutProgram(
     modifier: Modifier = Modifier,
     wide: Boolean = false,
     scrollable: Boolean = false,
+    /** 简介还在取（从搜索、「我的」进来的回听，要等节目表）：先空着，不说「暂无节目介绍」。 */
+    pending: Boolean = false,
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
@@ -59,7 +65,7 @@ internal fun AboutProgram(
     Column(modifier = modifier.fillMaxWidth()) {
         Text(strings.aboutProgramTitle, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink)
         Text(
-            text = about.ifBlank { strings.noProgramDetails },
+            text = about.ifBlank { if (pending) "" else strings.noProgramDetails },
             style = playerTextStyle(14, lineHeight = 1.8f),
             color = if (about.isBlank()) palette.ink2 else palette.ink,
             maxLines = if (expanded) Int.MAX_VALUE else 3,
@@ -73,7 +79,7 @@ internal fun AboutProgram(
                 .animateContentSize(animationSpec = tween(durationMillis = 320, easing = RadikoMotion.Ease))
                 .then(if (scrollable) Modifier.weight(1f, fill = false).verticalScroll(textScroll) else Modifier),
         )
-        if (overflows || expanded || url != null) {
+        if (overflows || expanded || url != null || program != null) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = if (wide) Arrangement.spacedBy(20.dp) else Arrangement.SpaceBetween,
@@ -88,6 +94,7 @@ internal fun AboutProgram(
                 } else {
                     Spacer(Modifier)
                 }
+                program?.let { FavoriteProgramAction(it, height = if (wide) 40.dp else 44.dp) }
                 url?.let {
                     TextAction(
                         text = strings.programWebsite,
@@ -125,5 +132,35 @@ internal fun TextAction(
     ) {
         Text(text, style = playerTextStyle(textSize, FontWeight.Medium), color = color)
         icon?.let { Icon(it, contentDescription = null, tint = color, modifier = Modifier.size(16.dp)) }
+    }
+}
+
+/** 「☆ 收藏这档节目」：收藏后韓紅花实心星（「我的」→ 收藏的节目，可以设每周开播提醒）。 */
+@Composable
+private fun FavoriteProgramAction(program: ProgramEntry, height: Dp) {
+    val strings = appStrings()
+    val palette = radikoPalette()
+    val library = remember { RadikoAppGraph.libraryRepository }
+    val state by library.state.collectAsState()
+    val favorite = state.favoritePrograms.any { it.stationId == program.stationId && it.title == program.title }
+    val pop by animateFloatAsState(if (favorite) 1f else 0.85f, RadikoMotion.pop(), label = "program_star")
+    val interaction = remember { MutableInteractionSource() }
+    val alpha = animatedHoverAlpha(interaction)
+    Row(
+        modifier = Modifier
+            .height(height)
+            .alpha(alpha)
+            .hoverIfSupported(interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
+                library.toggleFavoriteProgram(
+                    FavoriteProgram(program.stationId, program.title, program.performer.orEmpty(), program.startAt, program.endAt, program.imageUrl),
+                )
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        val color = if (favorite) palette.accent else palette.info
+        Icon(if (favorite) PlayerIcons.StarFilled else PlayerIcons.Star, contentDescription = null, tint = color, modifier = Modifier.size(16.dp).scaled(if (favorite) pop else 1f))
+        Text(if (favorite) strings.favoriteProgramDone else strings.favoriteProgramAction, style = playerTextStyle(14, FontWeight.Medium), color = color)
     }
 }

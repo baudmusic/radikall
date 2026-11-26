@@ -1,5 +1,18 @@
 package com.radiko.ui.screens
 
+import com.radiko.station.ProgramEntry
+import com.radiko.program.tokyoCompactTimestamp
+import com.radiko.platform.PlatformReminderScheduler
+import com.radiko.library.nextStart
+import com.radiko.library.nextWeek
+import com.radiko.library.Reminder
+import com.radiko.library.FavoriteProgram
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Checkbox
@@ -43,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +67,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -104,6 +121,123 @@ fun HomeScreen(
     val stationGridState = rememberLazyGridState()
     val strings = appStrings()
     val drivingModeEnabled = settingsState.drivingModeEnabled
+
+    // 第五轮：分区（电台 / 搜索 / 我的）、节目搜索、我的、开播提醒（canvas「第五轮」）。
+    var tab by rememberSaveable { mutableStateOf(MainTab.Radio) }
+    val searchViewModel = remember { RadikoAppGraph.searchViewModel }
+    val searchState by searchViewModel.state.collectAsState()
+    val libraryRepository = remember { RadikoAppGraph.libraryRepository }
+    val library by libraryRepository.state.collectAsState()
+    var reminderDraft by remember { mutableStateOf<ReminderDraft?>(null) }
+    SideEffect {
+        HomeBackNavigation.register(enabled = reminderDraft != null || tab != MainTab.Radio) {
+            if (reminderDraft != null) reminderDraft = null else tab = MainTab.Radio
+        }
+    }
+    val reminderIds = remember(library.reminders) { library.reminders.map { it.id }.toSet() }
+    val favoriteProgramKeys = remember(library.favoritePrograms) { library.favoritePrograms.map { it.key }.toSet() }
+    // 一打开就预先取好「大家在回听」（换地区时重取），切到搜索页时整块直接出现。
+    LaunchedEffect(playerState.currentAreaId) {
+        searchViewModel.loadPopular(playerState.currentAreaId)
+    }
+    // 离开搜索（换分区、去播放页、设提醒）时先让搜索框失去焦点、收起键盘：
+    // 不然输入框的光标小水滴会留在播放页上面，键盘收起时还会让播放页推上来的动画卡一下。
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    // 收起时输入法会把还没确认的字（拼音、假名）丢掉或换成候选词再交上来：这一下不当成用户改了搜索词，
+    // 不然回来时搜索词没了、或者变成一个搜不到的词。
+    val ignoreQueryUntil = remember { longArrayOf(0L) }
+    fun leaveSearchField() {
+        ignoreQueryUntil[0] = Clock.System.now().toEpochMilliseconds() + 600L
+        keyboard?.hide()
+        focusManager.clearFocus(force = true)
+    }
+    fun selectTab(next: MainTab) {
+        if (next != tab) leaveSearchField()
+        tab = next
+    }
+    // 搜索框所在的页面还在不在屏幕上：手机上只在「搜索」分区，桌面上顶栏一直在（宽窄在下面量好后写进来）。
+    var isWideLayout by remember { mutableStateOf(false) }
+    fun openReminder(stationId: String, title: String, performer: String, startAt: String, endAt: String, defaultWeekly: Boolean = false) {
+        leaveSearchField()
+        PlatformReminderScheduler.requestPermission()
+        reminderDraft = ReminderDraft(stationId, title, performer, startAt, endAt, libraryRepository.reminderFor(stationId, startAt), defaultWeekly)
+    }
+    fun replay(program: ProgramEntry) {
+        leaveSearchField()
+        playerViewModel.playTimefree(program, autoPlay = true)
+        nowPlayingViewModel.show(program.stationId)
+    }
+    fun playStation(stationId: String) {
+        leaveSearchField()
+        playerViewModel.playStation(stationId)
+    }
+    // 搜到的电台：和以前首页的电台搜索一样跨区（台名、台号、地区名）。
+    val stationMatches = remember(searchState.query) {
+        if (searchState.query.isBlank()) emptyList() else StationCatalog.sections(ALL_AREAS_ID, searchState.query).flatMap { it.stations }
+    }
+    val searchActions = SearchActions(
+        onQueryChange = { query ->
+            // 切走分区时输入法会把还没确认的字（拼音、假名）当成别的候选词交上来：页面已经不在了就不理它，免得换成一个搜不到的词。
+            val typing = Clock.System.now().toEpochMilliseconds() >= ignoreQueryUntil[0]
+            if (typing && (isWideLayout || tab == MainTab.Search)) searchViewModel.onQueryChange(query, playerState.currentAreaId)
+        },
+        onSubmit = { query -> if (query.isNotBlank()) searchViewModel.submit(query, playerState.currentAreaId) },
+        onSearchOriginal = { searchViewModel.searchOriginalOnly(playerState.currentAreaId) },
+        onFilter = searchViewModel::setFilter,
+        onRemoveRecent = libraryRepository::removeRecentSearch,
+        onClearRecent = libraryRepository::clearRecentSearches,
+        onPlayLive = { stationId ->
+            searchViewModel.remember(searchState.query)
+            playStation(stationId)
+        },
+        onPlayStation = { stationId ->
+            searchViewModel.remember(searchState.query)
+            playStation(stationId)
+        },
+        onReplay = { program ->
+            searchViewModel.remember(searchState.query)
+            replay(program)
+        },
+        onRemind = { hit -> openReminder(hit.stationId, hit.title, hit.performer, hit.startAt, hit.endAt) },
+        onToggleFavorite = { hit ->
+            libraryRepository.toggleFavoriteProgram(FavoriteProgram(hit.stationId, hit.title, hit.performer, hit.startAt, hit.endAt, hit.imageUrl))
+        },
+    )
+    val mineActions = MineActions(
+        onResume = { entry ->
+            val start = entry.programStartAt?.let(::parseTokyoCompactTimestamp)
+            val position = entry.positionAt?.let(::parseTokyoCompactTimestamp)
+            if (entry.replay && entry.programStartAt != null && entry.programEndAt != null && start != null) {
+                val program = ProgramEntry(entry.stationId, entry.title, "", entry.performer.ifBlank { null }, entry.programStartAt, entry.programEndAt, null, entry.imageUrl, null)
+                playerViewModel.playTimefree(program, offset = position?.let { it - start } ?: kotlin.time.Duration.ZERO, autoPlay = true)
+                nowPlayingViewModel.show(entry.stationId)
+            } else {
+                playerViewModel.playStation(entry.stationId)
+            }
+        },
+        onPlayStation = { stationId -> playStation(stationId) },
+        // 收藏的节目旁的铃铛：和搜索页一样打开提醒卡片。已经有这档的每周提醒时打开它（可以改、可以取消）；
+        // 没有时停在下一次还来得及提醒的播出，「每周都提醒」默认开着。
+        onBell = { program ->
+            val existing = library.reminders.firstOrNull { it.weekly && it.stationId == program.stationId && it.title == program.title }
+            if (existing != null) {
+                openReminder(existing.stationId, existing.title, existing.performer, existing.startAt, existing.endAt)
+            } else {
+                val next = program.nextStart(Clock.System.now())
+                val start = parseTokyoCompactTimestamp(program.startAt)
+                val end = parseTokyoCompactTimestamp(program.endAt)
+                if (next != null && start != null && end != null) {
+                    val upcoming = Reminder(program.stationId, program.title, tokyoCompactTimestamp(next), tokyoCompactTimestamp(next + (end - start)), 5, true, program.performer)
+                        .nextWeek(Clock.System.now())
+                    openReminder(upcoming.stationId, upcoming.title, upcoming.performer, upcoming.startAt, upcoming.endAt, defaultWeekly = true)
+                }
+            }
+        },
+        onRemoveReminder = libraryRepository::removeReminder,
+        onAddStation = { selectTab(MainTab.Radio) },
+        onOpenSettings = onOpenSettings,
+    )
 
     // 卡片上的当前节目：按地区批量取、有效期内复用（见 NowOnAirRepository），时钟每 30 秒走一格，整点自动切到下一档。
     val nowOnAirRepository = remember { RadikoAppGraph.nowOnAirRepository }
@@ -182,6 +316,7 @@ fun HomeScreen(
         BoxWithConstraints(modifier = Modifier.fillMaxSize().then(if (touchMotion) Modifier.background(behindColor) else Modifier)) {
             // 横卡的栏数跟着宽度走（canvas「主页 · 横卡」）：≥1400 三栏，980–1399 两栏，手机一栏；驾驶模式卡片更大。
             val wide = maxWidth >= WideLayoutBreakpoint
+            SideEffect { isWideLayout = wide }
             val columns = when {
                 drivingModeEnabled -> GridCells.Adaptive(420.dp)
                 maxWidth >= 1400.dp -> GridCells.Fixed(3)
@@ -215,7 +350,7 @@ fun HomeScreen(
                     )
                     .then(if (touchMotion) Modifier.background(page) else Modifier),
             ) {
-                if (showHeader) {
+                val header: @Composable () -> Unit = {
                     HomeHeader(
                         wide = wide,
                         drivingMode = drivingModeEnabled,
@@ -224,32 +359,18 @@ fun HomeScreen(
                             playerViewModel.switchArea(areaId)
                             stationListViewModel.switchArea(areaId)
                         },
-                        query = stationState.searchQuery,
-                        onQueryChange = stationListViewModel::updateSearchQuery,
-                        searchOpen = showMobileSearch,
-                        onToggleSearch = {
-                            if (showMobileSearch) {
-                                stationListViewModel.updateSearchQuery("")
-                                searchOpen = false
-                            } else {
-                                searchOpen = true
-                            }
+                        query = searchState.query,
+                        onQueryChange = { query ->
+                            tab = MainTab.Search
+                            searchActions.onQueryChange(query)
                         },
+                        onSubmit = { searchActions.onSubmit(searchState.query) },
+                        nav = { HeaderNav(current = tab.takeIf { it != MainTab.Search }, onSelect = { selectTab(it) }) },
                         onOpenSettings = onOpenSettings,
                     )
                 }
-                if (showMobileSearch) {
-                    StationSearchField(
-                        query = stationState.searchQuery,
-                        onQueryChange = stationListViewModel::updateSearchQuery,
-                        placeholder = strings.searchStationsPlaceholder,
-                        height = 42.dp,
-                        autoFocus = stationState.searchQuery.isEmpty(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
-                    )
-                }
+                // 桌面的顶栏一直在；手机上顶栏属于「电台」这一页，放进下面那一页里跟着一起淡入。
+                if (showHeader && wide) header()
 
                 playerState.error?.takeIf { it.isNotBlank() }?.let { error ->
                     Text(
@@ -261,6 +382,41 @@ fun HomeScreen(
                 }
 
                 Box(modifier = Modifier.weight(1f)) {
+                    // 分区之间是平级的，不左右滑：旧的一页 0.08 秒淡掉（不和新的一页叠在一起半透明），
+                    // 新的一页 0.22 秒淡入、从下面 8dp 浮上来。
+                    val riseOffset = with(LocalDensity.current) { 8.dp.roundToPx() }
+                    AnimatedContent(
+                        targetState = tab,
+                        transitionSpec = {
+                            (fadeIn(tween(220, easing = RadikoMotion.Ease)) + slideInVertically(tween(260, easing = RadikoMotion.Ease)) { riseOffset })
+                                .togetherWith(fadeOut(tween(80)))
+                                .using(null)
+                        },
+                        label = "main_tab",
+                    ) { shownTab ->
+                    when (shownTab) {
+                    MainTab.Search -> SearchScreen(
+                        state = searchState,
+                        recentSearches = library.recentSearches,
+                        areaLabel = strings.areaLabel(playerState.currentAreaId.takeIf { it != ALL_AREAS_ID } ?: "JP13"),
+                        scopeLabel = strings.areaLabel(ALL_AREAS_ID),
+                        stationMatches = stationMatches,
+                        wide = wide,
+                        showField = !wide,
+                        reminderIds = reminderIds,
+                        favoriteProgramKeys = favoriteProgramKeys,
+                        actions = searchActions,
+                        modifier = if (wide) Modifier else Modifier.statusBarsPadding(),
+                    )
+                    MainTab.Mine -> MineScreen(
+                        library = library,
+                        wide = wide,
+                        playingStationId = playerState.currentStation?.id,
+                        actions = mineActions,
+                    )
+                    MainTab.Radio -> Column(modifier = Modifier.fillMaxSize()) {
+                    if (showHeader && !wide) header()
+                    Box(modifier = Modifier.weight(1f)) {
                     if (stationState.isEmpty) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
@@ -341,6 +497,10 @@ fun HomeScreen(
                             }
                         }
                     }
+                    }
+                    }
+                    }
+                    }
 
                     // 刚按下还没查到节目时，播放条先用首页列表里这个台正在播的节目，不显示空的提示语。
                     val barProgram = playerState.currentProgram
@@ -365,9 +525,13 @@ fun HomeScreen(
                         liveProgress = barProgram?.progressAt(clockNow),
                         untilLabel = barProgram?.let { strings.untilTime(it.endAt) },
                         fallbackProgram = barProgram,
+                        applyNavigationBarPadding = wide || drivingModeEnabled,
                         wide = wide,
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
+                }
+                if (!wide && !drivingModeEnabled) {
+                    RadikoTabBar(current = tab, onSelect = { selectTab(it) })
                 }
             }
 
@@ -441,6 +605,25 @@ fun HomeScreen(
                     },
                 )
             }
+
+            ReminderSheet(
+                draft = reminderDraft,
+                onDismiss = { reminderDraft = null },
+                onSave = { reminder ->
+                    libraryRepository.setReminder(reminder)
+                    // 「每周都提醒」：同时加入收藏的节目。
+                    if (reminder.weekly && !libraryRepository.isFavoriteProgram(reminder.stationId, reminder.title)) {
+                        libraryRepository.toggleFavoriteProgram(
+                            FavoriteProgram(reminder.stationId, reminder.title, reminder.performer, reminder.startAt, reminder.endAt),
+                        )
+                    }
+                    reminderDraft = null
+                },
+                onRemove = { reminder ->
+                    libraryRepository.removeReminder(reminder.id)
+                    reminderDraft = null
+                },
+            )
 
             playerState.pendingMobileDataStationId?.let { stationId ->
                 val stationName = StationRegistry.getStation(stationId)?.name ?: stationId
@@ -529,8 +712,9 @@ private fun HomeHeader(
     onAreaSelected: (String) -> Unit,
     query: String,
     onQueryChange: (String) -> Unit,
-    searchOpen: Boolean,
-    onToggleSearch: () -> Unit,
+    onSubmit: () -> Unit,
+    /** 桌面：地区后面的分区导航。 */
+    nav: @Composable () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
     val strings = appStrings()
@@ -563,23 +747,18 @@ private fun HomeHeader(
             onAreaSelected = onAreaSelected,
             includeAllAreas = true,
         )
+        if (wide) nav()
         Spacer(modifier = Modifier.weight(1f))
         if (wide && !drivingMode) {
             StationSearchField(
                 query = query,
                 onQueryChange = onQueryChange,
-                placeholder = strings.searchStationsPlaceholder,
+                placeholder = strings.searchProgramsPlaceholder,
+                onSubmit = onSubmit,
+                clearLabel = strings.clearAction,
                 modifier = Modifier
-                    .width(300.dp)
+                    .width(340.dp)
                     .padding(end = 8.dp),
-            )
-        }
-        if (!wide && !drivingMode) {
-            HeaderIconButton(
-                icon = PlayerIcons.Search,
-                contentDescription = strings.searchStationsPlaceholder,
-                active = searchOpen,
-                onClick = onToggleSearch,
             )
         }
         HeaderIconButton(

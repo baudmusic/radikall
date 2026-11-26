@@ -58,6 +58,14 @@ internal object PlayerIcons {
     val ChevronLeft = strokeIcon("ChevronLeft", "M15 6l-6 6 6 6")
     val ChevronRight = strokeIcon("ChevronRight", "M9 6l6 6-6 6")
     val Close = strokeIcon("Close", "M6 6l12 12M18 6L6 18")
+    // 第五轮：分区导航、提醒、收藏（和 canvas 稿里的 SVG 一致）
+    val Radio = strokeIcon("Radio", "M12 10.2a1.8 1.8 0 1 1 0 3.6a1.8 1.8 0 0 1 0-3.6z", "M8.6 15.4a4.8 4.8 0 0 1 0-6.8M15.4 8.6a4.8 4.8 0 0 1 0 6.8", "M5.8 18.2a8.8 8.8 0 0 1 0-12.4M18.2 5.8a8.8 8.8 0 0 1 0 12.4", strokeWidth = 1.7f)
+    val Person = strokeIcon("Person", "M12 4.6a3.6 3.6 0 1 1 0 7.2a3.6 3.6 0 0 1 0-7.2z", "M5 20.2c1.3-3.7 4-5.6 7-5.6s5.7 1.9 7 5.6", strokeWidth = 1.7f)
+    val Bell = strokeIcon("Bell", "M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14z", "M10 20.5a2.2 2.2 0 0 0 4 0", strokeWidth = 1.7f)
+    val BellFilled = fillIcon("BellFilled", "M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14z", "M9.6 20h4.8a2.4 2.4 0 0 1-4.8 0z")
+    val Star = strokeIcon("Star", "M12 3.8l2.5 5.2 5.6.7-4.1 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4.1-3.9 5.6-.7z", strokeWidth = 1.6f)
+    val StarFilled = fillIcon("StarFilled", "M12 3.8l2.5 5.2 5.6.7-4.1 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4.1-3.9 5.6-.7z")
+    val Check = strokeIcon("Check", "M5 12.5l4.5 4.5L19 7.5")
     /** 齿轮：墨色细线（Web 端 App.tsx 的 SettingsIcon 是同一个形状）。 */
     val Settings = strokeIcon("Settings", "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z", "M12 9a3 3 0 1 1 0 6a3 3 0 0 1 0-6z", strokeWidth = 1.6f)
     val Info = strokeIcon("Info", "M12 3a9 9 0 1 1 0 18a9 9 0 0 1 0-18z", "M12 11v6", "M12 7.5v.01")

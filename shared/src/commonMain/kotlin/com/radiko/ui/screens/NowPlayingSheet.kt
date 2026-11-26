@@ -127,7 +127,10 @@ fun NowPlayingSheet(
         val replay = timefree != null
         val liveProgram = sortedWeekly.programAt(now) ?: playerState.currentProgram.takeIf { !replay }
         // 舞台上的那一档：回听时是回听的节目，否则是正在播的。
-        val program = timefree?.program ?: liveProgram
+        // 从搜索、「我的」进来的回听只带着节目名和时间：节目表里有同一档时用节目表的（有简介、网站）。
+        val replayProgram = timefree?.program?.let { thin -> sortedWeekly.firstOrNull { it.startAt == thin.startAt } ?: thin }
+        val program = replayProgram ?: liveProgram
+        val aboutPending = timefree != null && replayProgram === timefree.program && (nowPlayingState.isLoadingSchedule || weekly.isEmpty())
         val replayOnAir = timefree != null && timefree.program.statusAt(now) == ProgramStatus.OnAir
         val actions = replayActions.activeReplayActions()
         val colors = palette.heroColors(replay = replay, followPageColor = followPageColor).animated()
@@ -337,7 +340,7 @@ fun NowPlayingSheet(
                                             .verticalScroll(heroScroll),
                                     ) {
                                         heroCard()
-                                        AboutProgram(program = program, wide = true, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
+                                        AboutProgram(program = program, pending = aboutPending, wide = true, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
                                     }
                                     Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                                         log(Modifier.weight(1f).then(measureLog), true, true)
@@ -438,7 +441,7 @@ fun NowPlayingSheet(
                             )
                             heroBody(Modifier.padding(horizontal = 20.dp))
                         }
-                        AboutProgram(program = program, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp))
+                        AboutProgram(program = program, pending = aboutPending, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp))
                         HorizontalDivider(
                             thickness = 1.dp,
                             color = palette.line,

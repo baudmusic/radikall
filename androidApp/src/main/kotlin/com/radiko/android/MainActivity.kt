@@ -1,9 +1,14 @@
 package com.radiko.android
 
+import com.radiko.platform.PlatformReminderScheduler
+import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Intent
+import android.Manifest
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import com.radiko.ui.screens.HomeBackNavigation
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -19,9 +24,16 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 
 class MainActivity : ComponentActivity() {
+    // 开播提醒的通知权限（Android 13+）：第一次设提醒时请求。
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AndroidPlatformContext.initialize(applicationContext)
+        PlatformReminderScheduler.permissionRequester = {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        playStationFromIntent(intent)
 
         setContent {
             val nowPlayingViewModel = remember { RadikoAppGraph.nowPlayingViewModel }
@@ -41,12 +53,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            BackHandler(enabled = isSettingsVisible || nowPlayingState.isVisible) {
+            val homeCanGoBack by HomeBackNavigation.canGoBack.collectAsState()
+            BackHandler(enabled = isSettingsVisible || nowPlayingState.isVisible || homeCanGoBack) {
                 when {
                     isSettingsVisible -> isSettingsVisible = false
                     // 完整节目表叠在播放页上：先关节目表，回到播放页。
                     nowPlayingState.isScheduleVisible -> nowPlayingViewModel.hideSchedule()
                     nowPlayingState.isVisible -> nowPlayingViewModel.hide()
+                    // 主页：先关开播提醒卡片，再从「搜索」「我的」回到「电台」。
+                    else -> HomeBackNavigation.goBack()
                 }
             }
 
@@ -55,5 +70,17 @@ class MainActivity : ComponentActivity() {
                 onSettingsVisibilityChange = { isSettingsVisible = it },
             )
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        playStationFromIntent(intent)
+    }
+
+    /** 点了开播提醒的通知：直接开始听这个台的直播。 */
+    private fun playStationFromIntent(intent: Intent?) {
+        val stationId = intent?.getStringExtra(PlatformReminderScheduler.EXTRA_PLAY_STATION) ?: return
+        intent.removeExtra(PlatformReminderScheduler.EXTRA_PLAY_STATION)
+        RadikoAppGraph.playerViewModel.playStation(stationId)
     }
 }
