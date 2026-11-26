@@ -158,7 +158,7 @@ function EqualizerIcon({ playing }: { playing: boolean }) {
 }
 
 /** 按测量好的墨迹范围裁掉台标的透明边；没有测量数据或高清图加载失败时，退回普通缩放的小图。 */
-function StationLogo({
+export function StationLogo({
   station,
   size,
   scale,

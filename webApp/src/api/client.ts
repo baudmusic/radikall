@@ -4,6 +4,7 @@ import type {
   LiveSessionRequest,
   LiveSessionResponse,
   NowPlayingResponse,
+  ProgramEntry,
   ScheduleResponse,
   SongsResponse,
   StationSummary,
@@ -64,6 +65,19 @@ export const api = {
   getSongs(stationId: string, from: string, to: string): Promise<SongsResponse> {
     const params = new URLSearchParams({ from, to });
     return request(`/api/stations/${encodeURIComponent(stationId)}/songs?${params.toString()}`);
+  },
+  /** radiko 节目搜索（data 是 radiko 的原样，解析在 search/understand.ts）。area 为空时不限地区；pages 是取前几页（每页 40 条）。 */
+  searchPrograms(key: string, area: string, pages = 1): Promise<unknown> {
+    const params = new URLSearchParams({ key, area, pages: String(pages) });
+    return request(`/api/search?${params.toString()}`);
+  },
+  /** 某一档的完整信息（回听页的「关于本节目」）。 */
+  getProgramDetail(stationId: string, startAt: string): Promise<ProgramEntry> {
+    return request(`/api/stations/${encodeURIComponent(stationId)}/programs/${startAt}`);
+  },
+  /** 回听人气排行（radiko 的 JSON）。 */
+  getPopular(areaId: string): Promise<unknown> {
+    return request(`/api/popular/${encodeURIComponent(areaId)}`);
   },
   createLiveSession(payload: LiveSessionRequest): Promise<LiveSessionResponse> {
     return request("/api/playback/live-session", {

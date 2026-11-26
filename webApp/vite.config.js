@@ -36,6 +36,8 @@ export default defineConfig({
                 clientsClaim: true,
                 globPatterns: ["**/*.{js,css,html,svg,png,webmanifest}"],
                 skipWaiting: true,
+                // 开播提醒的系统通知：点通知回到页面并开始播放那个台（public/sw-notify.js）。
+                importScripts: ["sw-notify.js"],
                 runtimeCaching: [
                     {
                         urlPattern: function (_a) {
