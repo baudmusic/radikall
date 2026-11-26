@@ -25,6 +25,7 @@ fun RadikallAppRoot(
 
     InstallImageLoader()
     LaunchedEffect(Unit) {
+        RadikoAppGraph.startBackgroundWork()
         RadikoAppGraph.playerViewModel.restorePlaybackIfNeeded()
     }
 

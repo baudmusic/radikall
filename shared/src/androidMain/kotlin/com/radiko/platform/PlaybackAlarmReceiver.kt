@@ -39,5 +39,7 @@ class AlarmBootReceiver : BroadcastReceiver() {
 
         AndroidPlatformContext.initialize(context.applicationContext)
         PlatformAlarmScheduler.sync(SettingsRepository().state.value)
+        // 开机、升级以后系统闹钟会被清掉：把开播提醒重新排上。
+        runCatching { PlatformReminderScheduler.sync(RadikoAppGraph.libraryRepository.state.value.reminders) }
     }
 }

@@ -6,7 +6,14 @@
     <!-- ExoPlayer WAKE_MODE_NETWORK：锁屏播放时保持 CPU / Wi-Fi 清醒 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!--
+      准点的闹钟和开播提醒。Android 14 起新装的应用默认拿不到 SCHEDULE_EXACT_ALARM，提醒会晚到最多一小时；
+      Android 13+ 用 USE_EXACT_ALARM（有闹钟功能的应用可用，安装时自动授予，不用让用户去设置里开）。
+    -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- 开播提醒的通知（Android 13+ 要在界面上请求） -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="true"
@@ -35,6 +42,10 @@
 
         <receiver
             android:name="com.radiko.platform.PlaybackAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name="com.radiko.platform.ProgramReminderReceiver"
             android:exported="false" />
 
         <receiver

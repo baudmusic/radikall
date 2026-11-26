@@ -1,5 +1,8 @@
 package com.radiko.ui.screens
 
+import com.radiko.ui.viewmodel.RadikoAppGraph
+import androidx.compose.runtime.collectAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.expandVertically
@@ -228,6 +231,7 @@ internal fun PlayerTopBar(
                 modifier = Modifier.weight(1f),
             )
         }
+        station?.let { FavoriteStationStar(it, colors) }
         if (replay && REPLAY_UI_ENABLED) {
             BackToLivePill(colors = colors, onClick = onBackToLive, wide = wide)
         } else if (station != null) {
@@ -509,5 +513,33 @@ internal fun HeroBody(
                 )
             }
         }
+    }
+}
+
+/** 播放页顶栏的 ☆：收藏这个台（「我的」→ 收藏的电台）。收藏时变实心，弹一下（阻尼 0.45 的弹簧）。 */
+@Composable
+private fun FavoriteStationStar(station: Station, colors: HeroColors) {
+    val strings = appStrings()
+    val library = remember { RadikoAppGraph.libraryRepository }
+    val state by library.state.collectAsState()
+    val favorite = station.id in state.favoriteStations
+    val pop by animateFloatAsState(if (favorite) 1f else 0.85f, RadikoMotion.pop(), label = "station_star")
+    val interaction = remember { MutableInteractionSource() }
+    val press = animatedPressScale(interaction, hoverScale = 1.08f, pressScale = 0.88f)
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .scaled(press)
+            .hoverIfSupported(interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button) { library.toggleFavoriteStation(station.id) }
+            .semantics { contentDescription = if (favorite) strings.unfavoriteStationAction else strings.favoriteStationAction },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            if (favorite) PlayerIcons.StarFilled else PlayerIcons.Star,
+            contentDescription = null,
+            tint = if (favorite && !colors.onStage) radikoPalette().accent else colors.ink,
+            modifier = Modifier.size(20.dp).scaled(if (favorite) pop else 1f),
+        )
     }
 }
