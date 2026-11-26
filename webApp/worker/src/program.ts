@@ -114,6 +114,14 @@ export async function buildScheduleResponse(stationId: string): Promise<Schedule
 }
 
 /**
+ * 周节目表里某一档的完整信息（简介、info 都在）。节目表为了小只带一小段简介、不带 info；
+ * 回听的那一档要在播放页上显示完整的「关于本节目」，单独取。没有这一档时为 null。
+ */
+export async function fetchProgramDetail(stationId: string, startAt: string): Promise<ProgramEntry | null> {
+  return (await fetchWeeklyPrograms(stationId)).find((program) => program.startAt === startAt) ?? null;
+}
+
+/**
  * 周节目表里起止时间正好是 ft / to 的那一档（精简过，和节目表里的一样）。回听会话用它确认请求的是一档真实的节目。
  */
 export async function findScheduledProgram(stationId: string, ft: string, to: string): Promise<ProgramEntry | null> {

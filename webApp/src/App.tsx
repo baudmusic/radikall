@@ -1,4 +1,4 @@
-import { startTransition, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import type Hls from "hls.js";
 import { api } from "./api/client";
@@ -11,14 +11,24 @@ import {
   tokyoCompactTimestamp,
   useNowOnAirPrograms,
 } from "./nowOnAir";
-import { parseTokyoCompactTimestamp } from "./broadcastDay";
+import { broadcastClock, broadcastDayKey, parseTokyoCompactTimestamp } from "./broadcastDay";
 import { REPLAY_UI_ENABLED } from "./features";
+import { favoriteKey, library, nextStart, nextWeek, reminderId, useLibrary, type FavoriteProgram, type HistoryEntry, type Reminder } from "./library";
+import { libraryCopy } from "./libraryCopy";
 import { useMediaSession } from "./mediaSession";
 import { playerCopy } from "./nowPlaying/copy";
 import { ChevronIcon, ExternalIcon } from "./nowPlaying/icons";
 import { NowPlayingPage } from "./nowPlaying/NowPlayingPage";
 import { useSheetDrag } from "./nowPlaying/useSheetDrag";
 import { SchedulePage } from "./schedule/SchedulePage";
+import { hitToProgram, ProgramSearchField, SearchView, type SearchActions } from "./search/SearchView";
+import { usePopular, useProgramSearch, type SearchFilter } from "./search/useProgramSearch";
+import type { SearchHit } from "./search/understand";
+import { HeaderNav, TabBar, type MainTab } from "./sections/MainTabs";
+import { MineView, type MineActions } from "./sections/MineView";
+import { ReminderSheet, type ReminderDraft } from "./sections/ReminderSheet";
+import { requestNotificationPermission, usePlayStationRequests, useReminderAlarms } from "./sections/useReminderAlarms";
+import { useListeningRecorder } from "./sections/useListeningRecorder";
 import { StationCard } from "./StationCard";
 import { haptic, installImageFade, installTouchPress } from "./touchMotion";
 import { StationSection } from "./StationSection";
@@ -29,6 +39,7 @@ import {
   coverageLabel,
   createStationCatalog,
   formatUntil,
+  normalizeForSearch,
   sectionTitle,
 } from "./stationCatalog";
 import {
@@ -116,9 +127,12 @@ export default function App() {
   const [settings, setSettings] = useState<WebSettings | null>(null);
   const { overlay, overlayStage, openOverlay, closeOverlay } = useAnimatedOverlay(OVERLAY_ANIMATION_MS);
   const [selectedAreaId, setSelectedAreaId] = useState("JP13");
-  const [searchInput, setSearchInput] = useState("");
-  // 手机上搜索框收在放大镜后面，点了在顶栏下面展开；有搜索词时一直开着。
-  const [searchOpen, setSearchOpen] = useState(false);
+  // 第五轮：分区（电台 / 搜索 / 我的）、节目搜索、开播提醒（canvas「第五轮」）。
+  const [tab, setTab] = useState<MainTab>("radio");
+  const [programQuery, setProgramQuery] = useState("");
+  const [searchFilter, setSearchFilter] = useState<SearchFilter>("all");
+  const [reminderDraft, setReminderDraft] = useState<ReminderDraft | null>(null);
+  const [reminderToast, setReminderToast] = useState<{ id: string; title: string; body: string; stationId: string } | null>(null);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [playback, setPlayback] = useState<PlaybackState>(DEFAULT_PLAYBACK_STATE);
   const [nowPlaying, setNowPlaying] = useState<NowPlayingResponse | null>(null);
@@ -130,8 +144,9 @@ export default function App() {
   const [installPromptEvent, setInstallPromptEvent] = useState<DeferredInstallPromptEvent | null>(null);
   const [installGuideDismissed, setInstallGuideDismissed] = useState(false);
 
-  const deferredSearch = useDeferredValue(searchInput);
   const language = settings?.language ?? "en";
+  const lcopy = libraryCopy(language);
+  const libraryState = useLibrary();
   const extra = settingsCopy(language);
   const settingsSections = [
     { id: "settings-language", title: extra.languageSectionTitle },
@@ -154,8 +169,8 @@ export default function App() {
   // 电台目录随 bootstrap 一次下发，分组和搜索都在本地算，打字时不发请求。
   const stationCatalog = useMemo(() => (bootstrap == null ? null : createStationCatalog(bootstrap)), [bootstrap]);
   const stationSections = useMemo(
-    () => stationCatalog?.sections(selectedAreaId, deferredSearch) ?? [],
-    [deferredSearch, selectedAreaId, stationCatalog],
+    () => stationCatalog?.sections(selectedAreaId, "") ?? [],
+    [selectedAreaId, stationCatalog],
   );
   // 换地区或改搜索词后回到列表顶部，不然从下面切到「全国」会停在长列表的半中间。
   const listResetReady = useRef(false);
@@ -165,7 +180,7 @@ export default function App() {
       return;
     }
     window.scrollTo({ top: 0 });
-  }, [deferredSearch, selectedAreaId]);
+  }, [selectedAreaId]);
   // 卡片上的当前节目：按地区批量取、有效期内复用（见 nowOnAir.ts），时钟每 30 秒走一格，整点自动切到下一档。
   const nowOnAirStore = useMemo(() => (stationCatalog == null ? null : new NowOnAirStore(stationCatalog)), [stationCatalog]);
   const nowOnAir = useNowOnAirPrograms(nowOnAirStore);
@@ -466,6 +481,11 @@ export default function App() {
     if (detailStation == null) {
       return;
     }
+    openPlayerPage();
+  }
+
+  /** 打开播放页（不检查当前台：从搜索、「我的」开始回听时，台是刚刚才设上的）。 */
+  function openPlayerPage(): void {
     // 手机上播放页像卡片一样推上来，主页退到后面缩小一点：以当前屏幕的顶边为中心缩，顶边露出圆角。
     appShellRef.current?.style.setProperty("--behind-y", `${window.scrollY}px`);
     startTransition(() => openOverlay("now-playing"));
@@ -815,7 +835,7 @@ export default function App() {
   // 从详情页的「可收听地区」跳去某个地区浏览：清掉搜索词，让列表直接显示那个地区。
   function browseAreaFromDetails(areaId: string): void {
     changeArea(areaId);
-    setSearchInput("");
+    setTab("radio");
     hideOverlay();
   }
 
@@ -921,7 +941,6 @@ export default function App() {
   // 桌面宽屏的首页：顶栏右边直接是细边框搜索框；手机上收在放大镜后面。驾驶模式不显示搜索。
   const wideLayout = useMediaQuery("(min-width: 980px)");
   const drivingMode = settings?.drivingModeEnabled ?? false;
-  const showMobileSearch = !wideLayout && !drivingMode && (searchOpen || searchInput !== "");
   // 底部播放条：节目图、进度（直播按节目时段，回听按播到的位置）和结束时间。
   const barProgram = playback.replay?.program ?? playingSlot ?? activeProgram ?? null;
   const barProgress = playback.currentStation == null
@@ -932,6 +951,298 @@ export default function App() {
   // 设置在桌面宽屏左边有固定目录，点了滚到那一节；面板本身就是滚动容器。
   const wideSettings = wideLayout;
   const settingsPanelRef = useRef<HTMLElement | null>(null);
+
+  // ───── 第五轮：分区导航、节目搜索、我的、开播提醒、收听记录 ─────
+  const stationsById = useMemo(
+    () => new Map((bootstrap?.stations ?? []).map((station) => [station.id, station] as const)),
+    [bootstrap],
+  );
+  // 节目一律在全国范围里搜（跨区的节目也能找到），正在浏览的地区里的台排在前面。
+  // 人气排行没有「全国」，用浏览的地区，其次播放认证的地区，再不行就东京。
+  const browsingAreaId = selectedAreaId === ALL_AREAS_ID ? "" : selectedAreaId;
+  const popularAreaId = browsingAreaId || (playback.resolvedAreaId && playback.resolvedAreaId !== ALL_AREAS_ID ? playback.resolvedAreaId : "JP13");
+  const preferredStations = useMemo(
+    () => new Set((bootstrap?.stations ?? []).filter((station) => browsingAreaId !== "" && station.areaIds.includes(browsingAreaId)).map((station) => station.id)),
+    [bootstrap, browsingAreaId],
+  );
+  const programSearch = useProgramSearch(programQuery, browsingAreaId, preferredStations);
+  // 一打开就预先取好「大家在回听」，切到搜索页时整块直接出现。
+  const popular = usePopular(popularAreaId, bootstrap != null);
+  // 电台也能搜，和以前首页的电台搜索一样跨区：台名、台号、地区名（「大阪」列出大阪的台）。
+  const stationMatches = useMemo(() => {
+    if (stationCatalog == null || normalizeForSearch(programQuery) === "") {
+      return [];
+    }
+    return stationCatalog.sections(ALL_AREAS_ID, programQuery).flatMap((section) => section.stations);
+  }, [programQuery, stationCatalog]);
+  const reminderIds = useMemo(() => new Set(libraryState.reminders.map(reminderId)), [libraryState.reminders]);
+  const favoriteKeys = useMemo(() => new Set(libraryState.favoritePrograms.map(favoriteKey)), [libraryState.favoritePrograms]);
+  const stationNameOf = (stationId: string) => stationsById.get(stationId)?.name ?? stationId;
+  const reminderText = (reminder: Reminder) => ({
+    title: lcopy.reminderNotificationTitle(reminder.title),
+    body: lcopy.reminderNotificationBody(stationNameOf(reminder.stationId), broadcastClock(reminder.startAt, broadcastDayKey(reminder.startAt))),
+  });
+
+  useListeningRecorder(playback, playingSlot);
+  useReminderAlarms(libraryState.reminders, reminderText, (reminder) => {
+    setReminderToast({ id: reminderId(reminder), ...reminderText(reminder), stationId: reminder.stationId });
+  });
+  usePlayStationRequests((stationId) => {
+    const station = stationsById.get(stationId);
+    if (station != null) {
+      setReminderToast(null);
+      void startPlayback(station);
+    }
+  }, bootstrap != null);
+
+  useEffect(() => {
+    if (reminderToast == null) {
+      return;
+    }
+    const timer = window.setTimeout(() => setReminderToast(null), 15_000);
+    return () => window.clearTimeout(timer);
+  }, [reminderToast]);
+
+  const ignoreQueryUntilRef = useRef(0);
+
+  // 手机的返回键（Android 浏览器、装到桌面的 PWA）：在「搜索」「我的」时先回到「电台」，再按才离开。
+  // 离开「电台」时压一条历史记录，回到「电台」时把它退掉。
+  const tabHistoryRef = useRef(false);
+  useEffect(() => {
+    if (tab !== "radio" && !tabHistoryRef.current) {
+      tabHistoryRef.current = true;
+      window.history.pushState({ radikallTab: true }, "");
+    } else if (tab === "radio" && tabHistoryRef.current) {
+      tabHistoryRef.current = false;
+      if ((window.history.state as { radikallTab?: boolean } | null)?.radikallTab) {
+        window.history.back();
+      }
+    }
+  }, [tab]);
+  useEffect(() => {
+    const handlePop = () => {
+      if (tabHistoryRef.current) {
+        tabHistoryRef.current = false;
+        setReminderDraft(null);
+        setTab("radio");
+        window.scrollTo({ top: 0 });
+      }
+    };
+    window.addEventListener("popstate", handlePop);
+    return () => window.removeEventListener("popstate", handlePop);
+  }, []);
+
+  /** 切分区：新的一页淡入，回到页面顶上；点当前这一格时平滑滚回顶上。 */
+  function selectTab(next: MainTab): void {
+    if (next === tab) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    dismissKeyboard();
+    setTab(next);
+    window.scrollTo({ top: 0 });
+  }
+
+  /** 从搜索、人气排行、收听记录开始回听：整页变成回听并打开播放页，从 positionMillis（默认节目开头）放起。 */
+  function replayProgram(program: ProgramEntry, positionMillis?: number): void {
+    const station = stationsById.get(program.stationId);
+    const start = parseTokyoCompactTimestamp(program.startAt);
+    if (station == null || start == null || !REPLAY_UI_ENABLED) {
+      return;
+    }
+    haptic();
+    dismissKeyboard();
+    void startReplay(station, program, positionMillis ?? start, true);
+    openPlayerPage();
+  }
+
+  function playStationNow(station: StationSummary): void {
+    haptic();
+    dismissKeyboard();
+    void startPlayback(station);
+  }
+
+  /**
+   * 从搜索里去别处（播放、回听、设提醒、换分区）：先让搜索框失去焦点，手机键盘收起来。
+   * 收起时输入法会把还没确认的字（拼音、假名）丢掉或换成候选词再交上来：紧接着的这一下不当成用户改了搜索词。
+   */
+  function dismissKeyboard(): void {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest(".program-search")) {
+      ignoreQueryUntilRef.current = Date.now() + 600;
+      active.blur();
+    }
+  }
+
+  function openReminder(
+    program: { stationId: string; title: string; performer: string; startAt: string; endAt: string },
+    defaultWeekly = false,
+  ): void {
+    requestNotificationPermission();
+    dismissKeyboard();
+    setReminderDraft({
+      stationId: program.stationId,
+      stationName: stationNameOf(program.stationId),
+      title: program.title,
+      performer: program.performer,
+      startAt: program.startAt,
+      endAt: program.endAt,
+      existing: library.reminderFor(program.stationId, program.startAt),
+      defaultWeekly,
+    });
+  }
+
+  const toFavorite = (program: { stationId: string; title: string; performer: string | null; startAt: string; endAt: string; imageUrl: string | null }): FavoriteProgram => ({
+    stationId: program.stationId,
+    title: program.title,
+    performer: program.performer ?? "",
+    startAt: program.startAt,
+    endAt: program.endAt,
+    imageUrl: program.imageUrl,
+  });
+
+  const rememberQuery = () => {
+    if (programQuery.trim()) {
+      library.addRecentSearch(programQuery);
+    }
+  };
+
+  const searchActions: SearchActions = {
+    onQueryChange: (query) => {
+      if (Date.now() < ignoreQueryUntilRef.current) {
+        return;
+      }
+      setProgramQuery(query);
+      if (query.trim() && tab !== "search") {
+        setTab("search");
+        window.scrollTo({ top: 0 });
+      }
+    },
+    onSubmit: (query) => {
+      const text = query.trim();
+      if (!text) {
+        return;
+      }
+      library.addRecentSearch(text);
+      if (tab !== "search") {
+        setTab("search");
+      }
+      programSearch.submitNow(text);
+      setProgramQuery(text);
+    },
+    onSearchOriginal: programSearch.searchOriginalOnly,
+    onFilter: setSearchFilter,
+    onRemoveRecent: (query) => library.removeRecentSearch(query),
+    onClearRecent: () => library.clearRecentSearches(),
+    onPlayStation: (station) => {
+      rememberQuery();
+      playStationNow(station);
+    },
+    onPlayLive: (stationId) => {
+      const station = stationsById.get(stationId);
+      if (station != null) {
+        rememberQuery();
+        playStationNow(station);
+      }
+    },
+    onReplay: (program) => {
+      rememberQuery();
+      replayProgram(program);
+    },
+    onRemind: (hit: SearchHit) => openReminder(hit),
+    onToggleFavorite: (hit: SearchHit) => library.toggleFavoriteProgram(toFavorite(hitToProgram(hit))),
+  };
+
+  const mineActions: MineActions = {
+    onResume: (entry: HistoryEntry) => {
+      const station = stationsById.get(entry.stationId);
+      if (station == null) {
+        return;
+      }
+      if (entry.replay && entry.programStartAt != null && entry.programEndAt != null) {
+        const position = entry.positionAt == null ? null : parseTokyoCompactTimestamp(entry.positionAt);
+        replayProgram(
+          hitToProgram({
+            stationId: entry.stationId,
+            title: entry.title,
+            performer: entry.performer,
+            startAt: entry.programStartAt,
+            endAt: entry.programEndAt,
+            imageUrl: entry.imageUrl,
+          }),
+          position ?? undefined,
+        );
+      } else {
+        playStationNow(station);
+      }
+    },
+    onPlayStation: playStationNow,
+    // 收藏的节目旁的铃铛：和搜索页一样打开提醒卡片。已经有这档的每周提醒时打开它（可以改、可以取消）；
+    // 没有时停在下一次还来得及提醒的播出，「每周都提醒」默认开着。
+    onBell: (program: FavoriteProgram) => {
+      const existing = libraryState.reminders.find(
+        (reminder) => reminder.weekly && reminder.stationId === program.stationId && reminder.title === program.title,
+      );
+      if (existing != null) {
+        openReminder(existing);
+        return;
+      }
+      const next = nextStart(program, Date.now());
+      const start = parseTokyoCompactTimestamp(program.startAt);
+      const end = parseTokyoCompactTimestamp(program.endAt);
+      if (next == null || start == null || end == null) {
+        return;
+      }
+      const upcoming = nextWeek(
+        {
+          stationId: program.stationId,
+          title: program.title,
+          startAt: tokyoCompactTimestamp(new Date(next)),
+          endAt: tokyoCompactTimestamp(new Date(next + (end - start))),
+          leadMinutes: 5,
+          weekly: true,
+          performer: program.performer,
+        },
+        Date.now(),
+      );
+      openReminder(upcoming, true);
+    },
+    onRemoveReminder: (id) => library.removeReminder(id),
+    onAddStation: () => selectTab("radio"),
+  };
+
+  const playerFavorites = detailStation == null
+    ? null
+    : {
+        station: {
+          saved: libraryState.favoriteStations.includes(detailStation.id),
+          label: lcopy.favoriteStationAction,
+          savedLabel: lcopy.unfavoriteStationAction,
+          onToggle: () => {
+            haptic();
+            library.toggleFavoriteStation(detailStation.id);
+          },
+        },
+        isProgramSaved: (program: ProgramEntry) => favoriteKeys.has(favoriteKey(program)),
+        programLabel: lcopy.favoriteProgramAction,
+        programSavedLabel: lcopy.favoriteProgramDone,
+        onToggleProgram: (program: ProgramEntry) => {
+          haptic();
+          library.toggleFavoriteProgram(toFavorite(program));
+        },
+      };
+
+  /** 提醒卡片里点「完成」：卡片先收下去，接着铃铛变蓝（canvas MotionRound5 第 6 条）。每周的同时加入收藏的节目。 */
+  function saveReminder(reminder: Reminder): void {
+    haptic();
+    setReminderDraft(null);
+    window.setTimeout(() => {
+      library.setReminder(reminder);
+      if (reminder.weekly) {
+        library.addFavoriteProgram(toFavorite({ ...reminder, imageUrl: null }));
+      }
+    }, 300);
+  }
 
   if (bootstrapError && bootstrap == null) {
     return (
@@ -950,74 +1261,73 @@ export default function App() {
   return (
     <div
       ref={appShellRef}
-      className={`app-shell ${settings?.drivingModeEnabled ? "driving" : ""}`}
+      className={`app-shell ${settings?.drivingModeEnabled ? "driving" : ""} ${wideLayout ? "" : "has-tabs"}`}
       data-sheet={sheetState}
     >
       <audio ref={audioRef} preload="metadata" />
 
       <div className="home-layer">
 
-      {/* 顶栏只有一行（canvas「顶栏 · 每个页面只有一行」）：标志、细竖线、地区；右边搜索和设置。 */}
-      <header className="home-header">
-        <div className="home-bar">
-          <img className="brand-logo" src="/logo3.png" alt="Radikall" />
-          <span className="home-bar-sep" aria-hidden="true" />
-          <AreaPicker
-            bootstrap={bootstrap}
-            currentLabel={areaLabel(bootstrap, selectedAreaId, language)}
-            language={language}
-            value={selectedAreaId}
-            onSelect={changeArea}
-            includeAllAreas
-          />
-          <div className="home-bar-spacer" />
-          {wideLayout && !drivingMode ? (
-            <SearchField
-              label={t(language, "searchPlaceholder")}
-              value={searchInput}
-              onChange={setSearchInput}
+      {/*
+        顶栏只有一行（canvas「顶栏 · 每个页面只有一行」）：标志、细竖线、地区；桌面接着是分区（电台 · 我的），右边是节目搜索框和设置。
+        手机上只有「电台」有这一行；「我的」是大标题 + 设置，「搜索」页顶上直接是搜索框。
+      */}
+      {wideLayout || tab === "radio" ? (
+        // 手机上顶栏属于「电台」这一页：和内容一起淡入（桌面的顶栏一直在，不动）。
+        <header key={wideLayout ? "header-wide" : "header-radio"} className={`home-header ${wideLayout ? "" : "tab-view"}`}>
+          <div className="home-bar">
+            <img className="brand-logo" src="/logo3.png" alt="Radikall" />
+            <span className="home-bar-sep" aria-hidden="true" />
+            <AreaPicker
+              bootstrap={bootstrap}
+              currentLabel={areaLabel(bootstrap, selectedAreaId, language)}
+              language={language}
+              value={selectedAreaId}
+              onSelect={changeArea}
+              includeAllAreas
             />
-          ) : null}
-          {!wideLayout && !drivingMode ? (
+            {wideLayout ? <HeaderNav tab={tab} copy={lcopy} onSelect={selectTab} /> : null}
+            <div className="home-bar-spacer" />
+            {wideLayout && !drivingMode ? (
+              <form
+                className="header-search"
+                role="search"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  searchActions.onSubmit(programQuery);
+                }}
+              >
+                <ProgramSearchField copy={lcopy} value={programQuery} onChange={searchActions.onQueryChange} />
+              </form>
+            ) : null}
             <button
               type="button"
               className="icon-button"
-              aria-label={t(language, "searchPlaceholder")}
-              aria-expanded={showMobileSearch}
-              onClick={() => {
-                if (showMobileSearch) {
-                  setSearchInput("");
-                  setSearchOpen(false);
-                } else {
-                  setSearchOpen(true);
-                }
-              }}
+              onClick={showSettings}
+              aria-label={t(language, "openSettings")}
             >
-              <SearchIcon />
+              <SettingsIcon />
             </button>
-          ) : null}
-          <button
-            type="button"
-            className="icon-button"
-            onClick={showSettings}
-            aria-label={t(language, "openSettings")}
-          >
-            <SettingsIcon />
-          </button>
-        </div>
+          </div>
+        </header>
+      ) : tab === "mine" ? (
+        <header key="header-mine" className="home-header tab-view">
+          <div className="home-bar mine-bar">
+            <h1 className="mine-title">{lcopy.tabMine}</h1>
+            <div className="home-bar-spacer" />
+            <button
+              type="button"
+              className="icon-button"
+              onClick={showSettings}
+              aria-label={t(language, "openSettings")}
+            >
+              <SettingsIcon />
+            </button>
+          </div>
+        </header>
+      ) : null}
 
-        {showMobileSearch ? (
-          <SearchField
-            className="strip"
-            label={t(language, "searchPlaceholder")}
-            value={searchInput}
-            onChange={setSearchInput}
-            autoFocus={searchInput === ""}
-          />
-        ) : null}
-      </header>
-
-      {showInstallGuide && installGuide != null ? (
+      {tab === "radio" && showInstallGuide && installGuide != null ? (
         <section className="install-guide-card" aria-label={installGuide.title}>
           <div className="install-guide-copy">
             <span className="install-guide-kicker">PWA</span>
@@ -1051,6 +1361,8 @@ export default function App() {
         </div>
       ) : null}
 
+      {tab === "radio" ? (
+      <div key="radio" className="tab-view">
       <main
         key={selectedAreaId}
         className="station-stage"
@@ -1103,6 +1415,42 @@ export default function App() {
           </StationSection>
         ))}
       </main>
+      </div>
+      ) : tab === "search" ? (
+        <div key="search" className="tab-view section-stage">
+          <SearchView
+            language={language}
+            copy={lcopy}
+            query={programQuery}
+            search={programSearch}
+            filter={searchFilter}
+            popular={popular}
+            areaLabel={areaLabel(bootstrap, popularAreaId, language)}
+            scopeLabel={areaLabel(bootstrap, ALL_AREAS_ID, language)}
+            recentSearches={libraryState.recentSearches}
+            stationMatches={stationMatches}
+            stationsById={stationsById}
+            reminderIds={reminderIds}
+            favoriteKeys={favoriteKeys}
+            wide={wideLayout}
+            showField={!wideLayout}
+            actions={searchActions}
+          />
+        </div>
+      ) : (
+        <div key="mine" className="tab-view section-stage">
+          <MineView
+            language={language}
+            copy={lcopy}
+            library={libraryState}
+            stationsById={stationsById}
+            playingStationId={playback.isPlaying ? playback.currentStation?.id ?? null : null}
+            wide={wideLayout}
+            now={clockNow.getTime()}
+            actions={mineActions}
+          />
+        </div>
+      )}
       </div>
 
       {/* 底部播放条：悬浮的圆角小卡（canvas「主页 · 横卡」），直播瑠璃、回听韓紅花；底边是进度。 */}
@@ -1163,6 +1511,33 @@ export default function App() {
           ) : null}
         </div>
       </footer>
+
+      {!wideLayout ? <TabBar tab={tab} copy={lcopy} onSelect={selectTab} /> : null}
+
+      {reminderToast != null ? (
+        <div className="reminder-toast" role="status" key={reminderToast.id}>
+          <span className="reminder-toast-x">
+            <strong className="clip1">{reminderToast.title}</strong>
+            <span className="clip1">{reminderToast.body}</span>
+          </span>
+          <button
+            type="button"
+            className="reminder-toast-play"
+            onClick={() => {
+              const station = stationsById.get(reminderToast.stationId);
+              setReminderToast(null);
+              if (station != null) {
+                playStationNow(station);
+              }
+            }}
+          >
+            {lcopy.playAction}
+          </button>
+          <button type="button" className="reminder-toast-close" aria-label={t(language, "close")} onClick={() => setReminderToast(null)}>
+            ×
+          </button>
+        </div>
+      ) : null}
 
       {overlay === "settings" ? (
         <div className="overlay-shell" data-overlay-view="settings" data-overlay-stage={overlayStage}>
@@ -1343,6 +1718,7 @@ export default function App() {
                   returnToLive(detailStation, true);
                 }
               }}
+              favorites={playerFavorites}
             />
           </section>
 
@@ -1370,6 +1746,19 @@ export default function App() {
           ) : null}
         </div>
       ) : null}
+
+      <ReminderSheet
+        language={language}
+        copy={lcopy}
+        draft={reminderDraft}
+        onDismiss={() => setReminderDraft(null)}
+        onSave={saveReminder}
+        onRemove={(reminder) => {
+          haptic();
+          setReminderDraft(null);
+          library.removeReminder(reminderId(reminder));
+        }}
+      />
     </div>
   );
 }
@@ -1600,44 +1989,6 @@ function PersonalLogo() {
         <rect x="517" y="0" width="260" height="260" />
         <rect x="820" y="0" width="260" height="260" />
       </g>
-    </svg>
-  );
-}
-
-/** 细边框胶囊搜索框：桌面放在顶栏右边，手机点放大镜后在顶栏下面展开一整行。 */
-function SearchField({
-  label,
-  value,
-  onChange,
-  className,
-  autoFocus = false,
-}: {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  className?: string;
-  autoFocus?: boolean;
-}) {
-  return (
-    <label className={`home-search ${className ?? ""}`.trim()}>
-      <SearchIcon />
-      <input
-        type="search"
-        aria-label={label}
-        value={value}
-        autoFocus={autoFocus}
-        onChange={(event) => onChange(event.target.value)}
-        placeholder={label}
-      />
-    </label>
-  );
-}
-
-function SearchIcon() {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-      <circle cx="11" cy="11" r="6.5" />
-      <path d="M16 16l4.5 4.5" />
     </svg>
   );
 }

@@ -2,6 +2,15 @@ import type { ReactNode } from "react";
 import type { ProgramEntry, StationSummary } from "../types";
 import type { PlayerCopy } from "./copy";
 import { ChevronIcon } from "./icons";
+import { StarIcon } from "../sections/icons";
+
+/** 收藏开关（播放页顶栏的 ☆ 收藏这个台、「关于本节目」里的 ☆ 收藏这档节目）。 */
+export interface FavoriteToggle {
+  saved: boolean;
+  label: string;
+  savedLabel: string;
+  onToggle: () => void;
+}
 
 /**
  * 播放页顶栏：收起按钮、「台名 · 地区」、右边台标底板。回听时台标换成「● 回到直播」。
@@ -13,6 +22,7 @@ export function PlayerTopBar({
   subtitle,
   onClose,
   onReturnToLive,
+  favorite = null,
 }: {
   copy: PlayerCopy;
   station: StationSummary | null;
@@ -20,6 +30,8 @@ export function PlayerTopBar({
   onClose: () => void;
   /** 只在回听时出现。 */
   onReturnToLive: (() => void) | null;
+  /** 台名右边的 ☆：收藏这个台（「我的」里点一下就能听）。 */
+  favorite?: FavoriteToggle | null;
 }) {
   return (
     <header className="player-topbar">
@@ -30,6 +42,19 @@ export function PlayerTopBar({
         <strong>{station?.name ?? ""}</strong>
         {subtitle ? <span> · {subtitle}</span> : null}
       </div>
+      {favorite != null ? (
+        <button
+          type="button"
+          className={`player-star ${favorite.saved ? "on" : ""}`}
+          data-press="round"
+          aria-pressed={favorite.saved}
+          aria-label={favorite.saved ? favorite.savedLabel : favorite.label}
+          title={favorite.saved ? favorite.savedLabel : favorite.label}
+          onClick={favorite.onToggle}
+        >
+          <StarIcon on={favorite.saved} />
+        </button>
+      ) : null}
       {onReturnToLive != null ? (
         <button type="button" className="player-live-pill" onClick={onReturnToLive}>
           <i aria-hidden="true" />

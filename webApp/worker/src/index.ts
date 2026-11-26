@@ -5,6 +5,7 @@ import {
   buildAreaNowPlayingResponse,
   buildNowPlayingResponse,
   buildScheduleResponse,
+  fetchProgramDetail,
   buildSongsResponse,
   findCurrentProgramForStation,
   findScheduledProgram,
@@ -54,6 +55,56 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
     return jsonResponse(bootstrapData);
   }
 
+  // 节目搜索：原样转给 radiko 官方的搜索接口（浏览器直接请求会被跨域挡住）。换写、合并在前端做（search/understand.ts）。
+  if (path === "/api/search" && request.method === "GET") {
+    const key = url.searchParams.get("key")?.trim() ?? "";
+    if (!key) {
+      return jsonResponse({ data: [] });
+    }
+    const areaId = url.searchParams.get("area")?.trim() ?? "";
+    // radiko 一页最多 40 条（再大就报错）。全国搜索时联播的台把一页占满，所以可以一次取前几页（最多 3 页）拼起来。
+    const pages = Math.min(Math.max(Number(url.searchParams.get("pages") ?? "1") || 1, 1), 3);
+    const uid = crypto.randomUUID().replaceAll("-", "");
+    const fetchPage = async (page: number): Promise<unknown[]> => {
+      const params = new URLSearchParams({
+        key,
+        filter: "",
+        start_day: "",
+        end_day: "",
+        area_id: areaId,
+        region_id: "",
+        cur_area_id: areaId,
+        uid,
+        row_limit: "40",
+        page_idx: String(page),
+        app_id: "pc",
+        action_id: "0",
+      });
+      const upstream = await fetch(`https://api-next.annex-cf.radiko.jp/v1/programs/legacy/perl/program/search?${params}`, {
+        headers: { Origin: "https://radiko.jp", Referer: "https://radiko.jp/", "User-Agent": "Mozilla/5.0" },
+      });
+      if (!upstream.ok) {
+        return [];
+      }
+      const body = (await upstream.json()) as { data?: unknown[] };
+      return Array.isArray(body.data) ? body.data : [];
+    };
+    const data = (await Promise.all(Array.from({ length: pages }, (_, page) => fetchPage(page)))).flat();
+    return jsonResponse({ data }, 200, "public, max-age=120");
+  }
+
+  // 回听人气排行（「大家在回听」）。
+  const popularMatch = path.match(/^\/api\/popular\/([A-Z0-9]+)$/u);
+  if (popularMatch && request.method === "GET") {
+    const upstream = await fetch(`https://radiko.jp/v3/popular_program/timefree/${popularMatch[1]}.json`, {
+      headers: { "User-Agent": "Mozilla/5.0" },
+    });
+    if (!upstream.ok) {
+      return jsonResponse({ popular_program_card: [], popular_program_list_inside: [] });
+    }
+    return jsonResponse(await upstream.json(), 200, "public, max-age=600");
+  }
+
   if (path === "/api/stations" && request.method === "GET") {
     const areaId = url.searchParams.get("areaId")?.trim() || null;
     const query = url.searchParams.get("query")?.trim().toLowerCase() ?? "";
@@ -83,6 +134,15 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
     const stationId = decodeURIComponent(scheduleMatch[1]);
     assertKnownStation(stationId);
     return jsonResponse(await buildScheduleResponse(stationId));
+  }
+
+  // 某一档的完整信息（回听页的「关于本节目」）：节目表里只有一小段简介。
+  const programMatch = path.match(/^\/api\/stations\/([^/]+)\/programs\/(\d{14})$/u);
+  if (programMatch && request.method === "GET") {
+    const stationId = decodeURIComponent(programMatch[1]);
+    assertKnownStation(stationId);
+    const program = await fetchProgramDetail(stationId, programMatch[2]);
+    return program == null ? jsonResponse({ error: "not found" }, 404) : jsonResponse(program, 200, "public, max-age=600");
   }
 
   // 某段时间里播过的歌（回听时用）。from / to 是东京时间 yyyyMMddHHmmss，最多查 24 小时。

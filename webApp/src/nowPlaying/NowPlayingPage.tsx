@@ -7,7 +7,7 @@ import type { BootstrapResponse, LanguageCode, NowPlayingResponse, OnAirSong, Pr
 import { AboutProgram } from "./AboutProgram";
 import { BroadcastLog } from "./BroadcastLog";
 import { playerCopy } from "./copy";
-import { PlayerHero, PlayerTopBar } from "./PlayerHero";
+import { PlayerHero, PlayerTopBar, type FavoriteToggle } from "./PlayerHero";
 import { programDescriptionBlocks } from "./programText";
 import { ProgressScrubber } from "./ProgressScrubber";
 import { RecentSongStrip } from "./RecentSongStrip";
@@ -15,6 +15,7 @@ import { RegionAreaButtons } from "./RegionAreaButtons";
 import { AreaMapSummary, ServiceAreaMap } from "./ServiceAreaMap";
 import { clockOf, dayLabel, fractionWithin, isOffAirTitle, minutesUntil, songStamp, songsWithin } from "./time";
 import { TransportRow } from "./TransportRow";
+import { useProgramDetail } from "./useProgramDetail";
 import { useSongsBetween } from "./useSongsBetween";
 
 const ALL_PREFECTURE_IDS = Array.from({ length: 47 }, (_, index) => `JP${index + 1}`);
@@ -28,6 +29,14 @@ const THREE_COLUMN_LAYOUT = "(min-width: 1200px)";
  * 「左：卡片 + 简介，右：日志 + 地区」。和 Compose 的 TallLayoutMinHeight 一致。
  */
 const TALL_LAYOUT_MIN_HEIGHT = 740 + 36;
+
+export interface PlayerFavorites {
+  station: FavoriteToggle;
+  isProgramSaved: (program: ProgramEntry) => boolean;
+  programLabel: string;
+  programSavedLabel: string;
+  onToggleProgram: (program: ProgramEntry) => void;
+}
 
 export interface NowPlayingPageProps {
   language: LanguageCode;
@@ -53,6 +62,8 @@ export interface NowPlayingPageProps {
   /** 从某一档的某个时刻开始回听。为 null 时回听入口画出来但不能用。 */
   onReplay: ((program: ProgramEntry, positionMillis: number, autoPlay: boolean) => void) | null;
   onReturnToLive: () => void;
+  /** ☆ 收藏这个台 / 这档节目（第五轮）。没传时不显示。 */
+  favorites?: PlayerFavorites | null;
 }
 
 /**
@@ -80,6 +91,7 @@ export function NowPlayingPage({
   onOpenSchedule,
   onReplay,
   onReturnToLive,
+  favorites = null,
 }: NowPlayingPageProps) {
   const copy = playerCopy(language);
   const nowMillis = useClock(replay != null ? 5_000 : 15_000).getTime();
@@ -95,16 +107,25 @@ export function NowPlayingPage({
   const liveProgram = programs.find((program) => programStatusAt(program, nowMillis) === "on-air")
     ?? nowPlaying?.currentProgram
     ?? fallbackProgram;
-  const replayProgram = replay?.program ?? null;
+  // 从搜索、「我的」进来的回听只带着节目名和时间：节目表里有同一档时用节目表的（有简介、网站）。
+  const replayProgram = replay == null
+    ? null
+    : programs.find((entry) => entry.startAt === replay.program.startAt) ?? replay.program;
   const replayOnAir = replayProgram != null && programStatusAt(replayProgram, nowMillis) === "on-air";
   // 舞台上显示的那一档：回听时是回听的节目，否则是正在播的。
   const program = replayProgram ?? liveProgram;
 
+
   // 完整简介（HTML）只在 now-playing 里有；节目表里只有一小段纯文本。
+  // 回听的那一档（不是正在播的）单独取完整信息：节目表里只有一小段简介、没有 info。
+  const replayDetail = useProgramDetail(
+    replay != null && !replayOnAir ? replay.program.stationId : null,
+    replay != null && !replayOnAir ? replay.program.startAt : null,
+  );
   const detailedProgram = nowPlaying?.currentProgram != null && program != null
     && nowPlaying.currentProgram.startAt === program.startAt
     ? nowPlaying.currentProgram
-    : program;
+    : replayDetail.program ?? program;
   const descriptionBlocks = useMemo(() => programDescriptionBlocks(detailedProgram), [detailedProgram]);
 
   const liveSongs = useMemo(() => {
@@ -276,7 +297,15 @@ export function NowPlayingPage({
       ) : null}
     </PlayerHero>
   );
-  const about = <AboutProgram copy={copy} blocks={descriptionBlocks} url={detailedProgram?.url ?? null} />;
+  const programFavorite: FavoriteToggle | null = favorites != null && program != null
+    ? {
+        saved: favorites.isProgramSaved(program),
+        label: favorites.programLabel,
+        savedLabel: favorites.programSavedLabel,
+        onToggle: () => favorites.onToggleProgram(program),
+      }
+    : null;
+  const about = <AboutProgram copy={copy} blocks={descriptionBlocks} url={detailedProgram?.url ?? null} favorite={programFavorite} pending={replayDetail.loading} />;
   const log = (
     <>
       {program != null ? (
@@ -347,6 +376,7 @@ export function NowPlayingPage({
         subtitle={subtitle}
         onClose={onClose}
         onReturnToLive={replay != null ? onReturnToLive : null}
+        favorite={favorites?.station ?? null}
       />
 
       <div ref={layoutRef} className={`player-layout ${tallLayout ? "tall" : ""}`}>

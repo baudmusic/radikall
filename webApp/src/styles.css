@@ -435,55 +435,6 @@ a {
   font-weight: 600;
 }
 
-/* 搜索：细边框胶囊，没有底色；悬停、输入时细框变瑠璃。手机上点放大镜后在顶栏下面展开一整行。 */
-.home-search {
-  position: relative;
-  flex: none;
-  display: flex;
-  align-items: center;
-  width: 300px;
-  height: 38px;
-  margin-right: 8px;
-}
-
-.home-search.strip {
-  width: 100%;
-  height: 42px;
-  margin: 2px 0 10px;
-}
-
-.home-search svg {
-  position: absolute;
-  left: 14px;
-  width: 16px;
-  height: 16px;
-  color: var(--ink-3);
-  pointer-events: none;
-}
-
-.home-search input {
-  width: 100%;
-  height: 100%;
-  padding: 0 16px 0 38px;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 14px;
-  outline: none;
-  transition: border-color 240ms var(--ease);
-}
-
-.home-search input::placeholder {
-  color: var(--ink-3);
-}
-
-.home-search input:hover,
-.home-search input:focus {
-  border-color: var(--info);
-}
-
 .install-guide-card {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -4332,5 +4283,1741 @@ button.schedule-row:hover .schedule-play {
 
   button.schedule-row:hover .schedule-play {
     transform: none;
+  }
+}
+
+/* ═════════ 第五轮：分区导航、节目搜索、我的、开播提醒（canvas「第五轮」「MotionRound5」） ═════════ */
+
+/*
+ * 节目搜索框：细边框胶囊，没有底色；输入时细框 240ms 变成瑠璃。桌面在顶栏右边，手机在「搜索」页顶上。
+ * 有字时右边一个清空的 ✕。手机上字号 16px，iOS 才不会在聚焦时把整页放大。
+ */
+.program-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 8px 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 21px;
+  color: var(--ink-3);
+  cursor: text;
+  transition: border-color 240ms var(--ease);
+}
+
+.program-search:hover,
+.program-search:focus-within {
+  border-color: var(--info);
+}
+
+.program-search svg {
+  flex: none;
+}
+
+.program-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+}
+
+.program-search input::placeholder {
+  color: var(--ink-3);
+}
+
+.program-search input::-webkit-search-cancel-button {
+  display: none;
+  -webkit-appearance: none;
+}
+
+.program-search-clear {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.program-search-clear:hover {
+  color: var(--accent);
+}
+
+.header-search {
+  flex: none;
+  width: 340px;
+  margin-right: 8px;
+}
+
+.header-search .program-search {
+  height: 38px;
+  border-radius: 19px;
+}
+
+.header-search .program-search svg {
+  width: 18px;
+  height: 18px;
+}
+
+.header-search .program-search input {
+  font-size: 14px;
+}
+
+@media (max-width: 979px) {
+  .program-search input {
+    font-size: 16px;
+  }
+}
+
+/* 桌面顶栏里的分区：文字按钮，当前一项墨色加粗；左边的韓紅花小点 320ms 滑到当前项（搜索时没有当前项，小点淡出）。 */
+.header-nav {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 30px;
+}
+
+.header-nav-item {
+  display: inline-flex;
+  align-items: center;
+  height: 38px;
+  padding: 0 10px 0 24px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.header-nav-item[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.header-nav-item:hover {
+  color: var(--accent);
+}
+
+.header-nav-dot {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 3px;
+  background: var(--accent);
+  pointer-events: none;
+  transition:
+    transform 320ms var(--ease-slide),
+    opacity 200ms var(--ease);
+}
+
+/*
+ * 分区之间是平级的：旧的一页直接换掉（不和新的一页叠在一起半透明），新的一页 220ms 淡入、从下面 8px 浮上来，不左右滑。
+ * 手机上顶栏属于「电台」这一页，跟着一起淡入。
+ */
+.tab-view {
+  animation: tab-in 220ms var(--ease) both;
+}
+
+@keyframes tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* 「大家在回听」：数据到了才整块出现，标题淡入，下面一行行错开 35ms 浮上来。 */
+.popular-block > .section-head {
+  animation: appear 320ms var(--ease) both;
+}
+
+/* 「我的」→ 最近听过的台：直播按台记，一排小台标，点了接着听直播；手机上横着滑。 */
+.recent-strip {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.recent-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.mine-view.wide .recent-strip {
+  flex-wrap: wrap;
+  overflow: visible;
+}
+
+.recent-cell {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 76px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--plate);
+  cursor: pointer;
+  transition:
+    border-color 240ms var(--ease),
+    box-shadow 240ms var(--ease),
+    transform 480ms var(--spring-press);
+}
+
+.recent-cell:hover {
+  border-color: var(--line-hover);
+}
+
+.recent-cell.on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+@media (hover: none) {
+  .recent-cell[data-pressed] {
+    transform: scale(0.95);
+    transition-duration: 100ms;
+  }
+}
+
+.section-stage {
+  width: min(1800px, calc(100% - 64px));
+  margin: 0 auto;
+  padding: 0 0 calc(128px + env(safe-area-inset-bottom));
+}
+
+@media (max-width: 979px) {
+  .section-stage {
+    width: calc(100% - 32px);
+  }
+}
+
+/*
+ * 手机底部的分区导航：页面底色，顶上一根细线；当前一格墨色加粗，下面一个韓紅花小点 320ms 滑过去。
+ * 悬浮播放条挪到它上面 12px。
+ */
+.tab-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 19;
+  padding: 6px 0 env(safe-area-inset-bottom);
+  border-top: 1px solid var(--line);
+  background: var(--page);
+}
+
+.tab-bar-row {
+  position: relative;
+  display: flex;
+  max-width: 480px;
+  height: 50px;
+  margin: 0 auto;
+}
+
+.tab-bar-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 11px;
+  line-height: 15px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 240ms var(--ease);
+}
+
+.tab-bar-item svg {
+  transition: transform 480ms var(--spring-press);
+}
+
+.tab-bar-item[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.tab-bar-dot {
+  position: absolute;
+  left: 0;
+  top: 43px;
+  width: calc(100% / 3);
+  height: 4px;
+  pointer-events: none;
+  transition: transform 320ms var(--ease-slide);
+}
+
+.tab-bar-dot::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.app-shell.has-tabs .player-dock {
+  bottom: calc(68px + env(safe-area-inset-bottom));
+}
+
+.app-shell.has-tabs .station-stage,
+.app-shell.has-tabs .section-stage {
+  padding-bottom: calc(184px + env(safe-area-inset-bottom));
+}
+
+/* 小节标题：和设置页一样，标题下一根墨色实线，左端一小段韓紅花；右边小字或文字按钮。 */
+.section-head {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--ink);
+}
+
+.section-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: -2px;
+  width: 28px;
+  height: 3px;
+  background: var(--accent);
+}
+
+.section-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  color: var(--ink);
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.section-sub {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.text-button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.text-button:hover {
+  color: var(--accent);
+}
+
+.search-section,
+.mine-section {
+  margin-top: 26px;
+}
+
+/* ───── 搜索页 ───── */
+.search-top {
+  padding-top: calc(9px + env(safe-area-inset-top));
+}
+
+/* 等结果时框下面一条 2px 瑠璃细线来回走——不出灰色骨架。 */
+.search-line {
+  display: block;
+  height: 2px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 1px;
+  opacity: 0;
+  transition: opacity 160ms var(--ease);
+}
+
+.search-line.run {
+  opacity: 1;
+}
+
+.search-line i {
+  display: block;
+  width: 34%;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--info);
+  transform: translateX(-110%);
+}
+
+.search-line.run i {
+  animation: search-line 900ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes search-line {
+  to {
+    transform: translateX(310%);
+  }
+}
+
+.search-view.wide .search-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px;
+  gap: 64px;
+  max-width: 1500px;
+  margin: 0 auto;
+}
+
+.search-view.wide .search-main > .search-section:first-child,
+.search-view.wide .search-main > .search-meta:first-child,
+.search-aside > .search-section:first-child {
+  margin-top: 8px;
+}
+
+.search-view .search-main > .search-section:first-child {
+  margin-top: 14px;
+}
+
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.query-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  transition: border-color 240ms var(--ease);
+}
+
+.query-chip:hover {
+  border-color: var(--line-hover);
+}
+
+.query-chip button {
+  height: 100%;
+  padding: 0 4px 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.query-chip .query-chip-x {
+  display: grid;
+  place-items: center;
+  padding: 0 10px 0 6px;
+  color: var(--ink-3);
+  transition: color 240ms var(--ease);
+}
+
+.query-chip .query-chip-x:hover {
+  color: var(--accent);
+}
+
+/* 「大家在回听」：像目录一样的一列字，没有图片；前三名的号码是韓紅花。 */
+.rank-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rank-row {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  width: 100%;
+  padding: 11px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.rank-n {
+  flex: none;
+  width: 20px;
+  color: var(--ink-3);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: right;
+}
+
+.rank-n.top {
+  color: var(--accent);
+}
+
+.rank-x {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.rank-t {
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 500;
+  transition: color 240ms var(--ease);
+}
+
+.rank-m {
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.rank-row:hover .rank-t,
+.rank-row[data-pressed] .rank-t {
+  color: var(--accent);
+}
+
+/* 理解查询：搜索框下面一行小字，告诉你实际按什么搜的，可以退回原文。 */
+.understood {
+  margin: 4px 0 8px 14px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.understood b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.understood-alt {
+  margin-left: 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--info);
+  font: inherit;
+  cursor: pointer;
+  transition: opacity 240ms var(--ease);
+}
+
+.understood-alt:hover {
+  opacity: 0.72;
+}
+
+.search-meta {
+  padding-top: 6px;
+}
+
+.search-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.search-count {
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* 筛选：细框胶囊，墨色滑块 320ms 滑到新选项（和设置页的分段一样的曲线）。 */
+.filter-seg {
+  position: relative;
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--line-strong);
+  border-radius: 19px;
+}
+
+.filter-seg button {
+  position: relative;
+  z-index: 1;
+  height: 30px;
+  padding: 0 15px;
+  border: 0;
+  border-radius: 15px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.filter-seg button[aria-checked="true"] {
+  color: var(--page);
+}
+
+.filter-seg-ind {
+  position: absolute;
+  left: 0;
+  top: 3px;
+  bottom: 3px;
+  border-radius: 15px;
+  background: var(--ink);
+  transition:
+    transform 320ms var(--ease-slide),
+    width 320ms var(--ease-slide);
+}
+
+.search-empty {
+  margin: 28px 0 0;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+/* 节目行：左边日期和开始时刻，中间节目名和「台 · 时段 · 主持人」，右边动作。 */
+.result-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.result-time {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 58px;
+}
+
+.result-day {
+  color: var(--ink-3);
+  font-size: 11.5px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.result-clock {
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 500;
+}
+
+.result-x {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.result-t {
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+}
+
+.result-m {
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.live-tag {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.live-tag::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 3px;
+  background: var(--accent);
+  vertical-align: 1px;
+}
+
+.row-note {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+/* 结果出现：每行上移 8px 淡入，前 8 行错开 35ms；最佳匹配淡入并从 98% 放大到 100%。 */
+.stagger {
+  animation: row-in 320ms var(--ease) calc(var(--i, 0) * 35ms) both;
+}
+
+.best.stagger {
+  animation-name: best-in;
+}
+
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes best-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+/* 36px 细框圆按钮：▶ 回听、正在播的红色 ▶、铃铛、✕。 */
+.round-action {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    background-color 240ms var(--ease),
+    border-color 240ms var(--ease),
+    color 240ms var(--ease),
+    transform 480ms var(--spring-press);
+}
+
+.round-action.red {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.round-action.quiet {
+  color: var(--ink-3);
+}
+
+.round-action.bell {
+  color: var(--ink-2);
+}
+
+.round-action.bell.on {
+  border-color: var(--info);
+  background: var(--info);
+  color: var(--page);
+}
+
+/* 铃铛 / 星：描边和实心两张叠在一起交叉淡入。 */
+.ico-swap {
+  position: relative;
+  flex: none;
+  display: inline-block;
+}
+
+.ico-swap > svg {
+  position: absolute;
+  inset: 0;
+  transition: opacity 200ms var(--ease);
+}
+
+.ico-swap .ico-on,
+.ico-swap[data-on] .ico-off {
+  opacity: 0;
+}
+
+.ico-swap[data-on] .ico-on {
+  opacity: 1;
+}
+
+/* 收藏的那一下：实心星弹出来（阻尼 0.45 的弹簧）；取消时只淡回描边，不弹。 */
+.ico-swap.star[data-pop] .ico-on {
+  animation: star-pop 560ms var(--spring-pop) both;
+}
+
+@keyframes star-pop {
+  from {
+    transform: scale(0.4);
+  }
+}
+
+/* 设好提醒：铃铛轻轻摇两下，一圈细环往外扩散。 */
+.bell-wobble {
+  display: inline-flex;
+  transform-origin: 50% 15%;
+}
+
+.bell-wobble[data-run] {
+  animation: bell-wobble 520ms var(--ease) both;
+}
+
+@keyframes bell-wobble {
+  20% {
+    transform: rotate(14deg);
+  }
+
+  45% {
+    transform: rotate(-11deg);
+  }
+
+  70% {
+    transform: rotate(6deg);
+  }
+}
+
+.bell-ping {
+  position: absolute;
+  inset: -1px;
+  border: 2px solid var(--info);
+  border-radius: 50%;
+  pointer-events: none;
+  animation: bell-ping 620ms var(--ease) both;
+}
+
+@keyframes bell-ping {
+  from {
+    opacity: 0.9;
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+}
+
+/* 最佳匹配：简称、别名命中时置顶的一张细框卡。 */
+.best-card {
+  margin-top: 14px;
+  padding: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+}
+
+.best-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.best-label::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.best-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.best-plate {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 40px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--plate);
+}
+
+.best-x {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.best-t {
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 700;
+}
+
+.best-m {
+  margin-top: 3px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.best-why {
+  margin: 10px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.best-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 17px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    color 240ms var(--ease),
+    border-color 240ms var(--ease),
+    background-color 240ms var(--ease),
+    transform 480ms var(--spring-press);
+}
+
+.pill.bell.on {
+  border-color: var(--info);
+  background: var(--info);
+  color: var(--page);
+}
+
+.pill.fav.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* 「只在介绍里提到」：默认折成一行；点开时高度 320ms 展开，里面的行依次淡入，箭头转 90°。 */
+.mentions {
+  margin-top: 10px;
+}
+
+.mentions-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 14px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mentions-x {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mentions-t {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.mentions-m {
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: 12px;
+}
+
+.mentions-chev {
+  display: inline-flex;
+  color: var(--ink-3);
+  transition: transform 320ms var(--ease);
+}
+
+.mentions.open .mentions-chev {
+  transform: rotate(90deg);
+}
+
+.mentions-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 320ms var(--ease);
+}
+
+.mentions.open .mentions-body {
+  grid-template-rows: 1fr;
+}
+
+.mentions-body > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 台标格子：收藏的电台、搜到的电台。点一下就开始听；正在放的是韓紅花双线框。 */
+.logo-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.logo-grid.three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.search-view.wide .logo-grid {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.logo-cell {
+  display: grid;
+  place-items: center;
+  height: 58px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--plate);
+  cursor: pointer;
+  transition:
+    border-color 240ms var(--ease),
+    box-shadow 240ms var(--ease),
+    transform 480ms var(--spring-press);
+}
+
+.logo-cell:hover {
+  border-color: var(--line-hover);
+}
+
+.logo-cell.on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.logo-cell.add {
+  border-style: dashed;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 12px;
+}
+
+.mine-view.wide .logo-cell {
+  height: 64px;
+}
+
+/* ───── 我的 ───── */
+.mine-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.mine-view > .mine-section:first-child,
+.mine-col > .mine-section:first-child {
+  margin-top: 6px;
+}
+
+.mine-view.wide {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 56px;
+  max-width: 1500px;
+  margin: 0 auto;
+}
+
+.mine-note {
+  margin: 14px 0 0;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.empty-line {
+  margin: 0;
+  padding: 14px 0;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.history-row,
+.fav-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.history-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.history-art {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 40px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--plate);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.history-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.history-art > img {
+  opacity: 0;
+  transition: opacity 320ms var(--ease);
+  animation: img-fallback-show 0s 6s forwards;
+}
+
+.history-art > img[data-loaded] {
+  opacity: 1;
+}
+
+.history-x,
+.fav-x {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.history-t,
+.fav-t {
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+}
+
+.history-m,
+.fav-m {
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.fav-m b {
+  color: var(--ink);
+  font-weight: 400;
+}
+
+.mode-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 17px;
+  font-weight: 600;
+}
+
+.mode-tag.replay {
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.mode-tag.live {
+  color: var(--info);
+  box-shadow: inset 0 0 0 1px var(--info);
+}
+
+.history-bar {
+  display: block;
+  height: 2px;
+  margin-top: 7px;
+  border-radius: 1px;
+  background: var(--track);
+}
+
+.history-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+/* 删掉一行：280ms 淡出、高度收起，下面的行平滑补上来。 */
+.collapse-row {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 280ms var(--ease),
+    opacity 280ms var(--ease);
+}
+
+.collapse-row > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.collapse-row.leaving {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+/* ───── 开播提醒卡片：从下面推上来，没有灰色遮罩 ───── */
+.reminder-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+}
+
+.reminder-catcher {
+  position: absolute;
+  inset: 0;
+}
+
+.reminder-sheet {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: min(560px, 100%);
+  padding: 8px 20px calc(24px + env(safe-area-inset-bottom));
+  border-radius: 18px 18px 0 0;
+  background: var(--page);
+  box-shadow:
+    0 -14px 40px color-mix(in srgb, var(--nc-konjyo) 16%, transparent),
+    0 -1px 0 var(--line);
+  transform: translate(-50%, 110%);
+  transition: transform var(--close-ms, 380ms) var(--ease-slide);
+}
+
+.reminder-layer[data-stage="open"] .reminder-sheet {
+  transform: translate(-50%, 0);
+  transition-duration: var(--open-ms, 460ms);
+}
+
+:root[data-theme="dark"] .reminder-sheet {
+  box-shadow:
+    0 -14px 40px color-mix(in srgb, var(--nc-ro) 60%, transparent),
+    0 -1px 0 var(--line-strong);
+}
+
+.reminder-grab {
+  display: block;
+  width: 36px;
+  height: 5px;
+  margin: 0 auto 12px;
+  border-radius: 3px;
+  background: var(--line-strong);
+}
+
+.reminder-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 700;
+}
+
+.reminder-program {
+  display: flex;
+  flex-direction: column;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+}
+
+.reminder-program-t {
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+}
+
+.reminder-program-m {
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.reminder-options {
+  margin-top: 8px;
+}
+
+.reminder-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 52px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.reminder-option > span:first-child {
+  flex: 1;
+}
+
+.reminder-check {
+  display: inline-flex;
+  color: var(--info);
+  opacity: 0;
+  transform: scale(0.6);
+  transition:
+    opacity 200ms var(--ease),
+    transform 260ms var(--spring-pop);
+}
+
+.reminder-option.sel .reminder-check {
+  opacity: 1;
+  transform: none;
+}
+
+.reminder-option.weekly {
+  height: 62px;
+  border-bottom: 0;
+}
+
+.reminder-weekly-x {
+  display: flex;
+  flex-direction: column;
+}
+
+.reminder-weekly-hint {
+  margin-top: 1px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+/* 和设置页一样的开关：开着是瑠璃底，圆点用弹簧滑过去。 */
+.mini-switch {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 24px;
+  border: 1.5px solid var(--line-hover);
+  border-radius: 12px;
+  transition:
+    background-color 240ms var(--ease),
+    border-color 240ms var(--ease);
+}
+
+.mini-switch span {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  margin-top: -8px;
+  border-radius: 50%;
+  background: var(--line-hover);
+  transform: translateX(0) scale(0.72);
+  transition:
+    transform 380ms var(--ease-spring),
+    background-color 240ms var(--ease);
+}
+
+.mini-switch.on {
+  border-color: var(--info);
+  background: var(--info);
+}
+
+.mini-switch.on span {
+  background: var(--page);
+  transform: translateX(19px) scale(1);
+}
+
+.reminder-buttons {
+  display: flex;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.sheet-button {
+  flex: 1;
+  height: 46px;
+  border: 1px solid var(--line-strong);
+  border-radius: 23px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    border-color 240ms var(--ease),
+    transform 480ms var(--spring-press);
+}
+
+.sheet-button.primary {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--page);
+}
+
+.reminder-note {
+  margin: 12px 0 0;
+  color: var(--ink-3);
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+/* 提醒到点（页面开着时）：顶上滑下来一条，右边「播放」。 */
+.reminder-toast {
+  position: fixed;
+  left: 50%;
+  top: calc(12px + env(safe-area-inset-top));
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: min(520px, calc(100% - 24px));
+  padding: 10px 8px 10px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--page);
+  box-shadow: var(--shadow-float);
+  transform: translateX(-50%);
+  animation: toast-in 460ms var(--spring-up) both;
+}
+
+@keyframes toast-in {
+  from {
+    transform: translate(-50%, calc(-100% - 24px));
+  }
+}
+
+.reminder-toast-x {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.reminder-toast-x strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+
+.reminder-toast-x span {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.reminder-toast-play {
+  flex: none;
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 17px;
+  background: var(--stage);
+  color: var(--on-stage);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.reminder-toast-close {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+/* 播放页：台名右边的 ☆ 收藏这个台；「关于本节目」里的 ☆ 收藏这档节目（收藏后是韓紅花）。 */
+.player-star {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  border-radius: 20px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition:
+    opacity 240ms var(--ease),
+    transform 480ms var(--spring-press);
+}
+
+.player-star:hover {
+  opacity: 0.75;
+}
+
+.about-actions-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.fav-link {
+  gap: 6px;
+}
+
+.fav-link.on {
+  color: var(--accent);
+}
+
+/* 桌面：按下缩一点。手机：按下延迟、滑动取消（touchMotion.ts），缩放更明显。 */
+@media (hover: hover) {
+  .round-action:hover:not(.on):not(.red) {
+    border-color: var(--line-hover);
+    color: var(--accent);
+  }
+
+  .pill:hover:not(.on),
+  .sheet-button:not(.primary):hover {
+    border-color: var(--line-hover);
+  }
+
+  .round-action:active,
+  .pill:active,
+  .sheet-button:active,
+  .logo-cell:active,
+  .player-star:active {
+    transform: scale(0.94);
+    transition-duration: 120ms;
+  }
+}
+
+@media (hover: none) {
+  .tab-bar-item[data-pressed] svg {
+    transform: scale(0.88);
+    transition-duration: 100ms;
+  }
+
+  [data-press="pill"][data-pressed],
+  .logo-cell[data-pressed] {
+    transform: scale(0.96);
+    transition:
+      transform 100ms var(--ease),
+      color 240ms var(--ease),
+      border-color 240ms var(--ease),
+      background-color 240ms var(--ease);
+  }
+}
+
+/* 减少动态效果：缩放、滑动、弹簧、摇铃都换成 150ms 淡入淡出；结果不再错开出现。 */
+@media (prefers-reduced-motion: reduce) {
+  .tab-view {
+    animation: tab-fade 150ms ease both;
+  }
+
+  .popular-block > .section-head {
+    animation: none;
+  }
+
+  .stagger,
+  .best.stagger,
+  .bell-wobble[data-run],
+  .bell-ping,
+  .ico-swap.star[data-pop] .ico-on,
+  .search-line.run i {
+    animation: none;
+  }
+
+  .reminder-toast {
+    animation: tab-in 150ms ease both;
+  }
+
+  .tab-bar-dot,
+  .header-nav-dot,
+  .filter-seg-ind,
+  .mentions-chev,
+  .mentions-body,
+  .collapse-row,
+  .mini-switch span,
+  .reminder-check {
+    transition-duration: 0ms;
+  }
+
+  .tab-bar-item svg,
+  .round-action,
+  .pill,
+  .sheet-button,
+  .logo-cell,
+  .player-star {
+    transform: none !important;
+  }
+
+  .reminder-sheet {
+    opacity: 0;
+    transform: translate(-50%, 0);
+    transition: opacity 150ms ease;
+  }
+
+  .reminder-layer[data-stage="open"] .reminder-sheet {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.search-results.two {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 40px;
+  align-items: start;
+}
+
+.search-results.two > div > :first-child {
+  margin-top: 14px;
+}
+
+@keyframes tab-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/*
+ * 同一个节目的几次播出合成一行：边线画在整条（这一行 + 展开的几次）下面；
+ * 「还有 N 次播出」点开时高度 320ms 展开、箭头转 90°，里面的几次依次浮上来。
+ */
+.result-item {
+  border-bottom: 1px solid var(--line);
+}
+
+.result-item > .result-row {
+  border-bottom: 0;
+}
+
+.airings-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--info);
+  font: inherit;
+  font-size: 12px;
+  line-height: 17px;
+  cursor: pointer;
+  transition: opacity 240ms var(--ease);
+}
+
+.airings-toggle:hover {
+  opacity: 0.72;
+}
+
+.airings-chev {
+  display: inline-flex;
+  transition: transform 320ms var(--ease);
+}
+
+.result-item.open .airings-chev {
+  transform: rotate(90deg);
+}
+
+.airings-body {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows 320ms var(--ease);
+}
+
+.result-item.open .airings-body {
+  grid-template-rows: 1fr;
+}
+
+.airings-body > div {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.airing-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 0 6px 72px;
+}
+
+.airing-row:last-child {
+  padding-bottom: 12px;
+}
+
+.airing-x {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.airing-when {
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.airing-m {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .airings-body,
+  .airings-chev {
+    transition-duration: 0ms;
   }
 }
