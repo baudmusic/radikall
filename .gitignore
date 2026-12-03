@@ -1,21 +1,48 @@
+# ===== 构建产物、缓存（每次构建都会重新生成，不进仓库） =====
 .gradle/
 .gradle-dist/
 build/
 **/build/
 .kotlin/
-.idea/
-*.iml
-*.jks
-*.keystore
 node_modules/
 dist/
 webApp/node_modules/
 webApp/dist/
+DerivedData/
+# tsc -b 的增量编译记录
+*.tsbuildinfo
+# tsc -b 从 webApp/vite.config.ts 生成的（源文件是 .ts；仓库里没有 .js 时 Vite 直接用 .ts）
+webApp/vite.config.js
+webApp/vite.config.d.ts
+# 日志、崩溃转储
+*.log
+*.hprof
+
+# ===== 本机的开发环境、编辑器设置 =====
+.idea/
+*.iml
 local.properties
 **/xcuserdata/
 **/*.xcuserstate
-DerivedData/
 .DS_Store
+Thumbs.db
+# Claude Code：本地预览服务器配置（launch.json）、工作区（worktrees）
+.claude/
+
+# ===== 只在自己手机上测试用的安卓设置（「Radikall 测试」那个包的名字），不进仓库 =====
+androidApp/src/debug/
+androidApp/src/preview/
+
+# ===== 密钥、签名、账号（绝不能进仓库） =====
+*.jks
+*.keystore
+*.p12
+keystore.properties
+signing.properties
+.env
+.env.*
+!.env.example
+# Cloudflare Worker 本地的密钥和状态
 .dev.vars
 .wrangler/
 
