@@ -27,6 +27,8 @@ import type { SearchHit } from "./search/understand";
 import { HeaderNav, TabBar, type MainTab } from "./sections/MainTabs";
 import { MineView, type MineActions } from "./sections/MineView";
 import { ReminderSheet, type ReminderDraft } from "./sections/ReminderSheet";
+import { ProgramDetailSheet, type DetailActions, type DetailTarget } from "./sections/ProgramDetailSheet";
+import { rectOf, StationMenu, type StationMenuTarget } from "./sections/StationMenu";
 import { requestNotificationPermission, usePlayStationRequests, useReminderAlarms } from "./sections/useReminderAlarms";
 import { useListeningRecorder } from "./sections/useListeningRecorder";
 import { StationCard } from "./StationCard";
@@ -132,6 +134,11 @@ export default function App() {
   const [programQuery, setProgramQuery] = useState("");
   const [searchFilter, setSearchFilter] = useState<SearchFilter>("all");
   const [reminderDraft, setReminderDraft] = useState<ReminderDraft | null>(null);
+  // 第六轮：节目详情、长按电台的菜单、「我的」的编辑、取消收藏后的「撤销」。
+  const [detailTarget, setDetailTarget] = useState<DetailTarget | null>(null);
+  const [stationMenu, setStationMenu] = useState<StationMenuTarget | null>(null);
+  const [mineEditing, setMineEditing] = useState(false);
+  const [undo, setUndo] = useState<{ id: number; label: string; restore: () => void } | null>(null);
   const [reminderToast, setReminderToast] = useState<{ id: string; title: string; body: string; stationId: string } | null>(null);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [playback, setPlayback] = useState<PlaybackState>(DEFAULT_PLAYBACK_STATE);
@@ -977,6 +984,19 @@ export default function App() {
   }, [programQuery, stationCatalog]);
   const reminderIds = useMemo(() => new Set(libraryState.reminders.map(reminderId)), [libraryState.reminders]);
   const favoriteKeys = useMemo(() => new Set(libraryState.favoritePrograms.map(favoriteKey)), [libraryState.favoritePrograms]);
+  const favoriteStationIds = useMemo(() => new Set(libraryState.favoriteStations), [libraryState.favoriteStations]);
+  // 「我的」的电台格子写着现在在播什么：收藏的台可能在别的地区，按台去取（nowOnAir 会挑最少的地区一次取完）。
+  const favoriteStationList = useMemo(
+    () => libraryState.favoriteStations.map((id) => stationsById.get(id)).filter((it): it is StationSummary => it != null),
+    [libraryState.favoriteStations, stationsById],
+  );
+  useEffect(() => {
+    if (tab === "mine" && favoriteStationList.length > 0) {
+      void nowOnAirStore?.ensureStations(favoriteStationList, [selectedAreaId]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, favoriteStationList, nowTimestamp.slice(0, 11)]);
+  const nowSlotOf = (stationId: string) => findSlotAt(nowOnAir.programs.get(stationId), nowTimestamp) ?? null;
   const stationNameOf = (stationId: string) => stationsById.get(stationId)?.name ?? stationId;
   const reminderText = (reminder: Reminder) => ({
     title: lcopy.reminderNotificationTitle(reminder.title),
@@ -996,6 +1016,12 @@ export default function App() {
   }, bootstrap != null);
 
   useEffect(() => {
+    if (undo == null) return;
+    const timer = window.setTimeout(() => setUndo(null), 4_000);
+    return () => window.clearTimeout(timer);
+  }, [undo]);
+
+  useEffect(() => {
     if (reminderToast == null) {
       return;
     }
@@ -1008,6 +1034,22 @@ export default function App() {
   // 手机的返回键（Android 浏览器、装到桌面的 PWA）：在「搜索」「我的」时先回到「电台」，再按才离开。
   // 离开「电台」时压一条历史记录，回到「电台」时把它退掉。
   const tabHistoryRef = useRef(false);
+  // 节目详情开着时也压一条历史记录：手机的返回键先关详情，不离开当前分区。用界面关掉时把这条退掉（那次 popstate 不处理）。
+  const detailHistoryRef = useRef(false);
+  const skipPopRef = useRef(false);
+  const detailOpen = detailTarget != null;
+  useEffect(() => {
+    if (detailOpen && !detailHistoryRef.current) {
+      detailHistoryRef.current = true;
+      window.history.pushState({ radikallDetail: true }, "");
+    } else if (!detailOpen && detailHistoryRef.current) {
+      detailHistoryRef.current = false;
+      if ((window.history.state as { radikallDetail?: boolean } | null)?.radikallDetail) {
+        skipPopRef.current = true;
+        window.history.back();
+      }
+    }
+  }, [detailOpen]);
   useEffect(() => {
     if (tab !== "radio" && !tabHistoryRef.current) {
       tabHistoryRef.current = true;
@@ -1021,9 +1063,21 @@ export default function App() {
   }, [tab]);
   useEffect(() => {
     const handlePop = () => {
+      if (skipPopRef.current) {
+        skipPopRef.current = false;
+        return;
+      }
+      if (detailHistoryRef.current) {
+        detailHistoryRef.current = false;
+        setDetailTarget(null);
+        return;
+      }
       if (tabHistoryRef.current) {
         tabHistoryRef.current = false;
         setReminderDraft(null);
+        setDetailTarget(null);
+        setStationMenu(null);
+        setMineEditing(false);
         setTab("radio");
         window.scrollTo({ top: 0 });
       }
@@ -1040,6 +1094,8 @@ export default function App() {
     }
     dismissKeyboard();
     setTab(next);
+    setMineEditing(false);
+    setDetailTarget(null);
     window.scrollTo({ top: 0 });
   }
 
@@ -1151,6 +1207,11 @@ export default function App() {
     },
     onRemind: (hit: SearchHit) => openReminder(hit),
     onToggleFavorite: (hit: SearchHit) => library.toggleFavoriteProgram(toFavorite(hitToProgram(hit))),
+    onOpenDetail: (target) => {
+      rememberQuery();
+      openProgramDetail(target);
+    },
+    onStationMenu: (station, element) => openStationMenu(station, element, false),
   };
 
   const mineActions: MineActions = {
@@ -1209,6 +1270,59 @@ export default function App() {
     },
     onRemoveReminder: (id) => library.removeReminder(id),
     onAddStation: () => selectTab("radio"),
+    onOpenDetail: openProgramDetail,
+    onRemoveStation: (station) => {
+      haptic();
+      const index = library.removeFavoriteStation(station.id);
+      if (index >= 0) offerUndo(lcopy.removedFavorite(station.name), () => library.restoreFavoriteStation(station.id, index));
+    },
+    onRemoveProgram: (program) => {
+      haptic();
+      const index = library.removeFavoriteProgram(program);
+      if (index >= 0) offerUndo(lcopy.removedFavorite(program.title), () => library.restoreFavoriteProgram(program, index));
+    },
+    onStationMenu: (station, element, captioned) => openStationMenu(station, element, captioned),
+    onToggleEdit: () => {
+      haptic();
+      setMineEditing((value) => !value);
+    },
+  };
+
+  /** 打开节目详情（手机：从下面推上来；桌面：右边一栏）。 */
+  function openProgramDetail(target: DetailTarget): void {
+    dismissKeyboard();
+    setStationMenu(null);
+    setDetailTarget({ ...target, performer: target.performer ?? "" });
+  }
+
+  function openStationMenu(station: StationSummary, element: HTMLElement, captioned: boolean): void {
+    dismissKeyboard();
+    void nowOnAirStore?.ensureStations([station], [selectedAreaId]);
+    setStationMenu({ station, rect: rectOf(element), captioned });
+  }
+
+  /** 取消收藏后底部一条「已取消收藏 … 撤销」，4 秒后自己消失。 */
+  function offerUndo(label: string, restore: () => void): void {
+    setUndo({ id: Date.now(), label, restore });
+  }
+
+  const detailActions: DetailActions = {
+    onDismiss: () => setDetailTarget(null),
+    onPlayLive: (stationId) => {
+      const station = stationsById.get(stationId);
+      if (station == null) return;
+      setDetailTarget(null);
+      playStationNow(station);
+    },
+    onReplay: (program) => {
+      setDetailTarget(null);
+      replayProgram(program);
+    },
+    onRemind: (program) => openReminder(program),
+    onToggleFavorite: (program) => {
+      haptic();
+      library.toggleFavoriteProgram(toFavorite(program));
+    },
   };
 
   const playerFavorites = detailStation == null
@@ -1263,6 +1377,7 @@ export default function App() {
       ref={appShellRef}
       className={`app-shell ${settings?.drivingModeEnabled ? "driving" : ""} ${wideLayout ? "" : "has-tabs"}`}
       data-sheet={sheetState}
+      data-detail={wideLayout && detailOpen ? "open" : undefined}
     >
       <audio ref={audioRef} preload="metadata" />
 
@@ -1315,11 +1430,17 @@ export default function App() {
           <div className="home-bar mine-bar">
             <h1 className="mine-title">{lcopy.tabMine}</h1>
             <div className="home-bar-spacer" />
+            {libraryState.favoriteStations.length + libraryState.favoritePrograms.length > 0 || mineEditing ? (
+              <button type="button" className={`text-button mine-edit ${mineEditing ? "done" : ""}`} onClick={mineActions.onToggleEdit}>
+                {mineEditing ? lcopy.doneAction : lcopy.editAction}
+              </button>
+            ) : null}
             <button
               type="button"
-              className="icon-button"
+              className={`icon-button mine-gear ${mineEditing ? "hidden" : ""}`}
               onClick={showSettings}
               aria-label={t(language, "openSettings")}
+              tabIndex={mineEditing ? -1 : undefined}
             >
               <SettingsIcon />
             </button>
@@ -1432,6 +1553,7 @@ export default function App() {
             stationsById={stationsById}
             reminderIds={reminderIds}
             favoriteKeys={favoriteKeys}
+            favoriteStationIds={favoriteStationIds}
             wide={wideLayout}
             showField={!wideLayout}
             actions={searchActions}
@@ -1447,6 +1569,8 @@ export default function App() {
             playingStationId={playback.isPlaying ? playback.currentStation?.id ?? null : null}
             wide={wideLayout}
             now={clockNow.getTime()}
+            editing={mineEditing}
+            nowSlot={nowSlotOf}
             actions={mineActions}
           />
         </div>
@@ -1744,6 +1868,55 @@ export default function App() {
               />
             </div>
           ) : null}
+        </div>
+      ) : null}
+
+      <ProgramDetailSheet
+        language={language}
+        copy={lcopy}
+        target={detailTarget}
+        wide={wideLayout}
+        stationsById={stationsById}
+        favoriteKeys={favoriteKeys}
+        reminderIds={reminderIds}
+        reminders={libraryState.reminders}
+        now={clockNow.getTime()}
+        actions={detailActions}
+      />
+
+      <StationMenu
+        copy={lcopy}
+        target={stationMenu}
+        slot={stationMenu != null ? nowSlotOf(stationMenu.station.id) : null}
+        favorite={stationMenu != null && favoriteStationIds.has(stationMenu.station.id)}
+        onDismiss={() => setStationMenu(null)}
+        onPlay={playStationNow}
+        onOpenProgram={(station, slot) =>
+          openProgramDetail({ stationId: station.id, title: slot.title, performer: slot.performer ?? "", startAt: slot.startAt, endAt: slot.endAt, imageUrl: slot.imageUrl })}
+        onToggleFavorite={(station) => {
+          if (favoriteStationIds.has(station.id)) {
+            const index = library.removeFavoriteStation(station.id);
+            if (index >= 0) offerUndo(lcopy.removedFavorite(station.name), () => library.restoreFavoriteStation(station.id, index));
+          } else {
+            library.toggleFavoriteStation(station.id);
+          }
+        }}
+      />
+
+      {undo != null ? (
+        <div className="undo-toast" role="status" key={undo.id}>
+          <span className="undo-toast-t clip1">{undo.label}</span>
+          <button
+            type="button"
+            className="undo-toast-u"
+            onClick={() => {
+              haptic();
+              undo.restore();
+              setUndo(null);
+            }}
+          >
+            {lcopy.undoAction}
+          </button>
         </div>
       ) : null}
 

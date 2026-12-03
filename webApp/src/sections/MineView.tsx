@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { CSSProperties, ReactNode, RefObject } from "react";
 import { broadcastDayKey, broadcastDayKeyAt, parseTokyoCompactTimestamp, tokyoCompactTimestamp } from "../broadcastDay";
 import { favoriteKey, historyKey, nextStart, reminderId, type FavoriteProgram, type HistoryEntry, type LibraryState, type Reminder } from "../library";
 import type { LibraryCopy } from "../libraryCopy";
 import { monthDay, weekdayOf } from "../nowPlaying/time";
 import { BellButton, dayAndClock, RoundButton } from "../search/SearchView";
 import { StationLogo } from "../StationCard";
-import type { LanguageCode, StationSummary } from "../types";
+import { isTouchDevice } from "../touchMotion";
+import type { LanguageCode, StationProgramSlot, StationSummary } from "../types";
 import { SectionHead } from "./MainTabs";
 import { SmallPlayIcon, XIcon } from "./icons";
+import type { DetailTarget } from "./ProgramDetailSheet";
+import { useLongPress } from "./StationMenu";
 
 export interface MineActions {
   onResume: (entry: HistoryEntry) => void;
@@ -17,6 +20,14 @@ export interface MineActions {
   onBell: (program: FavoriteProgram) => void;
   onRemoveReminder: (id: string) => void;
   onAddStation: () => void;
+  /** 点收藏的节目、提醒那一行：打开节目详情。 */
+  onOpenDetail: (target: DetailTarget) => void;
+  /** 编辑时点 ✕：移出收藏（调用方负责「撤销」）。 */
+  onRemoveStation: (station: StationSummary) => void;
+  onRemoveProgram: (program: FavoriteProgram) => void;
+  /** 长按 / 右键电台格子。 */
+  onStationMenu: (station: StationSummary, element: HTMLElement, captioned: boolean) => void;
+  onToggleEdit: () => void;
 }
 
 /**
@@ -32,6 +43,8 @@ export function MineView({
   playingStationId,
   wide,
   now,
+  editing,
+  nowSlot,
   actions,
 }: {
   language: LanguageCode;
@@ -41,6 +54,10 @@ export function MineView({
   playingStationId: string | null;
   wide: boolean;
   now: number;
+  /** 「编辑」：电台格子左上角 ✕、收藏的节目右边 ✕。 */
+  editing: boolean;
+  /** 这个台现在在播的节目（格子下面那行小字、底边进度线）。 */
+  nowSlot: (stationId: string) => StationProgramSlot | null;
   actions: MineActions;
 }) {
   const stationName = (id: string) => stationsById.get(id)?.name ?? id;
@@ -70,64 +87,61 @@ export function MineView({
       </SectionHead>
       <div className="recent-strip">
         {liveStations.slice(0, 12).map((station) => (
-          <button
-            key={station.id}
-            type="button"
-            className={`recent-cell ${station.id === playingStationId ? "on" : ""}`}
-            data-press="card"
-            aria-label={station.name}
-            title={station.name}
-            onClick={() => actions.onPlayStation(station)}
-          >
-            <StationLogo station={station} size={{ maxW: 56, maxH: 16, area: 620 }} scale={1} />
-          </button>
+          <RecentCell key={station.id} station={station} on={station.id === playingStationId} actions={actions} />
         ))}
       </div>
     </section>
   );
+  const editButton = wide ? (
+    <button type="button" className={`text-button mine-edit ${editing ? "done" : ""}`} onClick={actions.onToggleEdit}>
+      {editing ? copy.doneAction : copy.editAction}
+    </button>
+  ) : null;
   const stations = (
     <section className="mine-section">
       <SectionHead title={copy.favoriteStationsTitle}>
-        <span className="section-sub">{copy.favoriteStationsHint}</span>
+        <span className="section-sub">
+          {editing ? copy.removeHint : favoriteStations.length === 0 ? copy.favoriteStationsHint : isTouchDevice() ? copy.favoriteStationsHintTouch : copy.favoriteStationsHintMouse}
+        </span>
+        {editButton}
       </SectionHead>
       {favoriteStations.length === 0 ? <p className="empty-line">{copy.noFavoriteStationsYet}</p> : null}
-      <div className={`logo-grid ${wide ? "three" : ""}`}>
-        {favoriteStations.map((station) => (
-          <button
-            key={station.id}
-            type="button"
-            className={`logo-cell appear ${station.id === playingStationId ? "on" : ""}`}
-            data-press="card"
-            aria-label={station.name}
-            onClick={() => actions.onPlayStation(station)}
-          >
-            <StationLogo station={station} size={{ maxW: 64, maxH: 20, area: 900 }} scale={1} />
-          </button>
-        ))}
-        <button type="button" className="logo-cell add" data-press="card" onClick={actions.onAddStation}>
-          ＋ {copy.addAction}
-        </button>
-      </div>
+      <StationGrid
+        copy={copy}
+        stations={favoriteStations}
+        playingStationId={playingStationId}
+        editing={editing}
+        now={now}
+        nowSlot={nowSlot}
+        actions={actions}
+      />
     </section>
   );
   const programs = (
     <section className="mine-section">
       <SectionHead title={copy.favoriteProgramsTitle}>
-        <span className="section-sub">{copy.favoriteProgramsHint}</span>
+        <span className="section-sub">{editing ? copy.removeHint : library.favoritePrograms.length > 0 ? copy.favoriteProgramsTapHint : copy.favoriteProgramsHint}</span>
       </SectionHead>
-      {library.favoritePrograms.length === 0 ? <p className="empty-line">{copy.noFavoriteProgramsYet}</p> : null}
-      {library.favoritePrograms.map((program) => (
-        <FavoriteRow
-          key={favoriteKey(program)}
-          language={language}
-          copy={copy}
-          program={program}
-          stationName={stationName(program.stationId)}
-          weekly={weeklyKeys.has(favoriteKey(program))}
-          now={now}
-          onBell={() => actions.onBell(program)}
-        />
-      ))}
+      <RemovableList
+        items={library.favoritePrograms}
+        idOf={favoriteKey}
+        empty={<p className="empty-line appear">{copy.noFavoriteProgramsYet}</p>}
+        render={(program, leave) => (
+          <FavoriteRow
+            language={language}
+            copy={copy}
+            program={program}
+            stationName={stationName(program.stationId)}
+            weekly={weeklyKeys.has(favoriteKey(program))}
+            now={now}
+            editing={editing}
+            onOpen={() => actions.onOpenDetail({ ...program })}
+            onBell={() => actions.onBell(program)}
+            onRemove={leave}
+          />
+        )}
+        onRemove={(program) => actions.onRemoveProgram(program)}
+      />
     </section>
   );
   const reminders = (
@@ -138,7 +152,14 @@ export function MineView({
         idOf={reminderId}
         empty={<p className="empty-line appear">{copy.noRemindersYet}</p>}
         render={(reminder, leave) => (
-          <ReminderRow language={language} copy={copy} reminder={reminder} stationName={stationName(reminder.stationId)} onRemove={leave} />
+          <ReminderRow
+            language={language}
+            copy={copy}
+            reminder={reminder}
+            stationName={stationName(reminder.stationId)}
+            onOpen={() => actions.onOpenDetail({ ...reminder, imageUrl: null })}
+            onRemove={leave}
+          />
         )}
         onRemove={(reminder) => actions.onRemoveReminder(reminderId(reminder))}
       />
@@ -228,7 +249,10 @@ function FavoriteRow({
   stationName,
   weekly,
   now,
+  editing,
+  onOpen,
   onBell,
+  onRemove,
 }: {
   language: LanguageCode;
   copy: LibraryCopy;
@@ -236,7 +260,10 @@ function FavoriteRow({
   stationName: string;
   weekly: boolean;
   now: number;
+  editing: boolean;
+  onOpen: () => void;
   onBell: () => void;
+  onRemove: () => void;
 }) {
   const [, clock] = dayAndClock(program.startAt, language);
   const weekday = weekdayOf(broadcastDayKey(program.startAt), language);
@@ -248,7 +275,7 @@ function FavoriteRow({
   }
   return (
     <div className="fav-row appear">
-      <span className="fav-x">
+      <button type="button" className="row-open fav-x" disabled={editing} onClick={onOpen}>
         <span className="fav-t clip1">{program.title}</span>
         <span className="fav-m clip1">
           {`${stationName} · ${copy.weeklyAt(weekday, clock)}`}
@@ -259,8 +286,17 @@ function FavoriteRow({
             </>
           ) : null}
         </span>
+      </button>
+      <span className="swap-action" data-editing={editing ? "" : undefined}>
+        <span className="swap-a">
+          <BellButton on={weekly} label={copy.reminderWeekly} onClick={onBell} />
+        </span>
+        <span className="swap-b">
+          <RoundButton className="quiet" label={copy.removeFromFavorites} onClick={onRemove}>
+            <XIcon size={13} />
+          </RoundButton>
+        </span>
       </span>
-      <BellButton on={weekly} label={copy.reminderWeekly} onClick={onBell} />
     </div>
   );
 }
@@ -270,31 +306,199 @@ function ReminderRow({
   copy,
   reminder,
   stationName,
+  onOpen,
   onRemove,
 }: {
   language: LanguageCode;
   copy: LibraryCopy;
   reminder: Reminder;
   stationName: string;
+  onOpen: () => void;
   onRemove: () => void;
 }) {
   const [day, clock] = dayAndClock(reminder.startAt, language);
   const lead = reminder.leadMinutes === 0 ? copy.reminderAtStart : copy.reminderMinutesBefore(reminder.leadMinutes);
   return (
     <div className="result-row">
-      <span className="result-time">
-        <span className="result-day">{day}</span>
-        <span className="result-clock tnum">{clock}</span>
-      </span>
-      <span className="result-x">
-        <span className="result-t clamp2">{reminder.title}</span>
-        <span className="result-m clip1">{[stationName, lead, reminder.weekly ? copy.reminderWeeklyShort : copy.reminderOnce].join(" · ")}</span>
-      </span>
+      <button type="button" className="row-open result-open" onClick={onOpen}>
+        <span className="result-time">
+          <span className="result-day">{day}</span>
+          <span className="result-clock tnum">{clock}</span>
+        </span>
+        <span className="result-x">
+          <span className="result-t clamp2">{reminder.title}</span>
+          <span className="result-m clip1">{[stationName, lead, reminder.weekly ? copy.reminderWeeklyShort : copy.reminderOnce].join(" · ")}</span>
+        </span>
+      </button>
       <RoundButton className="quiet" label={copy.reminderRemove} onClick={onRemove}>
         <XIcon size={13} />
       </RoundButton>
     </div>
   );
+}
+
+/** 最近听过的台：一格一个台标，点一下听直播，长按看在播什么。 */
+function RecentCell({ station, on, actions }: { station: StationSummary; on: boolean; actions: MineActions }) {
+  const press = useLongPress((element) => actions.onStationMenu(station, element, false));
+  return (
+    <button
+      type="button"
+      className={`recent-cell ${on ? "on" : ""}`}
+      data-press="card"
+      aria-label={station.name}
+      title={station.name}
+      onClick={() => actions.onPlayStation(station)}
+      {...press}
+    >
+      <StationLogo station={station} size={{ maxW: 56, maxH: 16, area: 620 }} scale={1} />
+    </button>
+  );
+}
+
+/**
+ * 收藏的电台（canvas「第六轮 · 我的」）：三列，台标下面一行小字写现在在播什么，底边一根细进度线。
+ * 点一下开始听；长按 / 右键看在播什么。编辑时左上角一个 ✕：点了格子 220ms 缩小淡出，后面的格子 320ms 滑到新位置。
+ */
+function StationGrid({
+  copy,
+  stations,
+  playingStationId,
+  editing,
+  now,
+  nowSlot,
+  actions,
+}: {
+  copy: LibraryCopy;
+  stations: StationSummary[];
+  playingStationId: string | null;
+  editing: boolean;
+  now: number;
+  nowSlot: (stationId: string) => StationProgramSlot | null;
+  actions: MineActions;
+}) {
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const [leaving, setLeaving] = useState<Set<string>>(() => new Set());
+  const timers = useRef<number[]>([]);
+  useEffect(() => () => timers.current.forEach((timer) => window.clearTimeout(timer)), []);
+  useFlip(gridRef, stations.map((station) => station.id).join("|") + (editing ? "|e" : ""));
+  const remove = (station: StationSummary) => {
+    if (leaving.has(station.id)) return;
+    setLeaving((previous) => new Set(previous).add(station.id));
+    timers.current.push(
+      window.setTimeout(() => {
+        actions.onRemoveStation(station);
+        setLeaving((previous) => {
+          const next = new Set(previous);
+          next.delete(station.id);
+          return next;
+        });
+      }, 220),
+    );
+  };
+  return (
+    <div ref={gridRef} className={`logo-grid three now-grid ${editing ? "editing" : ""}`}>
+      {stations.map((station) => (
+        <NowCell
+          key={station.id}
+          copy={copy}
+          station={station}
+          on={station.id === playingStationId}
+          slot={nowSlot(station.id)}
+          now={now}
+          editing={editing}
+          leaving={leaving.has(station.id)}
+          onPlay={() => actions.onPlayStation(station)}
+          onRemove={() => remove(station)}
+          onMenu={(element) => actions.onStationMenu(station, element, true)}
+        />
+      ))}
+      {editing ? null : (
+        <button type="button" className="logo-cell add" data-flip="add" data-press="card" onClick={actions.onAddStation}>
+          ＋ {copy.addAction}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function NowCell({
+  copy,
+  station,
+  on,
+  slot,
+  now,
+  editing,
+  leaving,
+  onPlay,
+  onRemove,
+  onMenu,
+}: {
+  copy: LibraryCopy;
+  station: StationSummary;
+  on: boolean;
+  slot: StationProgramSlot | null;
+  now: number;
+  editing: boolean;
+  leaving: boolean;
+  onPlay: () => void;
+  onRemove: () => void;
+  onMenu: (element: HTMLElement) => void;
+}) {
+  const press = useLongPress(onMenu);
+  const start = slot ? parseTokyoCompactTimestamp(slot.startAt) : null;
+  const end = slot ? parseTokyoCompactTimestamp(slot.endAt) : null;
+  const progress = start != null && end != null && end > start ? Math.min(1, Math.max(0, (now - start) / (end - start))) : null;
+  return (
+    <button
+      type="button"
+      className={`logo-cell now-cell appear ${on ? "on" : ""} ${leaving ? "leaving" : ""}`}
+      data-flip={station.id}
+      data-press="card"
+      aria-label={editing ? `${copy.removeFromFavorites} ${station.name}` : station.name}
+      title={station.name}
+      onClick={editing ? onRemove : onPlay}
+      {...(editing ? {} : press)}
+    >
+      <span className="now-cell-x" aria-hidden="true">
+        <XIcon size={11} />
+      </span>
+      <StationLogo station={station} size={{ maxW: 64, maxH: 20, area: 900 }} scale={1} />
+      <span className={`now-cell-t clip1 ${slot ? "ready" : ""}`}>{slot?.title ?? "\u00a0"}</span>
+      <span className="now-cell-pg" aria-hidden="true">
+        <i style={{ width: `${((progress ?? 0) * 100).toFixed(1)}%` } as CSSProperties} />
+      </span>
+    </button>
+  );
+}
+
+/**
+ * 格子的位置变了（前面的被移出、进出编辑）：每格从原来的位置 320ms 滑到新位置（FLIP）。
+ * 位置按容器左上角算，页面滚动不影响。
+ */
+function useFlip(ref: RefObject<HTMLElement | null>, signature: string) {
+  const positions = useRef(new Map<string, { x: number; y: number }>());
+  useLayoutEffect(() => {
+    const container = ref.current;
+    if (container == null) return;
+    const box = container.getBoundingClientRect();
+    const next = new Map<string, { x: number; y: number }>();
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    container.querySelectorAll<HTMLElement>("[data-flip]").forEach((child) => {
+      const key = child.dataset.flip ?? "";
+      const r = child.getBoundingClientRect();
+      const at = { x: r.left - box.left, y: r.top - box.top };
+      next.set(key, at);
+      const before = positions.current.get(key);
+      if (before == null || reduce || (before.x === at.x && before.y === at.y)) return;
+      child.style.transition = "none";
+      child.style.translate = `${before.x - at.x}px ${before.y - at.y}px`;
+      window.requestAnimationFrame(() => {
+        child.style.transition = "translate 320ms var(--ease)";
+        child.style.translate = "";
+      });
+    });
+    positions.current = next;
+  }, [signature]);
 }
 
 /**
