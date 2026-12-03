@@ -158,6 +158,7 @@ export function ProgramDetailSheet({
   }, [target, actions]);
 
   const drag = useDragToDismiss(sheetRef, !wide, actions.onDismiss);
+  usePullToClose(scrollRef, sheetRef, !wide && shown != null, actions.onDismiss);
 
   if (shown == null) return null;
   return (
@@ -371,6 +372,82 @@ function FavoritePill({ copy, on, onToggle }: { copy: LibraryCopy; on: boolean; 
       {on ? copy.favoritedLabel : copy.favoriteAction}
     </button>
   );
+}
+
+/**
+ * 手机上内容已经滚到最顶上时，在内容任何地方往下拉：卡片跟着手指往下走，松手时和拖把手一样决定关掉还是弹回去。
+ * 内容还没到顶时先正常往上滚，到顶以后同一下继续往下拉就开始拉卡片。往上推是正常滚动。
+ */
+function usePullToClose(
+  scrollRef: RefObject<HTMLElement | null>,
+  sheetRef: RefObject<HTMLElement | null>,
+  enabled: boolean,
+  onDismiss: () => void,
+) {
+  const dismissRef = useRef(onDismiss);
+  dismissRef.current = onDismiss;
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!enabled || scroller == null) return;
+    let startY: number | null = null;
+    let pulling = false;
+    let last = { y: 0, t: 0 };
+    let previous = { y: 0, t: 0 };
+    const set = (dy: number, animate: boolean) => {
+      const element = sheetRef.current;
+      if (!element) return;
+      element.style.transition = animate ? "" : "none";
+      element.style.transform = dy > 0 ? `translateY(${dy}px)` : "";
+    };
+    const onStart = (event: TouchEvent) => {
+      if (event.touches.length !== 1) {
+        startY = null;
+        return;
+      }
+      startY = event.touches[0].clientY;
+      pulling = false;
+      last = previous = { y: startY, t: performance.now() };
+    };
+    const onMove = (event: TouchEvent) => {
+      if (startY == null) return;
+      const y = event.touches[0].clientY;
+      if (!pulling) {
+        if (y < startY) {
+          // 往上推：正常滚动，这一下不再管。
+          startY = null;
+          return;
+        }
+        if (scroller.scrollTop > 0 || y - startY < 6) return;
+        pulling = true;
+        startY = y;
+      }
+      event.preventDefault();
+      previous = last;
+      last = { y, t: performance.now() };
+      set(Math.max(0, y - startY), false);
+    };
+    const onEnd = () => {
+      const begin = startY;
+      const wasPulling = pulling;
+      startY = null;
+      pulling = false;
+      if (begin == null || !wasPulling) return;
+      const dy = last.y - begin;
+      const speed = (last.y - previous.y) / Math.max(1, last.t - previous.t);
+      set(0, true);
+      if (dy > 120 || (dy > 30 && speed > 0.6)) dismissRef.current();
+    };
+    scroller.addEventListener("touchstart", onStart, { passive: true });
+    scroller.addEventListener("touchmove", onMove, { passive: false });
+    scroller.addEventListener("touchend", onEnd);
+    scroller.addEventListener("touchcancel", onEnd);
+    return () => {
+      scroller.removeEventListener("touchstart", onStart);
+      scroller.removeEventListener("touchmove", onMove);
+      scroller.removeEventListener("touchend", onEnd);
+      scroller.removeEventListener("touchcancel", onEnd);
+    };
+  }, [enabled, scrollRef, sheetRef]);
 }
 
 /**

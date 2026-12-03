@@ -1281,7 +1281,7 @@ export default function App() {
       const index = library.removeFavoriteProgram(program);
       if (index >= 0) offerUndo(lcopy.removedFavorite(program.title), () => library.restoreFavoriteProgram(program, index));
     },
-    onStationMenu: (station, element, captioned) => openStationMenu(station, element, captioned),
+    onStationMenu: (station, element, withArt) => openStationMenu(station, element, withArt),
     onToggleEdit: () => {
       haptic();
       setMineEditing((value) => !value);
@@ -1295,10 +1295,10 @@ export default function App() {
     setDetailTarget({ ...target, performer: target.performer ?? "" });
   }
 
-  function openStationMenu(station: StationSummary, element: HTMLElement, captioned: boolean): void {
+  function openStationMenu(station: StationSummary, element: HTMLElement, withArt: boolean): void {
     dismissKeyboard();
     void nowOnAirStore?.ensureStations([station], [selectedAreaId]);
-    setStationMenu({ station, rect: rectOf(element), captioned });
+    setStationMenu({ station, rect: rectOf(element), withArt });
   }
 
   /** 取消收藏后底部一条「已取消收藏 … 撤销」，4 秒后自己消失。 */

@@ -5,7 +5,7 @@ import { favoriteKey, historyKey, nextStart, reminderId, type FavoriteProgram, t
 import type { LibraryCopy } from "../libraryCopy";
 import { monthDay, weekdayOf } from "../nowPlaying/time";
 import { BellButton, dayAndClock, RoundButton } from "../search/SearchView";
-import { StationLogo } from "../StationCard";
+import { StationArt, StationLogo } from "../StationCard";
 import { isTouchDevice } from "../touchMotion";
 import type { LanguageCode, StationProgramSlot, StationSummary } from "../types";
 import { SectionHead } from "./MainTabs";
@@ -25,8 +25,8 @@ export interface MineActions {
   /** 编辑时点 ✕：移出收藏（调用方负责「撤销」）。 */
   onRemoveStation: (station: StationSummary) => void;
   onRemoveProgram: (program: FavoriteProgram) => void;
-  /** 长按 / 右键电台格子。 */
-  onStationMenu: (station: StationSummary, element: HTMLElement, captioned: boolean) => void;
+  /** 长按 / 右键电台格子（withArt：按住的是带节目图的那种格子）。 */
+  onStationMenu: (station: StationSummary, element: HTMLElement, withArt: boolean) => void;
   onToggleEdit: () => void;
 }
 
@@ -111,7 +111,6 @@ export function MineView({
         stations={favoriteStations}
         playingStationId={playingStationId}
         editing={editing}
-        now={now}
         nowSlot={nowSlot}
         actions={actions}
       />
@@ -356,7 +355,7 @@ function RecentCell({ station, on, actions }: { station: StationSummary; on: boo
 }
 
 /**
- * 收藏的电台（canvas「第六轮 · 我的」）：三列，台标下面一行小字写现在在播什么，底边一根细进度线。
+ * 收藏的电台：三列，每格和主页手机卡片左边那块一样——上面现在在播的节目图，下面台标，不写字（没有节目图时整格放台标）。
  * 点一下开始听；长按 / 右键看在播什么。编辑时左上角一个 ✕：点了格子 220ms 缩小淡出，后面的格子 320ms 滑到新位置。
  */
 function StationGrid({
@@ -364,7 +363,6 @@ function StationGrid({
   stations,
   playingStationId,
   editing,
-  now,
   nowSlot,
   actions,
 }: {
@@ -372,7 +370,6 @@ function StationGrid({
   stations: StationSummary[];
   playingStationId: string | null;
   editing: boolean;
-  now: number;
   nowSlot: (stationId: string) => StationProgramSlot | null;
   actions: MineActions;
 }) {
@@ -398,13 +395,12 @@ function StationGrid({
   return (
     <div ref={gridRef} className={`logo-grid three now-grid ${editing ? "editing" : ""}`}>
       {stations.map((station) => (
-        <NowCell
+        <ArtCell
           key={station.id}
           copy={copy}
           station={station}
           on={station.id === playingStationId}
-          slot={nowSlot(station.id)}
-          now={now}
+          coverUrl={nowSlot(station.id)?.imageUrl ?? null}
           editing={editing}
           leaving={leaving.has(station.id)}
           onPlay={() => actions.onPlayStation(station)}
@@ -421,12 +417,11 @@ function StationGrid({
   );
 }
 
-function NowCell({
+function ArtCell({
   copy,
   station,
   on,
-  slot,
-  now,
+  coverUrl,
   editing,
   leaving,
   onPlay,
@@ -436,8 +431,7 @@ function NowCell({
   copy: LibraryCopy;
   station: StationSummary;
   on: boolean;
-  slot: StationProgramSlot | null;
-  now: number;
+  coverUrl: string | null;
   editing: boolean;
   leaving: boolean;
   onPlay: () => void;
@@ -445,13 +439,10 @@ function NowCell({
   onMenu: (element: HTMLElement) => void;
 }) {
   const press = useLongPress(onMenu);
-  const start = slot ? parseTokyoCompactTimestamp(slot.startAt) : null;
-  const end = slot ? parseTokyoCompactTimestamp(slot.endAt) : null;
-  const progress = start != null && end != null && end > start ? Math.min(1, Math.max(0, (now - start) / (end - start))) : null;
   return (
     <button
       type="button"
-      className={`logo-cell now-cell appear ${on ? "on" : ""} ${leaving ? "leaving" : ""}`}
+      className={`logo-cell art-cell appear ${on ? "on" : ""} ${leaving ? "leaving" : ""}`}
       data-flip={station.id}
       data-press="card"
       aria-label={editing ? `${copy.removeFromFavorites} ${station.name}` : station.name}
@@ -459,13 +450,9 @@ function NowCell({
       onClick={editing ? onRemove : onPlay}
       {...(editing ? {} : press)}
     >
+      <StationArt station={station} coverUrl={coverUrl} scale={1.15} />
       <span className="now-cell-x" aria-hidden="true">
         <XIcon size={11} />
-      </span>
-      <StationLogo station={station} size={{ maxW: 64, maxH: 20, area: 900 }} scale={1} />
-      <span className={`now-cell-t clip1 ${slot ? "ready" : ""}`}>{slot?.title ?? "\u00a0"}</span>
-      <span className="now-cell-pg" aria-hidden="true">
-        <i style={{ width: `${((progress ?? 0) * 100).toFixed(1)}%` } as CSSProperties} />
       </span>
     </button>
   );

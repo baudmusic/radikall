@@ -157,6 +157,29 @@ function EqualizerIcon({ playing }: { playing: boolean }) {
   );
 }
 
+/**
+ * 封面 + 台标（96:86，和手机卡片左边那块一样）：上面 16:10 节目图，下面一条台标；没有节目图时整块放台标。
+ * 「我的」里收藏的电台格子用它（格子自己的边框和底色在外面）。
+ */
+export function StationArt({ station, coverUrl, scale }: { station: StationSummary; coverUrl: string | null; scale: number }) {
+  const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
+  const shown = coverUrl && coverUrl !== failedCoverUrl ? coverUrl : null;
+  return (
+    <span className={`station-art ${shown ? "" : "solo"}`}>
+      {shown ? (
+        <>
+          <img className="station-cover" src={shown} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailedCoverUrl(shown)} />
+          <span className="station-logo-strip">
+            <StationLogo station={station} size={STRIP_LOGO} scale={scale} />
+          </span>
+        </>
+      ) : (
+        <StationLogo station={station} size={SOLO_LOGO} scale={scale * 0.85} />
+      )}
+    </span>
+  );
+}
+
 /** 按测量好的墨迹范围裁掉台标的透明边；没有测量数据或高清图加载失败时，退回普通缩放的小图。 */
 export function StationLogo({
   station,
