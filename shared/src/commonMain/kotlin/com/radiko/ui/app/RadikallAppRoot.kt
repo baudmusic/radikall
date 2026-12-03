@@ -6,6 +6,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import com.radiko.i18n.ProvideAppLocalization
 import com.radiko.ui.screens.HomeScreen
@@ -29,6 +30,9 @@ fun RadikallAppRoot(
         RadikoAppGraph.playerViewModel.restorePlaybackIfNeeded()
     }
 
+    // 打开设置时主页暂时拿掉；它记住的状态（在哪个分区、列表滚到哪）先存在这里，关掉设置后原样回来。
+    val saveableStates = rememberSaveableStateHolder()
+
     RadikoTheme(themeMode = settingsState.themeMode) {
         ProvideAppLocalization(language = settingsState.language) {
             if (isSettingsVisible) {
@@ -37,10 +41,12 @@ fun RadikallAppRoot(
                     modifier = modifier.fillMaxSize(),
                 )
             } else {
-                HomeScreen(
-                    showHeader = showHeader,
-                    onOpenSettings = { onSettingsVisibilityChange(true) },
-                )
+                saveableStates.SaveableStateProvider("home") {
+                    HomeScreen(
+                        showHeader = showHeader,
+                        onOpenSettings = { onSettingsVisibilityChange(true) },
+                    )
+                }
             }
         }
     }
