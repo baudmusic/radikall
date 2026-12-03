@@ -1,7 +1,7 @@
 package com.radiko.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
@@ -43,15 +43,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
@@ -60,6 +64,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.radiko.i18n.AppStrings
@@ -74,7 +79,6 @@ import com.radiko.station.ProgramEntry
 import com.radiko.station.StationRegistry
 import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.viewmodel.RadikoAppGraph
-import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
 import kotlinx.datetime.DayOfWeek
 import kotlinx.datetime.Instant
@@ -143,7 +147,7 @@ private fun dayOfWeek(dayKey: String): DayOfWeek? = runCatching {
 
 /**
  * 节目详情（canvas「第六轮 · 节目详情」）：手机从下面推上来一张卡片（没有灰色遮罩，上面露出一截原来的页面），
- * 按住顶上那一条往下拖能关掉；桌面是右边一栏（520dp）。节目图（原比例）、台、节目名、时段；
+ * 往下拉能关掉（按住顶上那一条，或者内容已经在最顶上时在任何地方往下拉）；桌面是右边一栏（520dp）。节目图（原比例）、台、节目名、时段；
  * 收听 / 回听、提醒、收藏三个胶囊；关于本节目；最近的播出。播出来自这个台一周的节目表（带完整简介），取到了淡入。
  * Web 的 sections/ProgramDetailSheet.tsx 是同一套设计。
  */
@@ -173,8 +177,44 @@ internal fun BoxScope.ProgramDetailSheet(
     ) {
         val current = shown ?: return@AnimatedVisibility
         val density = LocalDensity.current
-        val drag = remember { Animatable(0f) }
-        val scope = rememberCoroutineScope()
+        // 往下拉的距离。关掉时保持在拉到的位置，从那里滑出去（不先弹回顶上）。
+        var pulled by remember { mutableFloatStateOf(0f) }
+        LaunchedEffect(target != null) { if (target != null) pulled = 0f }
+        val dismissAt = with(density) { 120.dp.toPx() }
+        val settle: suspend (Float) -> Unit = { velocity ->
+            if (pulled > dismissAt || velocity > 1400f) {
+                actions.onDismiss()
+            } else {
+                animate(pulled, 0f, animationSpec = RadikoMotion.rise()) { value, _ -> pulled = value }
+            }
+        }
+        // 内容滚到最顶上以后再往下拉：整张卡片跟着手指往下走；往回推先把卡片推回去，再滚内容。
+        val pullToClose = remember {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    if (available.y < 0f && pulled > 0f) {
+                        val used = maxOf(available.y, -pulled)
+                        pulled += used
+                        return Offset(0f, used)
+                    }
+                    return Offset.Zero
+                }
+
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    if (available.y > 0f && source == NestedScrollSource.UserInput) {
+                        pulled += available.y
+                        return Offset(0f, available.y)
+                    }
+                    return Offset.Zero
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (pulled <= 0f) return Velocity.Zero
+                    settle(available.y)
+                    return available
+                }
+            }
+        }
         val shape = if (wide) RoundedCornerShape(0.dp) else RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
         Column(
             modifier = Modifier
@@ -185,11 +225,12 @@ internal fun BoxScope.ProgramDetailSheet(
                         Modifier.statusBarsPadding().padding(top = 56.dp).widthIn(max = 600.dp).fillMaxWidth().fillMaxHeight()
                     },
                 )
-                .offset { IntOffset(0, drag.value.roundToInt()) }
+                .offset { IntOffset(0, pulled.roundToInt()) }
                 .shadow(24.dp, shape, ambientColor = palette.shadow, spotColor = palette.shadow)
                 .background(palette.page, shape)
                 .then(if (wide) Modifier.border(1.dp, palette.line) else Modifier)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .then(if (wide) Modifier else Modifier.nestedScroll(pullToClose)),
         ) {
             // 顶上一条：把手 + ✕。手机上按住它往下拖：拖过 120dp 或往下甩就关掉，否则弹回去。
             Box(
@@ -202,16 +243,8 @@ internal fun BoxScope.ProgramDetailSheet(
                         } else {
                             Modifier.draggable(
                                 orientation = Orientation.Vertical,
-                                state = rememberDraggableState { delta -> scope.launch { drag.snapTo((drag.value + delta).coerceAtLeast(0f)) } },
-                                onDragStopped = { velocity ->
-                                    val far = drag.value > with(density) { 120.dp.toPx() }
-                                    if (far || velocity > 1400f) {
-                                        actions.onDismiss()
-                                        drag.snapTo(0f)
-                                    } else {
-                                        drag.animateTo(0f, RadikoMotion.rise())
-                                    }
-                                },
+                                state = rememberDraggableState { delta -> pulled = (pulled + delta).coerceAtLeast(0f) },
+                                onDragStopped = { velocity -> settle(velocity) },
                             )
                         },
                     ),

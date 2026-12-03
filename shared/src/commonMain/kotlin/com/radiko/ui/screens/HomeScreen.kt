@@ -243,7 +243,7 @@ fun HomeScreen(
         },
         onStationMenu = { station, bounds ->
             leaveSearchField()
-            stationMenu = StationMenuTarget(station, bounds, captioned = false)
+            stationMenu = StationMenuTarget(station, bounds, withArt = false)
         },
     )
     val mineActions = MineActions(
@@ -288,7 +288,7 @@ fun HomeScreen(
             val index = libraryRepository.removeFavoriteProgram(program)
             if (index >= 0) offerUndo(strings.removedFavorite(program.title)) { libraryRepository.restoreFavoriteProgram(program, index) }
         },
-        onStationMenu = { station, bounds, captioned -> stationMenu = StationMenuTarget(station, bounds, captioned) },
+        onStationMenu = { station, bounds, withArt -> stationMenu = StationMenuTarget(station, bounds, withArt) },
         onToggleEdit = { mineEditing = !mineEditing },
     )
     val detailActions = DetailActions(
@@ -502,7 +502,6 @@ fun HomeScreen(
                         playingStationId = playerState.currentStation?.id,
                         editing = mineEditing,
                         nowProgram = { stationId -> nowPrograms[stationId].programAt(clockNow) },
-                        now = clockNow,
                         actions = mineActions,
                     )
                     MainTab.Radio -> Column(modifier = Modifier.fillMaxSize()) {

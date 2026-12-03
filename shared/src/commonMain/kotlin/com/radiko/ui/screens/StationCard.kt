@@ -329,18 +329,34 @@ private fun CompactMedia(
     scale: Float,
 ) {
     val palette = radikoPalette()
-    var failedCoverUrl by remember { mutableStateOf<String?>(null) }
-    val shownCover = coverUrl?.takeIf { it.isNotBlank() && it != failedCoverUrl }
-    val width = 96.dp * scale
     val mediaShape = RoundedCornerShape(10.dp)
-
-    Column(
+    StationArt(
+        station = station,
+        coverUrl = coverUrl,
+        width = 96.dp * scale,
         modifier = Modifier
-            .size(width = width, height = width * 86f / 96f)
             .clip(mediaShape)
             .background(palette.plate, mediaShape)
             .border(width = 1.dp, color = palette.line, shape = mediaShape),
-    ) {
+    )
+}
+
+/**
+ * 封面 + 台标（96:86）：上面 16:10 节目图，下面一条台标；没有节目图时整块放台标。不带底色和边框，由调用方加
+ * （主页手机卡片左边那块、「我的」里收藏的电台格子）。
+ */
+@Composable
+internal fun StationArt(
+    station: Station,
+    coverUrl: String?,
+    width: Dp,
+    modifier: Modifier = Modifier,
+) {
+    var failedCoverUrl by remember { mutableStateOf<String?>(null) }
+    val shownCover = coverUrl?.takeIf { it.isNotBlank() && it != failedCoverUrl }
+    val scale = width / 96.dp
+
+    Column(modifier = modifier.size(width = width, height = width * 86f / 96f)) {
         if (shownCover != null) {
             AsyncImage(
                 model = shownCover,

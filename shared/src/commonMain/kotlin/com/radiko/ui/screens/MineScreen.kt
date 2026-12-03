@@ -74,11 +74,9 @@ import com.radiko.library.LibraryState
 import com.radiko.library.Reminder
 import com.radiko.library.nextStart
 import com.radiko.program.broadcastDayKey
-import com.radiko.program.progressAt
 import com.radiko.station.ProgramEntry
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.datetime.Instant
 import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.program.tokyoCompactTimestamp
 import com.radiko.station.Station
@@ -100,8 +98,8 @@ internal class MineActions(
     /** 编辑时点 ✕：移出收藏（调用方负责「撤销」）。 */
     val onRemoveStation: (Station) -> Unit,
     val onRemoveProgram: (FavoriteProgram) -> Unit,
-    /** 长按 / 右键电台格子。 */
-    val onStationMenu: (Station, Rect, captioned: Boolean) -> Unit,
+    /** 长按 / 右键电台格子（withArt：按住的是带节目图的那种格子）。 */
+    val onStationMenu: (Station, Rect, withArt: Boolean) -> Unit,
     val onToggleEdit: () -> Unit,
 )
 
@@ -117,9 +115,8 @@ internal fun MineScreen(
     playingStationId: String?,
     /** 「编辑」：电台格子左上角 ✕、收藏的节目右边 ✕。 */
     editing: Boolean,
-    /** 这个台现在在播的节目（格子下面那行小字、底边进度线）。 */
+    /** 这个台现在在播的节目（收藏的电台格子上面那张节目图）。 */
     nowProgram: (String) -> ProgramEntry?,
-    now: Instant,
     actions: MineActions,
     modifier: Modifier = Modifier,
 ) {
@@ -158,7 +155,7 @@ internal fun MineScreen(
                 Text(hint, style = playerTextStyle(12), color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (wide) EditTextButton(editing, small = true, onClick = actions.onToggleEdit)
             }
-            StationGrid(library.favoriteStations, playingStationId, editing, nowProgram, now, actions)
+            StationGrid(library.favoriteStations, playingStationId, editing, nowProgram, actions)
             if (library.favoriteStations.isEmpty()) EmptyLine(strings.noFavoriteStationsYet)
         }
     }
@@ -331,7 +328,7 @@ private fun RecentStations(
 }
 
 /**
- * 收藏的电台（canvas「第六轮 · 我的」）：三列，台标下面一行小字写现在在播什么，底边一根细进度线。
+ * 收藏的电台：三列，每格和主页手机卡片左边那块一样——上面现在在播的节目图，下面台标，不写字（没有节目图时整格放台标）。
  * 点一下开始听；长按 / 右键看在播什么。编辑时左上角一个 ✕：点了格子 0.22 秒缩小淡出，后面的格子 0.32 秒滑到新位置。
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -341,7 +338,6 @@ private fun StationGrid(
     playingStationId: String?,
     editing: Boolean,
     nowProgram: (String) -> ProgramEntry?,
-    now: Instant,
     actions: MineActions,
 ) {
     val palette = radikoPalette()
@@ -354,12 +350,11 @@ private fun StationGrid(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
             cells.forEach { station ->
                 key(station.id) {
-                    NowCell(
+                    ArtCell(
                         station = station,
                         width = cellWidth,
                         playing = station.id == playingStationId,
-                        program = nowProgram(station.id),
-                        now = now,
+                        coverUrl = nowProgram(station.id)?.imageUrl,
                         editing = editing,
                         leaving = station.id in leaving,
                         onPlay = { actions.onPlayStation(station.id) },
@@ -384,7 +379,7 @@ private fun StationGrid(
                     Box(
                         modifier = Modifier
                             .animatePlacement()
-                            .size(cellWidth, 78.dp)
+                            .size(cellWidth, cellWidth * 86f / 96f)
                             .scaled(scale)
                             .drawBehind {
                                 drawRoundRect(
@@ -406,12 +401,11 @@ private fun StationGrid(
 }
 
 @Composable
-private fun NowCell(
+private fun ArtCell(
     station: Station,
     width: Dp,
     playing: Boolean,
-    program: ProgramEntry?,
-    now: Instant,
+    coverUrl: String?,
     editing: Boolean,
     leaving: Boolean,
     onPlay: () -> Unit,
@@ -425,11 +419,10 @@ private fun NowCell(
     var bounds by remember { mutableStateOf(Rect.Zero) }
     val gone by animateFloatAsState(if (leaving) 1f else 0f, tween(220, easing = RadikoMotion.Ease), label = "cell_leave")
     val badge by animateFloatAsState(if (editing) 1f else 0f, RadikoMotion.pop(), label = "cell_badge")
-    val captionAlpha by animateFloatAsState(if (program != null) 1f else 0f, tween(320, easing = RadikoMotion.Ease), label = "cell_caption")
+    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = Modifier
             .animatePlacement()
-            .size(width, 78.dp)
             .onGloballyPositioned { bounds = it.boundsInRoot() }
             .graphicsLayer {
                 val scale = frame.scale * (1f - 0.14f * gone)
@@ -437,9 +430,8 @@ private fun NowCell(
                 scaleY = scale
                 alpha = 1f - gone
             }
-            .clip(RoundedCornerShape(10.dp))
+            .clip(shape)
             .background(palette.plate)
-            .border(if (playing) 2.dp else 1.dp, frame.border, RoundedCornerShape(10.dp))
             .hoverIfSupported(interaction)
             .then(
                 if (editing) {
@@ -448,23 +440,10 @@ private fun NowCell(
                     Modifier.stationPress(interaction, onClick = onPlay, onMenu = { onMenu(bounds) })
                 },
             ),
-        contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            CroppedStationLogo(station, LogoSize(64.dp, 20.dp, 900f))
-            Text(
-                program?.title ?: " ",
-                style = playerTextStyle(11),
-                color = palette.ink2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 10.dp).graphicsLayer { alpha = captionAlpha },
-            )
-        }
-        // 底边进度线：正在听的那格是韓紅花。
-        Box(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp).background(palette.track)) {
-            Box(modifier = Modifier.fillMaxWidth(program?.progressAt(now) ?: 0f).height(2.dp).background(if (playing) palette.accent else palette.progress))
-        }
+        StationArt(station = station, coverUrl = coverUrl, width = width)
+        // 框画在节目图上面，正在听的那格是韓紅花双线框。
+        Box(modifier = Modifier.matchParentSize().border(if (playing) 2.dp else 1.dp, frame.border, shape))
         if (badge > 0.01f) {
             Box(
                 modifier = Modifier

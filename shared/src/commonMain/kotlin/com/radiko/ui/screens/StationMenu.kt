@@ -59,8 +59,8 @@ import com.radiko.station.Station
 import com.radiko.ui.theme.radikoPalette
 import kotlin.math.roundToInt
 
-/** 长按（右键）的是哪一格：台、格子在屏幕上的位置、是不是「我的」里写着在播什么的那种格子。 */
-internal data class StationMenuTarget(val station: Station, val bounds: Rect, val captioned: Boolean)
+/** 长按（右键）的是哪一格：台、格子在屏幕上的位置、是不是「我的」里带节目图的那种格子（收藏的电台）。 */
+internal data class StationMenuTarget(val station: Station, val bounds: Rect, val withArt: Boolean)
 
 /**
  * 电台格子的点按：点一下 [onClick]；触摸长按或鼠标右键 [onMenu]（长按时轻震一下）。
@@ -152,11 +152,10 @@ internal fun BoxScope.StationMenu(
                 .border(1.dp, palette.lineStrong, RoundedCornerShape(10.dp)),
             contentAlignment = Alignment.Center,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                CroppedStationLogo(current.station, LogoSize(64.dp, 20.dp, 900f))
-                if (current.captioned) {
-                    Text(nowProgram?.title.orEmpty(), style = playerTextStyle(11), color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 10.dp))
-                }
+            if (current.withArt) {
+                StationArt(current.station, nowProgram?.imageUrl, with(density) { bounds.width.toDp() })
+            } else {
+                CroppedStationLogo(current.station, LogoSize(56.dp, 16.dp, 620f))
             }
         }
         // 菜单：放在格子下面；下面放不下时放上面。左边和格子对齐，不超出屏幕。
