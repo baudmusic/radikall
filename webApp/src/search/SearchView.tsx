@@ -6,6 +6,8 @@ import type { LibraryCopy } from "../libraryCopy";
 import { dayLabel, monthDay } from "../nowPlaying/time";
 import { BellIcon, ChevronRightIcon, SearchTabIcon, SmallPlayIcon, StarIcon, XIcon } from "../sections/icons";
 import { SectionHead } from "../sections/MainTabs";
+import type { DetailTarget } from "../sections/ProgramDetailSheet";
+import { useLongPress } from "../sections/StationMenu";
 import { StationLogo } from "../StationCard";
 import { haptic } from "../touchMotion";
 import type { LanguageCode, ProgramEntry, StationSummary } from "../types";
@@ -24,6 +26,10 @@ export interface SearchActions {
   onReplay: (program: ProgramEntry) => void;
   onRemind: (hit: SearchHit) => void;
   onToggleFavorite: (hit: SearchHit) => void;
+  /** 点节目名（整行）：打开节目详情。 */
+  onOpenDetail: (target: DetailTarget) => void;
+  /** 长按 / 右键电台格子。 */
+  onStationMenu: (station: StationSummary, element: HTMLElement) => void;
 }
 
 export function hitToProgram(hit: { stationId: string; title: string; performer: string; startAt: string; endAt: string; imageUrl: string | null }, timefreeAvailable = true): ProgramEntry {
@@ -70,6 +76,7 @@ export function SearchView({
   stationsById,
   reminderIds,
   favoriteKeys,
+  favoriteStationIds,
   wide,
   showField,
   actions,
@@ -89,6 +96,7 @@ export function SearchView({
   stationsById: Map<string, StationSummary>;
   reminderIds: Set<string>;
   favoriteKeys: Set<string>;
+  favoriteStationIds: Set<string>;
   wide: boolean;
   showField: boolean;
   actions: SearchActions;
@@ -114,7 +122,7 @@ export function SearchView({
                 type="button"
                 className="rank-row"
                 data-press="row"
-                onClick={() => program.endAt.length === 14 && actions.onReplay(hitToProgram(program))}
+                onClick={() => actions.onOpenDetail({ ...program })}
               >
                 <span className={`rank-n tnum ${index < 3 ? "top" : ""}`}>{index + 1}</span>
                 <span className="rank-x">
@@ -212,7 +220,14 @@ export function SearchView({
             ) : null}
 
             {stationMatches.length > 0 && filter === "all" ? (
-              <StationMatches copy={copy} stations={stationMatches} wide={wide} onPlay={actions.onPlayStation} />
+              <StationMatches
+                copy={copy}
+                stations={stationMatches}
+                favoriteIds={favoriteStationIds}
+                wide={wide}
+                onPlay={actions.onPlayStation}
+                onMenu={actions.onStationMenu}
+              />
             ) : null}
 
             {search.failed ? <p className="search-empty appear">{copy.searchFailed}</p> : null}
@@ -292,6 +307,8 @@ function Results({
             stationName={stationName}
             style={stagger()}
             action={action}
+            favorite={favoriteKeys.has(favoriteKey(group.hit))}
+            onOpen={actions.onOpenDetail}
           />
         ))}
       </section>
@@ -387,6 +404,8 @@ function ResultRow({
   stationName,
   style,
   action,
+  favorite = false,
+  onOpen,
 }: {
   language: LanguageCode;
   copy: LibraryCopy;
@@ -394,6 +413,9 @@ function ResultRow({
   stationName: (id: string) => string;
   style?: CSSProperties;
   action?: (group: SearchGroup) => ReactNode;
+  /** 已收藏的节目：台名前面一颗韓紅花小星（只是标记）。 */
+  favorite?: boolean;
+  onOpen: (target: DetailTarget) => void;
 }) {
   const [open, setOpen] = useState(false);
   const hit = group.hit;
@@ -404,17 +426,24 @@ function ResultRow({
   return (
     <div className={`result-item ${style ? "stagger" : ""} ${open ? "open" : ""}`} style={style}>
       <div className="result-row">
-        <span className="result-time">
+        <span className="result-time row-open-aux" aria-hidden="true" onClick={() => onOpen({ ...hit })}>
           <span className="result-day">{live ? copy.today : day}</span>
           <span className="result-clock tnum">{clock}</span>
         </span>
         <span className="result-x">
-          <span className="result-t clamp2">{hit.title}</span>
-          <span className="result-m clip1">
-            {live ? <span className="live-tag">{copy.onAirNowTag}</span> : null}
-            {live ? " · " : null}
-            {[stationsLabel(group, stationName, copy), `${clock}–${endClock}`, hit.performer].filter(Boolean).join(" · ")}
-          </span>
+          <button type="button" className="row-open result-open-x" onClick={() => onOpen({ ...hit })}>
+            <span className="result-t clamp2">{hit.title}</span>
+            <span className="result-m clip1">
+              {favorite ? (
+                <span className="fav-mark" aria-label={copy.favoritedLabel}>
+                  <StarIcon on size={11} />
+                </span>
+              ) : null}
+              {live ? <span className="live-tag">{copy.onAirNowTag}</span> : null}
+              {live ? " · " : null}
+              {[stationsLabel(group, stationName, copy), `${clock}–${endClock}`, hit.performer].filter(Boolean).join(" · ")}
+            </span>
+          </button>
           {others.length > 0 ? (
             <button type="button" className="airings-toggle" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
               {open ? copy.hideAirings : copy.moreAirings(others.length)}
@@ -439,6 +468,7 @@ function ResultRow({
                 stationName={stationName}
                 style={open && index < STAGGER_ROWS ? ({ "--i": index } as CSSProperties) : undefined}
                 action={action}
+                onOpen={onOpen}
               />
             ))}
           </div>
@@ -476,6 +506,7 @@ function AiringRow({
   stationName,
   style,
   action,
+  onOpen,
 }: {
   language: LanguageCode;
   copy: LibraryCopy;
@@ -484,17 +515,18 @@ function AiringRow({
   stationName: (id: string) => string;
   style?: CSSProperties;
   action?: (group: SearchGroup) => ReactNode;
+  onOpen: (target: DetailTarget) => void;
 }) {
   const hit = airing.hit;
   const [day, clock] = dayAndClock(hit.startAt, language);
   return (
     <div className={`airing-row ${style ? "stagger" : ""}`} style={style}>
-      <span className="airing-x">
+      <button type="button" className="row-open airing-x" onClick={() => onOpen({ ...hit })}>
         <span className="airing-when tnum">{`${day} ${clock}`}</span>
         <span className="airing-m clip1">
           {[stationsLabel(airing, stationName, copy), titleDifference(leadTitle, hit.title)].filter(Boolean).join(" · ")}
         </span>
-      </span>
+      </button>
       {action?.(airing)}
     </div>
   );
@@ -533,13 +565,13 @@ function BestMatchCard({
   return (
     <div className="best-card stagger best" style={style}>
       <div className="best-label">{copy.bestMatch}</div>
-      <div className="best-head">
+      <button type="button" className="row-open best-head" onClick={() => actions.onOpenDetail({ ...hit })}>
         <span className="best-plate">{station ? <StationLogo station={station} size={{ maxW: 54, maxH: 18, area: 700 }} scale={1} /> : null}</span>
         <span className="best-x">
           <span className="best-t clamp2">{hit.title}</span>
           <span className="best-m clip1">{[station?.name ?? hit.stationId, `${day} ${clock}`, hit.performer].filter(Boolean).join(" · ")}</span>
         </span>
-      </div>
+      </button>
       <p className="best-why">{copy.aliasExplanation(alias)}</p>
       <div className="best-actions">
         {latestPast ? (
@@ -579,13 +611,17 @@ function BestMatchCard({
 function StationMatches({
   copy,
   stations,
+  favoriteIds,
   wide,
   onPlay,
+  onMenu,
 }: {
   copy: LibraryCopy;
   stations: StationSummary[];
+  favoriteIds: Set<string>;
   wide: boolean;
   onPlay: (station: StationSummary) => void;
+  onMenu: (station: StationSummary, element: HTMLElement) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const limit = wide ? 12 : 8;
@@ -601,21 +637,56 @@ function StationMatches({
       </SectionHead>
       <div className="logo-grid">
         {shown.map((station, index) => (
-          <button
+          <StationMatchCell
             key={station.id}
-            type="button"
-            className="logo-cell stagger"
-            style={{ "--i": index < STAGGER_ROWS ? index : 0 } as CSSProperties}
-            data-press="card"
-            aria-label={station.name}
-            title={station.name}
-            onClick={() => onPlay(station)}
-          >
-            <StationLogo station={station} size={{ maxW: 72, maxH: 22, area: 900 }} scale={1} />
-          </button>
+            station={station}
+            favorite={favoriteIds.has(station.id)}
+            favoriteLabel={copy.favoritedLabel}
+            index={index}
+            onPlay={onPlay}
+            onMenu={onMenu}
+          />
         ))}
       </div>
     </section>
+  );
+}
+
+/** 搜到的电台格子：点一下就开始听，长按 / 右键看在播什么；已收藏的右上角一颗韓紅花小星。 */
+function StationMatchCell({
+  station,
+  favorite,
+  favoriteLabel,
+  index,
+  onPlay,
+  onMenu,
+}: {
+  station: StationSummary;
+  favorite: boolean;
+  favoriteLabel: string;
+  index: number;
+  onPlay: (station: StationSummary) => void;
+  onMenu: (station: StationSummary, element: HTMLElement) => void;
+}) {
+  const press = useLongPress((element) => onMenu(station, element));
+  return (
+    <button
+      type="button"
+      className="logo-cell stagger"
+      style={{ "--i": index < STAGGER_ROWS ? index : 0 } as CSSProperties}
+      data-press="card"
+      aria-label={station.name}
+      title={station.name}
+      onClick={() => onPlay(station)}
+      {...press}
+    >
+      <StationLogo station={station} size={{ maxW: 72, maxH: 22, area: 900 }} scale={1} />
+      {favorite ? (
+        <span className="cell-fav-mark" aria-label={favoriteLabel}>
+          <StarIcon on size={10} />
+        </span>
+      ) : null}
+    </button>
   );
 }
 
@@ -657,6 +728,7 @@ function MentionsFold({
               copy={copy}
               group={group}
               stationName={stationName}
+              onOpen={actions.onOpenDetail}
               style={open && index < STAGGER_ROWS ? ({ "--i": index } as CSSProperties) : undefined}
               action={(airing) =>
                 airing.hit.status === "past" && airing.hit.timefreeAvailable ? (

@@ -6021,3 +6021,709 @@ button.schedule-row:hover .schedule-play {
     transition-duration: 0ms;
   }
 }
+
+/* ═════ 第六轮：节目详情、收藏管理（canvas「第六轮」） ═════ */
+
+/* 整行可以点（节目名、时间）：按下去字淡一点，不出灰底。 */
+.row-open {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 160ms var(--ease);
+}
+
+.row-open:active,
+.row-open-aux:active {
+  opacity: 0.55;
+}
+
+.row-open:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.row-open-aux {
+  cursor: pointer;
+  transition: opacity 160ms var(--ease);
+}
+
+.result-open-x {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+}
+
+.result-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.best-head.row-open {
+  width: 100%;
+}
+
+/* 已收藏的节目：台名前面一颗韓紅花小星（只是标记）。 */
+.fav-mark {
+  display: inline-flex;
+  margin-right: 5px;
+  color: var(--accent);
+  vertical-align: -1px;
+}
+
+.logo-cell {
+  position: relative;
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+.cell-fav-mark {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  display: inline-flex;
+  color: var(--accent);
+}
+
+/* 收藏的节目右边：平时是铃铛，编辑时换成 ✕（交叉缩放淡入）。 */
+.swap-action {
+  flex: none;
+  display: grid;
+}
+
+.swap-a,
+.swap-b {
+  grid-area: 1 / 1;
+  display: grid;
+  transition:
+    opacity 200ms var(--ease),
+    transform 260ms var(--ease);
+}
+
+.swap-b,
+.swap-action[data-editing] .swap-a {
+  opacity: 0;
+  transform: scale(0.6);
+  pointer-events: none;
+}
+
+.swap-action[data-editing] .swap-b {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+/* 「我的」的电台格子：台标下面一行小字（现在在播什么），底边一根细进度线；编辑时左上角一个 ✕。 */
+.now-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 78px;
+  padding: 0 10px;
+  overflow: hidden;
+  font: inherit;
+  transition:
+    border-color 240ms var(--ease),
+    box-shadow 240ms var(--ease),
+    opacity 220ms var(--ease),
+    transform 480ms var(--spring-press);
+}
+
+.mine-view.wide .now-cell {
+  height: 84px;
+}
+
+.now-cell-t {
+  max-width: 100%;
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 15px;
+  opacity: 0;
+  transition: opacity 320ms var(--ease);
+}
+
+.now-cell-t.ready {
+  opacity: 1;
+}
+
+.now-cell-pg {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--track);
+}
+
+.now-cell-pg i {
+  display: block;
+  height: 100%;
+  background: var(--progress);
+  transition: width 600ms var(--ease);
+}
+
+.now-cell.on .now-cell-pg i {
+  background: var(--accent);
+}
+
+.now-cell-x {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  background: var(--page);
+  box-shadow: inset 0 0 0 1px var(--ink-3);
+  color: var(--ink);
+  opacity: 0;
+  transform: scale(0.5);
+  pointer-events: none;
+  transition:
+    opacity 200ms var(--ease),
+    transform 320ms var(--spring-pop);
+}
+
+.now-grid.editing .now-cell-x {
+  opacity: 1;
+  transform: none;
+}
+
+.now-cell.leaving {
+  opacity: 0;
+  transform: scale(0.86);
+  transition-duration: 220ms;
+}
+
+.mine-edit {
+  height: 40px;
+  padding: 0 10px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.mine-edit.done {
+  font-weight: 700;
+}
+
+.mine-edit:hover {
+  color: var(--ink);
+}
+
+.section-head .mine-edit {
+  height: auto;
+  padding: 0;
+  margin-left: 12px;
+  font-size: 13px;
+}
+
+.mine-gear.hidden {
+  display: none;
+}
+
+/* ───── 节目详情：手机从下面推上来（没有灰色遮罩），桌面是右边一栏 ───── */
+.detail-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  pointer-events: none;
+}
+
+.detail-catcher {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+}
+
+.detail-sheet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(56px + env(safe-area-inset-top));
+  bottom: 0;
+  width: min(600px, 100%);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px 18px 0 0;
+  background: var(--page);
+  box-shadow:
+    0 -14px 40px color-mix(in srgb, var(--nc-konjyo) 16%, transparent),
+    0 -1px 0 var(--line);
+  transform: translateY(105%);
+  transition: transform var(--close-ms, 360ms) var(--ease-slide);
+  pointer-events: auto;
+}
+
+.detail-layer[data-stage="open"] .detail-sheet {
+  transform: none;
+  transition-duration: var(--open-ms, 440ms);
+}
+
+:root[data-theme="dark"] .detail-sheet {
+  box-shadow:
+    0 -14px 40px color-mix(in srgb, var(--nc-ro) 60%, transparent),
+    0 -1px 0 var(--line-strong);
+}
+
+.detail-handle {
+  position: relative;
+  flex: none;
+  height: 40px;
+  padding-top: 8px;
+  touch-action: none;
+}
+
+.detail-close {
+  position: absolute;
+  right: 12px;
+  top: 8px;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: var(--page);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+
+.detail-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 16px calc(32px + env(safe-area-inset-bottom));
+}
+
+.detail-art {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+  opacity: 0;
+  transition: opacity 320ms var(--ease);
+}
+
+.detail-art[data-loaded] {
+  opacity: 1;
+}
+
+.detail-station {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 18px;
+}
+
+.detail-plate {
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: var(--plate);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.detail-title {
+  margin: 8px 0 0;
+  color: var(--ink);
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 700;
+}
+
+.detail-meta {
+  margin: 5px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.pill.live {
+  border-color: var(--info);
+  color: var(--info);
+}
+
+.pill.live::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: currentColor;
+}
+
+.detail-section {
+  margin-top: 26px;
+}
+
+.detail-airing {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.detail-airing-x {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.detail-airing-when {
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 500;
+}
+
+.detail-airing-when.dim {
+  color: var(--ink-3);
+}
+
+.detail-airing-m {
+  margin-top: 1px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.detail-top.wide {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+}
+
+.detail-art-box {
+  flex: none;
+  width: 208px;
+}
+
+.detail-top-x {
+  flex: 1;
+  min-width: 0;
+  padding-right: 40px;
+}
+
+.detail-top-x .detail-station {
+  margin-top: 2px;
+}
+
+.detail-top-x .detail-title {
+  font-size: 20px;
+  line-height: 27px;
+}
+
+.detail-layer.wide .detail-sheet {
+  left: auto;
+  right: 0;
+  top: 72px;
+  width: 520px;
+  margin: 0;
+  border-radius: 0;
+  border-left: 1px solid var(--line);
+  box-shadow: -18px 0 50px color-mix(in srgb, var(--nc-konjyo) 8%, transparent);
+  transform: translateX(105%);
+}
+
+.detail-layer.wide[data-stage="open"] .detail-sheet {
+  transform: none;
+}
+
+.detail-layer.wide .detail-handle {
+  height: 0;
+  padding: 0;
+}
+
+.detail-layer.wide .detail-close {
+  top: 18px;
+  right: 20px;
+  z-index: 1;
+}
+
+.detail-layer.wide .detail-scroll {
+  padding: 22px 32px 120px;
+}
+
+/* ───── 长按电台格子：背后的页面虚化（不压灰），按住的格子浮起来，下面一张菜单 ───── */
+.station-menu-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 58;
+}
+
+.station-menu-backdrop {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--page) 30%, transparent);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  transition: opacity 200ms var(--ease);
+}
+
+.station-menu-layer[data-stage="open"] .station-menu-backdrop {
+  opacity: 1;
+}
+
+.station-menu-lift {
+  position: fixed;
+  margin: 0;
+  pointer-events: none;
+  transition:
+    transform 360ms var(--spring-pop),
+    box-shadow 240ms var(--ease);
+}
+
+.station-menu-layer[data-stage="open"] .station-menu-lift {
+  transform: scale(1.06);
+  box-shadow: 0 16px 40px color-mix(in srgb, var(--nc-konjyo) 24%, transparent);
+}
+
+.station-menu-lift .now-cell-t {
+  opacity: 1;
+}
+
+.station-menu {
+  position: fixed;
+  width: 252px;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--page);
+  box-shadow:
+    0 22px 54px color-mix(in srgb, var(--nc-konjyo) 22%, transparent),
+    0 0 0 1px var(--line);
+  opacity: 0;
+  transform: scale(0.92);
+  transform-origin: 20px 0;
+  transition:
+    opacity 200ms var(--ease),
+    transform 320ms var(--spring-up);
+}
+
+.station-menu.up {
+  transform-origin: 20px 100%;
+}
+
+.station-menu-layer[data-stage="open"] .station-menu {
+  opacity: 1;
+  transform: none;
+}
+
+:root[data-theme="dark"] .station-menu {
+  box-shadow:
+    0 22px 54px color-mix(in srgb, var(--nc-ro) 60%, transparent),
+    0 0 0 1px var(--line-strong);
+}
+
+.station-menu-now {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 10px 12px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.station-menu-now > svg {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.station-menu-now-x {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.station-menu-now-l {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ink-2);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+.station-menu-now-l::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--info);
+}
+
+.station-menu-now-t {
+  margin-top: 2px;
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+}
+
+.station-menu-now-m {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.station-menu-name {
+  padding: 14px;
+  border-bottom: 1px solid var(--line-strong);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.station-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 46px;
+  padding: 0 14px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+  transition: opacity 160ms var(--ease);
+}
+
+.station-menu-item:last-child {
+  border-bottom: 0;
+}
+
+.station-menu-item > :first-child {
+  color: var(--icon, var(--ink-2));
+}
+
+.station-menu-item.red,
+.station-menu-item.red > :first-child {
+  color: var(--accent);
+}
+
+.station-menu-item:active,
+.station-menu-now:active {
+  opacity: 0.55;
+}
+
+/* 取消收藏后：底部一条墨色的「已取消收藏 … 撤销」，4 秒后消失。 */
+.undo-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(112px + env(safe-area-inset-bottom));
+  z-index: 66;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(520px, calc(100% - 32px));
+  height: 48px;
+  padding: 0 6px 0 16px;
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--page);
+  font-size: 14px;
+  box-shadow: var(--shadow-float);
+  transform: translateX(-50%);
+  animation: undo-in 360ms var(--spring-up) both;
+}
+
+.app-shell.has-tabs .undo-toast {
+  bottom: calc(164px + env(safe-area-inset-bottom));
+}
+
+@keyframes undo-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 24px);
+  }
+}
+
+.undo-toast-t {
+  flex: 1;
+  min-width: 0;
+}
+
+.undo-toast-u {
+  flex: none;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--page);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .detail-sheet,
+  .station-menu,
+  .station-menu-lift,
+  .now-cell,
+  .now-cell-x,
+  .swap-a,
+  .swap-b {
+    transition-duration: 0ms;
+  }
+
+  .undo-toast {
+    animation: none;
+  }
+}
+
+/* 详情里「关于本节目」用和别的小节一样的标题（墨线 + 左端一小段韓紅花），不用播放页那种。 */
+.detail-about .about > .section-title {
+  display: none;
+}
+
+.detail-about .about {
+  margin-top: 12px;
+}
+
+/* 桌面：右边一栏节目详情打开时，底部播放条在剩下的地方居中，不被盖住。 */
+.player-dock {
+  transition: right 440ms var(--ease-slide);
+}
+
+.app-shell[data-detail="open"] .player-dock {
+  right: 520px;
+}

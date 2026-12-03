@@ -142,6 +142,42 @@ export const library = {
     }));
   },
 
+  /** 移出收藏的电台，返回它原来的位置（撤销时放回去）；本来就没收藏时返回 -1。 */
+  removeFavoriteStation(stationId: string): number {
+    const index = state.favoriteStations.indexOf(stationId);
+    if (index >= 0) update((s) => ({ ...s, favoriteStations: s.favoriteStations.filter((id) => id !== stationId) }));
+    return index;
+  },
+
+  /** 撤销：把电台放回原来的位置。 */
+  restoreFavoriteStation(stationId: string, index: number): void {
+    update((s) => {
+      if (s.favoriteStations.includes(stationId)) return s;
+      const list = [...s.favoriteStations];
+      list.splice(Math.min(Math.max(index, 0), list.length), 0, stationId);
+      return { ...s, favoriteStations: list };
+    });
+  },
+
+  /** 移出收藏的节目，返回它原来的位置；没收藏时返回 -1。 */
+  removeFavoriteProgram(program: { stationId: string; title: string }): number {
+    const key = favoriteKey(program);
+    const index = state.favoritePrograms.findIndex((it) => favoriteKey(it) === key);
+    if (index >= 0) update((s) => ({ ...s, favoritePrograms: s.favoritePrograms.filter((it) => favoriteKey(it) !== key) }));
+    return index;
+  },
+
+  /** 撤销：把节目放回原来的位置。 */
+  restoreFavoriteProgram(program: FavoriteProgram, index: number): void {
+    const key = favoriteKey(program);
+    update((s) => {
+      if (s.favoritePrograms.some((it) => favoriteKey(it) === key)) return s;
+      const list = [...s.favoritePrograms];
+      list.splice(Math.min(Math.max(index, 0), list.length), 0, program);
+      return { ...s, favoritePrograms: list };
+    });
+  },
+
   /** 收藏一档节目（已经收藏过就什么都不做）。 */
   addFavoriteProgram(program: FavoriteProgram): void {
     const key = favoriteKey(program);
