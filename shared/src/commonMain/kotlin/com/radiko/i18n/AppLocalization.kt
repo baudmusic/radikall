@@ -889,6 +889,30 @@ val aboutCreditsUrl: String get() = "https://github.com/jackyzy823/rajiko"
         "다시 듣기한 프로그램을 여기서 이어 들을 수 있어요",
     )
 
+    // ───── 第六轮：节目详情、收藏管理（和 webApp/src/libraryCopy.ts 同一套字）─────
+    val programDetailTitle: String get() = text("节目详情", "節目詳情", "Program details", "番組の詳細", "프로그램 정보")
+    val closeAction: String get() = text("关闭", "關閉", "Close", "閉じる", "닫기")
+    val listenLive: String get() = text("收听直播", "收聽直播", "Listen live", "ライブで聴く", "라이브 듣기")
+    val weeklyReminderOn: String get() = text("每周提醒", "每週提醒", "Weekly reminder", "毎週お知らせ", "매주 알림")
+    val recentAirings: String get() = text("最近的播出", "最近的播出", "Recent airings", "最近の放送", "최근 방송")
+    val recentAiringsHint: String get() = text("过去 7 天的都能回听", "過去 7 天的都能回聽", "Replay anything from the past 7 days", "過去7日間はタイムフリーで", "최근 7일은 다시 듣기 가능")
+    val upcomingTag: String get() = text("将播出", "即將播出", "Upcoming", "放送予定", "방송 예정")
+    val noAiringsFound: String get() = text("这一周没有找到这档节目的播出", "這一週沒有找到這檔節目的播出", "No airings found this week", "今週の放送は見つかりませんでした", "이번 주 방송을 찾지 못했습니다")
+    fun weekdayRange(from: String, to: String): String = text("${from}至$to", "${from}至$to", "$from–$to", "$from〜${to}曜", "$from~${to}요일")
+    fun weekdayList(days: List<String>): String = text(days.joinToString("、"), days.joinToString("、"), days.joinToString(", "), days.joinToString("・") + "曜", days.joinToString("·") + "요일")
+    val editAction: String get() = text("编辑", "編輯", "Edit", "編集", "편집")
+    val removeFromFavorites: String get() = text("移出收藏", "移出收藏", "Remove", "お気に入りから外す", "즐겨찾기에서 삭제")
+    fun removedFavorite(name: String): String = text("已取消收藏 $name", "已取消收藏 $name", "Removed $name", "$name をお気に入りから外しました", "$name 즐겨찾기 해제됨")
+    val undoAction: String get() = text("撤销", "復原", "Undo", "元に戻す", "실행 취소")
+    val unfavoriteAction: String get() = text("取消收藏", "取消收藏", "Remove from saved", "お気に入りから外す", "즐겨찾기 해제")
+    val favoriteStationMenu: String get() = text("收藏这个台", "收藏這個台", "Save station", "お気に入りに追加", "즐겨찾기 추가")
+    val listenAction: String get() = text("开始收听", "開始收聽", "Listen", "聴く", "듣기")
+    fun nowOnAirRange(range: String): String = text("正在播 · $range", "正在播 · $range", "On air · $range", "放送中・$range", "방송 중 · $range")
+    val favoriteStationsHintTouch: String get() = text("点一下就开始听 · 长按看在播什么", "點一下就開始聽 · 長按看在播什麼", "Tap to listen · hold to see what's on", "タップで再生・長押しで番組を見る", "탭하면 재생 · 길게 눌러 방송 보기")
+    val favoriteStationsHintMouse: String get() = text("点一下就开始听 · 右键看在播什么", "點一下就開始聽 · 右鍵看在播什麼", "Click to listen · right-click to see what's on", "クリックで再生・右クリックで番組を見る", "클릭하면 재생 · 우클릭으로 방송 보기")
+    val favoriteProgramsTapHint: String get() = text("点一行看节目详情", "點一行看節目詳情", "Tap for details", "タップで詳細", "탭하면 상세 정보")
+    val removeHint: String get() = text("点 ✕ 移出", "點 ✕ 移出", "Tap ✕ to remove", "✕ で外す", "✕로 삭제")
+
     private fun text(
         simplifiedChinese: String,
         traditionalChinese: String,

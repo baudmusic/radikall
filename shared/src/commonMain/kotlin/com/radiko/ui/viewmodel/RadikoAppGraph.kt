@@ -26,6 +26,11 @@ object RadikoAppGraph {
     private val programRepository by lazy { ProgramRepository(httpClient) }
     val settingsRepository: SettingsRepository by lazy { SettingsRepository() }
 
+    /** 节目详情用的一周节目表（带完整简介），5 分钟内复用。 */
+    val weeklyProgramCache: com.radiko.program.WeeklyProgramCache by lazy {
+        com.radiko.program.WeeklyProgramCache(fetch = programRepository::fetchWeeklyPrograms)
+    }
+
     /** 各电台当前节目的缓存，首页卡片和播放器共用。 */
     val nowOnAirRepository: NowOnAirRepository by lazy {
         NowOnAirRepository(fetchArea = programRepository::fetchAreaNowPrograms)

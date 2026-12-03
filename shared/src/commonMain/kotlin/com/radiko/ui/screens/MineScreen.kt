@@ -1,11 +1,19 @@
 package com.radiko.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector2D
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,10 +32,27 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.composed
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +74,11 @@ import com.radiko.library.LibraryState
 import com.radiko.library.Reminder
 import com.radiko.library.nextStart
 import com.radiko.program.broadcastDayKey
+import com.radiko.program.progressAt
+import com.radiko.station.ProgramEntry
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.datetime.Instant
 import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.program.tokyoCompactTimestamp
 import com.radiko.station.Station
@@ -65,6 +95,14 @@ internal class MineActions(
     val onRemoveReminder: (String) -> Unit,
     val onAddStation: () -> Unit,
     val onOpenSettings: () -> Unit,
+    /** 点收藏的节目、提醒那一行：打开节目详情。 */
+    val onOpenDetail: (DetailTarget) -> Unit,
+    /** 编辑时点 ✕：移出收藏（调用方负责「撤销」）。 */
+    val onRemoveStation: (Station) -> Unit,
+    val onRemoveProgram: (FavoriteProgram) -> Unit,
+    /** 长按 / 右键电台格子。 */
+    val onStationMenu: (Station, Rect, captioned: Boolean) -> Unit,
+    val onToggleEdit: () -> Unit,
 )
 
 /**
@@ -77,6 +115,11 @@ internal fun MineScreen(
     library: LibraryState,
     wide: Boolean,
     playingStationId: String?,
+    /** 「编辑」：电台格子左上角 ✕、收藏的节目右边 ✕。 */
+    editing: Boolean,
+    /** 这个台现在在播的节目（格子下面那行小字、底边进度线）。 */
+    nowProgram: (String) -> ProgramEntry?,
+    now: Instant,
     actions: MineActions,
     modifier: Modifier = Modifier,
 ) {
@@ -99,36 +142,61 @@ internal fun MineScreen(
                 SectionHead(strings.recentStationsTitle, Modifier.padding(top = 26.dp)) {
                     Text(strings.recentStationsHint, style = playerTextStyle(12), color = palette.ink2)
                 }
-                RecentStations(liveStations.take(12), wrap = wide, playingStationId = playingStationId, onPlay = actions.onPlayStation)
+                RecentStations(liveStations.take(12), wrap = wide, playingStationId = playingStationId, onPlay = actions.onPlayStation, onMenu = actions.onStationMenu)
             }
         }
     }
     val stations: LazyListScope.() -> Unit = {
         item {
             SectionHead(strings.favoriteStationsTitle, Modifier.padding(top = 26.dp)) {
-                Text(strings.favoriteStationsHint, style = playerTextStyle(12), color = palette.ink2)
+                val hint = when {
+                    editing -> strings.removeHint
+                    library.favoriteStations.isEmpty() -> strings.favoriteStationsHint
+                    touchMotion -> strings.favoriteStationsHintTouch
+                    else -> strings.favoriteStationsHintMouse
+                }
+                Text(hint, style = playerTextStyle(12), color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (wide) EditTextButton(editing, small = true, onClick = actions.onToggleEdit)
             }
-            StationGrid(library.favoriteStations, columns = if (wide) 3 else 4, playingStationId, actions)
+            StationGrid(library.favoriteStations, playingStationId, editing, nowProgram, now, actions)
             if (library.favoriteStations.isEmpty()) EmptyLine(strings.noFavoriteStationsYet)
         }
     }
     val programs: LazyListScope.() -> Unit = {
         item {
             SectionHead(strings.favoriteProgramsTitle, Modifier.padding(top = 26.dp)) {
-                Text(strings.favoriteProgramsHint, style = playerTextStyle(12), color = palette.ink2)
+                val hint = when {
+                    editing -> strings.removeHint
+                    library.favoritePrograms.isEmpty() -> strings.favoriteProgramsHint
+                    else -> strings.favoriteProgramsTapHint
+                }
+                Text(hint, style = playerTextStyle(12), color = palette.ink2)
             }
         }
         if (library.favoritePrograms.isEmpty()) item { EmptyLine(strings.noFavoriteProgramsYet) }
         items(library.favoritePrograms, key = { "f:" + it.key }) { program ->
             val weekly = library.reminders.any { it.weekly && it.stationId == program.stationId && it.title == program.title }
-            FavoriteProgramRow(program, weekly, onBell = { actions.onBell(program) }, modifier = Modifier.animateItem())
+            FavoriteProgramRow(
+                program,
+                weekly,
+                editing = editing,
+                onOpen = { actions.onOpenDetail(DetailTarget(program.stationId, program.title, program.performer, program.startAt, program.endAt, program.imageUrl)) },
+                onBell = { actions.onBell(program) },
+                onRemove = { actions.onRemoveProgram(program) },
+                modifier = Modifier.animateItem(),
+            )
         }
     }
     val reminders: LazyListScope.() -> Unit = {
         item { SectionHead(strings.upcomingRemindersTitle, Modifier.padding(top = if (wide) 6.dp else 26.dp)) }
         if (library.reminders.isEmpty()) item { EmptyLine(strings.noRemindersYet) }
         items(library.reminders, key = { "r:" + it.id }) { reminder ->
-            ReminderRow(reminder, onRemove = { actions.onRemoveReminder(reminder.id) }, modifier = Modifier.animateItem())
+            ReminderRow(
+                reminder,
+                onOpen = { actions.onOpenDetail(DetailTarget(reminder.stationId, reminder.title, reminder.performer, reminder.startAt, reminder.endAt, null)) },
+                onRemove = { actions.onRemoveReminder(reminder.id) },
+                modifier = Modifier.animateItem(),
+            )
         }
     }
     if (wide) {
@@ -148,7 +216,10 @@ internal fun MineScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(strings.tabMine, style = playerTextStyle(20, FontWeight.Bold), color = palette.ink, modifier = Modifier.weight(1f))
-                HeaderIconButton(icon = PlayerIcons.Settings, contentDescription = strings.settingsTitle, onClick = actions.onOpenSettings)
+                if (library.favoriteStations.isNotEmpty() || library.favoritePrograms.isNotEmpty() || editing) {
+                    EditTextButton(editing, small = false, onClick = actions.onToggleEdit)
+                }
+                if (!editing) HeaderIconButton(icon = PlayerIcons.Settings, contentDescription = strings.settingsTitle, onClick = actions.onOpenSettings)
             }
             LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp), contentPadding = bottom) {
                 history()
@@ -220,21 +291,29 @@ private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit, modifier: Modif
 /** 最近听过的台：一排小台标（手机上横着滑，桌面换行），点了接着听直播；正在放的是韓紅花双线框。 */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RecentStations(stations: List<Station>, wrap: Boolean, playingStationId: String?, onPlay: (String) -> Unit) {
+private fun RecentStations(
+    stations: List<Station>,
+    wrap: Boolean,
+    playingStationId: String?,
+    onPlay: (String) -> Unit,
+    onMenu: (Station, Rect, Boolean) -> Unit,
+) {
     val cell: @Composable (Station) -> Unit = { station ->
         val palette = radikoPalette()
         val interaction = remember { MutableInteractionSource() }
         val playing = station.id == playingStationId
         val frame = animatedFrame(interaction, restColor = palette.lineStrong, selectedColor = if (playing) palette.accent else null)
+        var bounds by remember { mutableStateOf(Rect.Zero) }
         Box(
             modifier = Modifier
                 .size(76.dp, 44.dp)
+                .onGloballyPositioned { bounds = it.boundsInRoot() }
                 .scaled(frame.scale)
                 .clip(RoundedCornerShape(8.dp))
                 .background(palette.plate)
                 .border(if (playing) 2.dp else 1.dp, frame.border, RoundedCornerShape(8.dp))
                 .hoverIfSupported(interaction)
-                .clickable(interactionSource = interaction, indication = null) { onPlay(station.id) },
+                .stationPress(interaction, onClick = { onPlay(station.id) }, onMenu = { onMenu(station, bounds, false) }),
             contentAlignment = Alignment.Center,
         ) {
             CroppedStationLogo(station, LogoSize(56.dp, 16.dp, 620f))
@@ -251,58 +330,209 @@ private fun RecentStations(stations: List<Station>, wrap: Boolean, playingStatio
     }
 }
 
+/**
+ * 收藏的电台（canvas「第六轮 · 我的」）：三列，台标下面一行小字写现在在播什么，底边一根细进度线。
+ * 点一下开始听；长按 / 右键看在播什么。编辑时左上角一个 ✕：点了格子 0.22 秒缩小淡出，后面的格子 0.32 秒滑到新位置。
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun StationGrid(stationIds: List<String>, columns: Int, playingStationId: String?, actions: MineActions) {
+private fun StationGrid(
+    stationIds: List<String>,
+    playingStationId: String?,
+    editing: Boolean,
+    nowProgram: (String) -> ProgramEntry?,
+    now: Instant,
+    actions: MineActions,
+) {
     val palette = radikoPalette()
     val cells = stationIds.mapNotNull(StationRegistry::getStation)
-    val rows = (cells.map<com.radiko.station.Station, com.radiko.station.Station?> { it } + listOf(null)).chunked(columns)
-    Column(modifier = Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        rows.forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { station ->
+    var leaving by remember { mutableStateOf(emptySet<String>()) }
+    val scope = rememberCoroutineScope()
+    BoxWithConstraints(modifier = Modifier.padding(top = 14.dp).fillMaxWidth()) {
+        val gap = 10.dp
+        val cellWidth = (maxWidth - gap * 2) / 3
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
+            cells.forEach { station ->
+                key(station.id) {
+                    NowCell(
+                        station = station,
+                        width = cellWidth,
+                        playing = station.id == playingStationId,
+                        program = nowProgram(station.id),
+                        now = now,
+                        editing = editing,
+                        leaving = station.id in leaving,
+                        onPlay = { actions.onPlayStation(station.id) },
+                        onRemove = {
+                            if (station.id !in leaving) {
+                                leaving = leaving + station.id
+                                scope.launch {
+                                    delay(220)
+                                    actions.onRemoveStation(station)
+                                    leaving = leaving - station.id
+                                }
+                            }
+                        },
+                        onMenu = { bounds -> actions.onStationMenu(station, bounds, true) },
+                    )
+                }
+            }
+            if (!editing) {
+                key("add") {
                     val interaction = remember { MutableInteractionSource() }
-                    val playing = station != null && station.id == playingStationId
-                    val frame = animatedFrame(interaction, restColor = palette.lineStrong, selectedColor = if (playing) palette.accent else null)
+                    val scale = animatedPressScale(interaction, hoverScale = 1.02f, pressScale = 0.96f)
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .height(58.dp)
-                            .scaled(frame.scale)
-                            .clip(RoundedCornerShape(10.dp))
-                            .then(
-                                if (station != null) {
-                                    Modifier.background(palette.plate).border(if (playing) 2.dp else 1.dp, frame.border, RoundedCornerShape(10.dp))
-                                } else {
-                                    Modifier.drawBehind {
-                                        drawRoundRect(
-                                            color = palette.lineStrong,
-                                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()),
-                                            style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))),
-                                        )
-                                    }
-                                },
-                            )
+                            .animatePlacement()
+                            .size(cellWidth, 78.dp)
+                            .scaled(scale)
+                            .drawBehind {
+                                drawRoundRect(
+                                    color = palette.lineStrong,
+                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()),
+                                    style = Stroke(width = 1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))),
+                                )
+                            }
                             .hoverIfSupported(interaction)
-                            .clickable(interactionSource = interaction, indication = null) {
-                                if (station != null) actions.onPlayStation(station.id) else actions.onAddStation()
-                            },
+                            .clickable(interactionSource = interaction, indication = null, onClick = actions.onAddStation),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (station != null) {
-                            CroppedStationLogo(station, LogoSize(64.dp, 20.dp, 900f))
-                        } else {
-                            Text("＋ " + appStrings().addAction, style = playerTextStyle(12), color = palette.ink3)
-                        }
+                        Text("＋ " + appStrings().addAction, style = playerTextStyle(12), color = palette.ink3)
                     }
                 }
-                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
 }
 
 @Composable
-private fun FavoriteProgramRow(program: FavoriteProgram, weekly: Boolean, onBell: () -> Unit, modifier: Modifier = Modifier) {
+private fun NowCell(
+    station: Station,
+    width: Dp,
+    playing: Boolean,
+    program: ProgramEntry?,
+    now: Instant,
+    editing: Boolean,
+    leaving: Boolean,
+    onPlay: () -> Unit,
+    onRemove: () -> Unit,
+    onMenu: (Rect) -> Unit,
+) {
+    val palette = radikoPalette()
+    val strings = appStrings()
+    val interaction = remember { MutableInteractionSource() }
+    val frame = animatedFrame(interaction, restColor = palette.lineStrong, selectedColor = if (playing) palette.accent else null)
+    var bounds by remember { mutableStateOf(Rect.Zero) }
+    val gone by animateFloatAsState(if (leaving) 1f else 0f, tween(220, easing = RadikoMotion.Ease), label = "cell_leave")
+    val badge by animateFloatAsState(if (editing) 1f else 0f, RadikoMotion.pop(), label = "cell_badge")
+    val captionAlpha by animateFloatAsState(if (program != null) 1f else 0f, tween(320, easing = RadikoMotion.Ease), label = "cell_caption")
+    Box(
+        modifier = Modifier
+            .animatePlacement()
+            .size(width, 78.dp)
+            .onGloballyPositioned { bounds = it.boundsInRoot() }
+            .graphicsLayer {
+                val scale = frame.scale * (1f - 0.14f * gone)
+                scaleX = scale
+                scaleY = scale
+                alpha = 1f - gone
+            }
+            .clip(RoundedCornerShape(10.dp))
+            .background(palette.plate)
+            .border(if (playing) 2.dp else 1.dp, frame.border, RoundedCornerShape(10.dp))
+            .hoverIfSupported(interaction)
+            .then(
+                if (editing) {
+                    Modifier.clickable(interactionSource = interaction, indication = null, onClickLabel = strings.removeFromFavorites, onClick = onRemove)
+                } else {
+                    Modifier.stationPress(interaction, onClick = onPlay, onMenu = { onMenu(bounds) })
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CroppedStationLogo(station, LogoSize(64.dp, 20.dp, 900f))
+            Text(
+                program?.title ?: " ",
+                style = playerTextStyle(11),
+                color = palette.ink2,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 10.dp).graphicsLayer { alpha = captionAlpha },
+            )
+        }
+        // 底边进度线：正在听的那格是韓紅花。
+        Box(modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.dp).background(palette.track)) {
+            Box(modifier = Modifier.fillMaxWidth(program?.progressAt(now) ?: 0f).height(2.dp).background(if (playing) palette.accent else palette.progress))
+        }
+        if (badge > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .size(22.dp)
+                    .graphicsLayer {
+                        alpha = badge.coerceIn(0f, 1f)
+                        val scale = 0.5f + 0.5f * badge
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .background(palette.page, CircleShape)
+                    .border(1.dp, palette.ink3, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(PlayerIcons.Close, contentDescription = null, tint = palette.ink, modifier = Modifier.size(11.dp))
+            }
+        }
+    }
+}
+
+/** 「编辑」/「完成」文字按钮（手机在「我的」顶栏，桌面在「收藏的电台」小节标题右边）。 */
+@Composable
+private fun EditTextButton(editing: Boolean, small: Boolean, onClick: () -> Unit) {
+    val strings = appStrings()
+    val palette = radikoPalette()
+    Text(
+        if (editing) strings.doneAction else strings.editAction,
+        style = playerTextStyle(if (small) 13 else 15, if (editing) FontWeight.Bold else FontWeight.Medium),
+        color = palette.ink,
+        modifier = Modifier
+            .then(if (small) Modifier.padding(start = 12.dp) else Modifier.height(40.dp).wrapContentHeight(Alignment.CenterVertically))
+            .quietClick(onClick = onClick)
+            .padding(horizontal = if (small) 0.dp else 10.dp),
+    )
+}
+
+/**
+ * 位置变了（前面的格子被移出、进出编辑）：从原来的位置 0.32 秒滑到新位置。
+ * 格子必须在同一个父布局里（FlowRow），并用 key 保住身份。
+ */
+internal fun Modifier.animatePlacement(): Modifier = composed {
+    val scope = rememberCoroutineScope()
+    var target by remember { mutableStateOf<IntOffset?>(null) }
+    var animatable by remember { mutableStateOf<Animatable<IntOffset, AnimationVector2D>?>(null) }
+    this
+        .onPlaced { target = it.positionInParent().round() }
+        .offset {
+            val goal = target ?: IntOffset.Zero
+            val anim = animatable ?: Animatable(goal, IntOffset.VectorConverter).also { animatable = it }
+            if (anim.targetValue != goal) {
+                scope.launch { anim.animateTo(goal, tween(320, easing = RadikoMotion.Ease)) }
+            }
+            anim.value - goal
+        }
+}
+
+@Composable
+private fun FavoriteProgramRow(
+    program: FavoriteProgram,
+    weekly: Boolean,
+    editing: Boolean,
+    onOpen: () -> Unit,
+    onBell: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val strings = appStrings()
     val palette = radikoPalette()
     val station = StationRegistry.getStation(program.stationId)?.name ?: program.stationId
@@ -319,7 +549,7 @@ private fun FavoriteProgramRow(program: FavoriteProgram, weekly: Boolean, onBell
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).quietClick(enabled = !editing, onClick = onOpen)) {
             Text(program.title, style = playerTextStyle(15, FontWeight.SemiBold), color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 buildAnnotatedString {
@@ -336,12 +566,21 @@ private fun FavoriteProgramRow(program: FavoriteProgram, weekly: Boolean, onBell
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
-        CircleActionButton(if (weekly) PlayerIcons.BellFilled else PlayerIcons.Bell, null, onClick = onBell, tint = palette.ink2, filled = weekly, iconSize = 17.dp)
+        // 平时是铃铛，编辑时换成 ✕（交叉缩放淡入）。
+        val edit by animateFloatAsState(if (editing) 1f else 0f, tween(240, easing = RadikoMotion.Ease), label = "fav_swap")
+        Box(contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.graphicsLayer { alpha = 1f - edit; scaleX = 1f - 0.4f * edit; scaleY = 1f - 0.4f * edit }) {
+                if (edit < 0.99f) CircleActionButton(if (weekly) PlayerIcons.BellFilled else PlayerIcons.Bell, strings.reminderWeekly, onClick = onBell, tint = palette.ink2, filled = weekly, iconSize = 17.dp)
+            }
+            Box(modifier = Modifier.graphicsLayer { alpha = edit; scaleX = 0.6f + 0.4f * edit; scaleY = 0.6f + 0.4f * edit }) {
+                if (edit > 0.01f) CircleActionButton(PlayerIcons.Close, strings.removeFromFavorites, onClick = onRemove, tint = palette.ink3, iconSize = 13.dp)
+            }
+        }
     }
 }
 
 @Composable
-private fun ReminderRow(reminder: Reminder, onRemove: () -> Unit, modifier: Modifier = Modifier) {
+private fun ReminderRow(reminder: Reminder, onOpen: () -> Unit, onRemove: () -> Unit, modifier: Modifier = Modifier) {
     val strings = appStrings()
     val palette = radikoPalette()
     val station = StationRegistry.getStation(reminder.stationId)?.name ?: reminder.stationId
@@ -352,11 +591,11 @@ private fun ReminderRow(reminder: Reminder, onRemove: () -> Unit, modifier: Modi
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(modifier = Modifier.width(58.dp)) {
+        Column(modifier = Modifier.width(58.dp).quietClick(onClick = onOpen)) {
             Text(day, style = playerTextStyle(11), color = palette.ink3, maxLines = 1)
             Text(clock, style = playerTextStyle(16, FontWeight.Medium), color = palette.ink)
         }
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).quietClick(onClick = onOpen)) {
             Text(reminder.title, style = playerTextStyle(15, FontWeight.SemiBold, 1.4f), color = palette.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
                 listOf(station, lead, if (reminder.weekly) strings.reminderWeeklyShort else strings.reminderOnce).joinToString(" · "),

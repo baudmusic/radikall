@@ -78,6 +78,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.radiko.i18n.appStrings
 import com.radiko.platform.PlatformRuntimeInfo
@@ -129,11 +137,25 @@ fun HomeScreen(
     val libraryRepository = remember { RadikoAppGraph.libraryRepository }
     val library by libraryRepository.state.collectAsState()
     var reminderDraft by remember { mutableStateOf<ReminderDraft?>(null) }
+    // 第六轮：节目详情、长按电台的菜单、「我的」的编辑、取消收藏后的「撤销」。
+    var detailTarget by remember { mutableStateOf<DetailTarget?>(null) }
+    var stationMenu by remember { mutableStateOf<StationMenuTarget?>(null) }
+    var mineEditing by remember { mutableStateOf(false) }
+    var undo by remember { mutableStateOf<UndoOffer?>(null) }
     SideEffect {
-        HomeBackNavigation.register(enabled = reminderDraft != null || tab != MainTab.Radio) {
-            if (reminderDraft != null) reminderDraft = null else tab = MainTab.Radio
+        HomeBackNavigation.register(
+            enabled = reminderDraft != null || stationMenu != null || detailTarget != null || mineEditing || tab != MainTab.Radio,
+        ) {
+            when {
+                reminderDraft != null -> reminderDraft = null
+                stationMenu != null -> stationMenu = null
+                detailTarget != null -> detailTarget = null
+                mineEditing -> mineEditing = false
+                else -> tab = MainTab.Radio
+            }
         }
     }
+    val favoriteStationIds = remember(library.favoriteStations) { library.favoriteStations.toSet() }
     val reminderIds = remember(library.reminders) { library.reminders.map { it.id }.toSet() }
     val favoriteProgramKeys = remember(library.favoritePrograms) { library.favoritePrograms.map { it.key }.toSet() }
     // 一打开就预先取好「大家在回听」（换地区时重取），切到搜索页时整块直接出现。
@@ -154,7 +176,19 @@ fun HomeScreen(
     }
     fun selectTab(next: MainTab) {
         if (next != tab) leaveSearchField()
+        if (next != tab) {
+            mineEditing = false
+            detailTarget = null
+        }
         tab = next
+    }
+    fun openDetail(target: DetailTarget) {
+        leaveSearchField()
+        stationMenu = null
+        detailTarget = target
+    }
+    fun offerUndo(label: String, restore: () -> Unit) {
+        undo = UndoOffer(Clock.System.now().toEpochMilliseconds(), label, restore)
     }
     // 搜索框所在的页面还在不在屏幕上：手机上只在「搜索」分区，桌面上顶栏一直在（宽窄在下面量好后写进来）。
     var isWideLayout by remember { mutableStateOf(false) }
@@ -203,6 +237,14 @@ fun HomeScreen(
         onToggleFavorite = { hit ->
             libraryRepository.toggleFavoriteProgram(FavoriteProgram(hit.stationId, hit.title, hit.performer, hit.startAt, hit.endAt, hit.imageUrl))
         },
+        onOpenDetail = { target ->
+            searchViewModel.remember(searchState.query)
+            openDetail(target)
+        },
+        onStationMenu = { station, bounds ->
+            leaveSearchField()
+            stationMenu = StationMenuTarget(station, bounds, captioned = false)
+        },
     )
     val mineActions = MineActions(
         onResume = { entry ->
@@ -237,6 +279,32 @@ fun HomeScreen(
         onRemoveReminder = libraryRepository::removeReminder,
         onAddStation = { selectTab(MainTab.Radio) },
         onOpenSettings = onOpenSettings,
+        onOpenDetail = ::openDetail,
+        onRemoveStation = { station ->
+            val index = libraryRepository.removeFavoriteStation(station.id)
+            if (index >= 0) offerUndo(strings.removedFavorite(station.name)) { libraryRepository.restoreFavoriteStation(station.id, index) }
+        },
+        onRemoveProgram = { program ->
+            val index = libraryRepository.removeFavoriteProgram(program)
+            if (index >= 0) offerUndo(strings.removedFavorite(program.title)) { libraryRepository.restoreFavoriteProgram(program, index) }
+        },
+        onStationMenu = { station, bounds, captioned -> stationMenu = StationMenuTarget(station, bounds, captioned) },
+        onToggleEdit = { mineEditing = !mineEditing },
+    )
+    val detailActions = DetailActions(
+        onDismiss = { detailTarget = null },
+        onPlayLive = { stationId ->
+            detailTarget = null
+            playStation(stationId)
+        },
+        onReplay = { program ->
+            detailTarget = null
+            replay(program)
+        },
+        onRemind = { program -> openReminder(program.stationId, program.title, program.performer.orEmpty(), program.startAt, program.endAt) },
+        onToggleFavorite = { target ->
+            libraryRepository.toggleFavoriteProgram(FavoriteProgram(target.stationId, target.title, target.performer, target.startAt, target.endAt, target.imageUrl))
+        },
     )
 
     // 卡片上的当前节目：按地区批量取、有效期内复用（见 NowOnAirRepository），时钟每 30 秒走一格，整点自动切到下一档。
@@ -276,6 +344,23 @@ fun HomeScreen(
 
     LaunchedEffect(playerState.currentAreaId) {
         stationListViewModel.switchArea(playerState.currentAreaId)
+    }
+
+    // 「我的」的电台格子写着现在在播什么：收藏的台可能在别的地区，按台去取（会挑最少的地区一次取完），之后每 30 秒确认一次。
+    LaunchedEffect(tab, library.favoriteStations, nowOnAirRepository) {
+        if (tab != MainTab.Mine) return@LaunchedEffect
+        val stations = library.favoriteStations.mapNotNull(StationRegistry::getStation)
+        if (stations.isEmpty()) return@LaunchedEffect
+        while (true) {
+            nowOnAirRepository.ensureStations(stations, preferredAreaIds)
+            delay(30_000L)
+        }
+    }
+    LaunchedEffect(undo) {
+        if (undo != null) {
+            delay(4_000L)
+            undo = null
+        }
     }
 
     // 换地区或改搜索词后回到列表顶部。LazyGrid 默认按 key 锚住第一张可见的卡，
@@ -327,9 +412,11 @@ fun HomeScreen(
             var searchOpen by remember { mutableStateOf(false) }
             val showMobileSearch = !wide && !drivingModeEnabled && (searchOpen || stationState.searchQuery.isNotEmpty())
             val recede = touchMotion && !wide
+            val menuBlur by animateDpAsState(if (stationMenu != null) 8.dp else 0.dp, tween(200, easing = RadikoMotion.Ease), label = "menu_blur")
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .then(if (menuBlur > 0.dp) Modifier.blur(menuBlur) else Modifier)
                     .then(
                         if (recede) {
                             Modifier.graphicsLayer {
@@ -405,6 +492,7 @@ fun HomeScreen(
                         showField = !wide,
                         reminderIds = reminderIds,
                         favoriteProgramKeys = favoriteProgramKeys,
+                        favoriteStationIds = favoriteStationIds,
                         actions = searchActions,
                         modifier = if (wide) Modifier else Modifier.statusBarsPadding(),
                     )
@@ -412,6 +500,9 @@ fun HomeScreen(
                         library = library,
                         wide = wide,
                         playingStationId = playerState.currentStation?.id,
+                        editing = mineEditing,
+                        nowProgram = { stationId -> nowPrograms[stationId].programAt(clockNow) },
+                        now = clockNow,
                         actions = mineActions,
                     )
                     MainTab.Radio -> Column(modifier = Modifier.fillMaxSize()) {
@@ -555,6 +646,33 @@ fun HomeScreen(
                 )
             }
 
+            ProgramDetailSheet(
+                target = detailTarget,
+                wide = wide,
+                library = library,
+                topInset = 72.dp,
+                actions = detailActions,
+            )
+
+            StationMenu(
+                target = stationMenu,
+                nowProgram = stationMenu?.let { nowPrograms[it.station.id].programAt(clockNow) },
+                favorite = stationMenu?.station?.id in favoriteStationIds,
+                onDismiss = { stationMenu = null },
+                onPlay = { station -> playStation(station.id) },
+                onOpenProgram = { station, program ->
+                    openDetail(DetailTarget(station.id, program.title, program.performer.orEmpty(), program.startAt, program.endAt, program.imageUrl))
+                },
+                onToggleFavorite = { station ->
+                    if (station.id in favoriteStationIds) {
+                        val index = libraryRepository.removeFavoriteStation(station.id)
+                        if (index >= 0) offerUndo(strings.removedFavorite(station.name)) { libraryRepository.restoreFavoriteStation(station.id, index) }
+                    } else {
+                        libraryRepository.toggleFavoriteStation(station.id)
+                    }
+                },
+            )
+
             NowPlayingSheet(
                 isVisible = nowPlayingState.isVisible,
                 playerState = playerState,
@@ -622,6 +740,16 @@ fun HomeScreen(
                 onRemove = { reminder ->
                     libraryRepository.removeReminder(reminder.id)
                     reminderDraft = null
+                },
+            )
+
+            UndoToast(
+                offer = undo,
+                bottom = if (wide || drivingModeEnabled) 112.dp else 164.dp,
+                onUndo = {
+                    haptic()
+                    undo?.restore?.invoke()
+                    undo = null
                 },
             )
 
@@ -827,4 +955,42 @@ private fun LazyGridState.isScrolledToBottom(): Boolean {
     val viewportBottom = layoutInfo.viewportEndOffset
     val itemBottom = lastVisibleItem.offset.y + lastVisibleItem.size.height
     return isLastItemVisible && itemBottom <= viewportBottom + 8
+}
+
+
+/** 取消收藏后底部一条「已取消收藏 … 撤销」（4 秒后自己消失）。 */
+internal data class UndoOffer(val id: Long, val label: String, val restore: () -> Unit)
+
+@Composable
+private fun BoxScope.UndoToast(offer: UndoOffer?, bottom: Dp, onUndo: () -> Unit) {
+    val palette = radikoPalette()
+    val strings = appStrings()
+    var shown by remember { mutableStateOf(offer) }
+    if (offer != null) shown = offer
+    AnimatedVisibility(
+        visible = offer != null,
+        enter = fadeIn(tween(200)) + slideInVertically(RadikoMotion.rise()) { it / 2 },
+        exit = fadeOut(tween(180)),
+        modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = bottom, start = 16.dp, end = 16.dp),
+    ) {
+        val current = shown ?: return@AnimatedVisibility
+        Row(
+            modifier = Modifier
+                .widthIn(max = 520.dp)
+                .fillMaxWidth()
+                .height(48.dp)
+                .shadow(18.dp, RoundedCornerShape(12.dp), ambientColor = palette.shadow, spotColor = palette.shadow)
+                .background(palette.ink, RoundedCornerShape(12.dp))
+                .padding(start = 16.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(current.label, style = playerTextStyle(14), color = palette.page, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(
+                strings.undoAction,
+                style = playerTextStyle(14, FontWeight.Bold),
+                color = palette.page,
+                modifier = Modifier.height(36.dp).wrapContentHeight(Alignment.CenterVertically).quietClick(onClick = onUndo).padding(horizontal = 12.dp),
+            )
+        }
+    }
 }
