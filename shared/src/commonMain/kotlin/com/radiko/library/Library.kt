@@ -115,6 +115,38 @@ class LibraryRepository(
         }
     }
 
+    /** 移出收藏的电台，返回它原来的位置（撤销时放回去）；本来就没收藏时返回 -1。 */
+    fun removeFavoriteStation(stationId: String): Int {
+        val index = _state.value.favoriteStations.indexOf(stationId)
+        if (index >= 0) update { s -> s.copy(favoriteStations = s.favoriteStations - stationId) }
+        return index
+    }
+
+    /** 撤销：把电台放回原来的位置。 */
+    fun restoreFavoriteStation(stationId: String, index: Int) = update { s ->
+        if (stationId in s.favoriteStations) {
+            s
+        } else {
+            s.copy(favoriteStations = s.favoriteStations.toMutableList().apply { add(index.coerceIn(0, size), stationId) })
+        }
+    }
+
+    /** 移出收藏的节目，返回它原来的位置；没收藏时返回 -1。 */
+    fun removeFavoriteProgram(program: FavoriteProgram): Int {
+        val index = _state.value.favoritePrograms.indexOfFirst { it.key == program.key }
+        if (index >= 0) update { s -> s.copy(favoritePrograms = s.favoritePrograms.filterNot { it.key == program.key }) }
+        return index
+    }
+
+    /** 撤销：把节目放回原来的位置。 */
+    fun restoreFavoriteProgram(program: FavoriteProgram, index: Int) = update { s ->
+        if (s.favoritePrograms.any { it.key == program.key }) {
+            s
+        } else {
+            s.copy(favoritePrograms = s.favoritePrograms.toMutableList().apply { add(index.coerceIn(0, size), program) })
+        }
+    }
+
     /** 记一次收听：同一条移到最前面，最多留 [MAX_HISTORY] 条。 */
     fun recordListen(entry: HistoryEntry) = update { s ->
         val previous = s.history.firstOrNull { it.key == entry.key }

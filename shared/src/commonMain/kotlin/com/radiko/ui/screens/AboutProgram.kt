@@ -53,6 +53,9 @@ internal fun AboutProgram(
     scrollable: Boolean = false,
     /** 简介还在取（从搜索、「我的」进来的回听，要等节目表）：先空着，不说「暂无节目介绍」。 */
     pending: Boolean = false,
+    /** 节目详情里标题用小节标题（SectionHead）、收藏用上面的胶囊：这里都不再画。 */
+    showTitle: Boolean = true,
+    showFavorite: Boolean = true,
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
@@ -63,7 +66,7 @@ internal fun AboutProgram(
     val url = program?.url?.takeIf { it.isNotBlank() }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Text(strings.aboutProgramTitle, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink)
+        if (showTitle) Text(strings.aboutProgramTitle, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink)
         Text(
             text = about.ifBlank { if (pending) "" else strings.noProgramDetails },
             style = playerTextStyle(14, lineHeight = 1.8f),
@@ -79,7 +82,7 @@ internal fun AboutProgram(
                 .animateContentSize(animationSpec = tween(durationMillis = 320, easing = RadikoMotion.Ease))
                 .then(if (scrollable) Modifier.weight(1f, fill = false).verticalScroll(textScroll) else Modifier),
         )
-        if (overflows || expanded || url != null || program != null) {
+        if (overflows || expanded || url != null || (showFavorite && program != null)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = if (wide) Arrangement.spacedBy(20.dp) else Arrangement.SpaceBetween,
@@ -94,7 +97,7 @@ internal fun AboutProgram(
                 } else {
                     Spacer(Modifier)
                 }
-                program?.let { FavoriteProgramAction(it, height = if (wide) 40.dp else 44.dp) }
+                if (showFavorite) program?.let { FavoriteProgramAction(it, height = if (wide) 40.dp else 44.dp) }
                 url?.let {
                     TextAction(
                         text = strings.programWebsite,

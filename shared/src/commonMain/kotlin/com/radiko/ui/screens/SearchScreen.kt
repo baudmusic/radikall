@@ -18,6 +18,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,7 +97,13 @@ internal class SearchActions(
     val onReplay: (ProgramEntry) -> Unit,
     val onRemind: (SearchHit) -> Unit,
     val onToggleFavorite: (SearchHit) -> Unit,
+    /** 点节目名（整行）：打开节目详情。 */
+    val onOpenDetail: (DetailTarget) -> Unit,
+    /** 长按 / 右键电台格子。 */
+    val onStationMenu: (Station, Rect) -> Unit,
 )
+
+internal fun SearchHit.toDetailTarget() = DetailTarget(stationId, title, performer, startAt, endAt, imageUrl)
 
 internal fun SearchHit.toProgramEntry() = ProgramEntry(
     stationId = stationId, title = title, description = "", performer = performer.ifBlank { null },
@@ -136,6 +145,7 @@ internal fun SearchScreen(
     showField: Boolean,
     reminderIds: Set<String>,
     favoriteProgramKeys: Set<String>,
+    favoriteStationIds: Set<String>,
     actions: SearchActions,
     modifier: Modifier = Modifier,
 ) {
@@ -172,7 +182,7 @@ internal fun SearchScreen(
                     RankRow(
                         rank = index + 1,
                         program = program,
-                        onClick = { program.toProgramEntry()?.let(actions.onReplay) },
+                        onClick = { actions.onOpenDetail(DetailTarget(program.stationId, program.title, program.performer, program.startAt, program.endAt, program.imageUrl)) },
                         modifier = Modifier.staggeredEnter(index + 1, popularShownAt),
                     )
                 }
@@ -198,7 +208,7 @@ internal fun SearchScreen(
         }
         Row(modifier = Modifier.fillMaxSize().padding(horizontal = side), horizontalArrangement = Arrangement.spacedBy(64.dp)) {
             LazyColumn(modifier = Modifier.weight(1f).fadeInOnChange(state.outcome?.let { it.past.size + it.upcoming.size * 31 + it.mentions.size * 977 }), contentPadding = bottom) {
-                results(state, scopeLabel, stationMatches, wide, reminderIds, favoriteProgramKeys, actions)
+                results(state, scopeLabel, stationMatches, wide, reminderIds, favoriteProgramKeys, favoriteStationIds, actions)
             }
             if (wide) {
                 LazyColumn(modifier = Modifier.width(380.dp).fillMaxSize(), contentPadding = bottom) { popular() }
@@ -216,6 +226,7 @@ private fun LazyListScope.results(
     wide: Boolean,
     reminderIds: Set<String>,
     favoriteProgramKeys: Set<String>,
+    favoriteStationIds: Set<String>,
     actions: SearchActions,
 ) {
     val outcome = state.outcome ?: return
@@ -260,7 +271,7 @@ private fun LazyListScope.results(
         }
     }
     if (stationMatches.isNotEmpty() && filter == SearchFilter.All) {
-        item(key = "stations") { StationMatches(stationMatches, wide, actions.onPlayStation) }
+        item(key = "stations") { StationMatches(stationMatches, wide, favoriteStationIds, actions.onPlayStation, actions.onStationMenu) }
     }
     val best = outcome.best?.takeIf { filter == SearchFilter.All }
     // 「全部」里最佳匹配卡片已经有这档节目的回听、提醒：下面几段不再重复列它。
@@ -286,7 +297,9 @@ private fun LazyListScope.results(
             SectionHead(title(), Modifier.padding(top = 22.dp)) { hint()?.let { Text(it, style = playerTextStyle(12), color = palette.ink2) } }
         }
         groups.forEach { group ->
-            item(key = group.hit.key) { ResultRow(group, action = action) }
+            item(key = group.hit.key) {
+                ResultRow(group, favorite = "${group.hit.stationId}|${group.hit.title}" in favoriteProgramKeys, onOpen = { actions.onOpenDetail(it.toDetailTarget()) }, action = action)
+            }
         }
     }
     if (filter == SearchFilter.All) {
@@ -311,7 +324,7 @@ private fun LazyListScope.results(
     }
     if (filter == SearchFilter.All && outcome.mentions.isNotEmpty()) {
         item(key = "mentions") {
-            MentionsFold(outcome.mentions, key = outcome.understood ?: state.plan?.original.orEmpty(), actions = actions)
+            MentionsFold(outcome.mentions, key = outcome.understood ?: state.plan?.original.orEmpty(), favoriteProgramKeys = favoriteProgramKeys, actions = actions)
         }
     }
 }
@@ -343,7 +356,7 @@ internal fun titleDifference(leadTitle: String, title: String): String? {
  * 同一个节目还有别的几次播出时，下面一行「还有 N 次播出」，点开在下面列出每一次（各自带动作）。
  */
 @Composable
-private fun ResultRow(group: SearchGroup, action: @Composable (SearchGroup) -> Unit) {
+private fun ResultRow(group: SearchGroup, favorite: Boolean, onOpen: (SearchHit) -> Unit, action: @Composable (SearchGroup) -> Unit) {
     val strings = appStrings()
     val palette = radikoPalette()
     val hit = group.hit
@@ -360,25 +373,32 @@ private fun ResultRow(group: SearchGroup, action: @Composable (SearchGroup) -> U
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(modifier = Modifier.width(58.dp)) {
+        Column(modifier = Modifier.width(58.dp).quietClick { onOpen(hit) }) {
             Text(if (hit.status == SearchHit.Status.Now) strings.todayLabel else day, style = playerTextStyle(11), color = palette.ink3, maxLines = 1)
             Text(clock, style = playerTextStyle(16, FontWeight.Medium), color = palette.ink)
         }
         Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.fillMaxWidth().quietClick { onOpen(hit) }) {
             Text(hit.title, style = playerTextStyle(15, FontWeight.SemiBold, 1.4f), color = palette.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                buildAnnotatedString {
-                    if (hit.status == SearchHit.Status.Now) {
-                        withStyle(SpanStyle(color = palette.accent, fontWeight = FontWeight.SemiBold)) { append("● " + strings.onAirNowTag + " · ") }
-                    }
-                    append(listOf(stations, "$clock–$endClock", hit.performer).filter { it.isNotBlank() }.joinToString(" · "))
-                },
-                style = playerTextStyle(12),
-                color = palette.ink2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp),
-            )
+            Row(modifier = Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                // 已收藏的节目：台名前面一颗韓紅花小星（只是标记）。
+                if (favorite) {
+                    Icon(PlayerIcons.StarFilled, contentDescription = strings.favoritedLabel, tint = palette.accent, modifier = Modifier.padding(end = 4.dp).size(11.dp))
+                }
+                Text(
+                    buildAnnotatedString {
+                        if (hit.status == SearchHit.Status.Now) {
+                            withStyle(SpanStyle(color = palette.accent, fontWeight = FontWeight.SemiBold)) { append("● " + strings.onAirNowTag + " · ") }
+                        }
+                        append(listOf(stations, "$clock–$endClock", hit.performer).filter { it.isNotBlank() }.joinToString(" · "))
+                    },
+                    style = playerTextStyle(12),
+                    color = palette.ink2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            }
             if (group.otherAirings.isNotEmpty()) {
                 Row(
                     modifier = Modifier
@@ -411,7 +431,7 @@ private fun ResultRow(group: SearchGroup, action: @Composable (SearchGroup) -> U
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f).quietClick { onOpen(airing.hit) }) {
                             Text("$airingDay $airingClock", style = playerTextStyle(13, FontWeight.Medium), color = palette.ink)
                             Text(
                                 listOfNotNull(stationsLabel(airing), titleDifference(hit.title, airing.hit.title)).joinToString(" · "),
@@ -456,7 +476,7 @@ private fun BestMatchCard(
             Box(modifier = Modifier.size(6.dp).background(palette.accent, CircleShape))
             Text(strings.bestMatch, style = playerTextStyle(11.5f.sp(), FontWeight.SemiBold), color = palette.ink2)
         }
-        Row(modifier = Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(modifier = Modifier.padding(top = 10.dp).quietClick { actions.onOpenDetail(hit.toDetailTarget()) }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(
                 modifier = Modifier.size(64.dp, 40.dp).clip(RoundedCornerShape(8.dp)).background(palette.plate).border(1.dp, palette.lineStrong, RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center,
@@ -489,13 +509,13 @@ private fun BestMatchCard(
 }
 
 @Composable
-internal fun Pill(icon: ImageVector, text: String, onClick: () -> Unit, filled: Boolean = false, accent: Boolean = false) {
+internal fun Pill(icon: ImageVector?, text: String, onClick: () -> Unit, filled: Boolean = false, accent: Boolean = false, live: Boolean = false) {
     val palette = radikoPalette()
     val interaction = remember { MutableInteractionSource() }
     val scale = animatedPressScale(interaction, hoverScale = 1.03f, pressScale = 0.94f)
-    val edge by animateColorAsState(when { filled -> palette.info; accent -> palette.accent; else -> palette.lineStrong }, RadikoMotion.color(), label = "pill_edge")
+    val edge by animateColorAsState(when { filled || live -> palette.info; accent -> palette.accent; else -> palette.lineStrong }, RadikoMotion.color(), label = "pill_edge")
     val fill by animateColorAsState(if (filled) palette.info else Color.Transparent, RadikoMotion.color(), label = "pill_fill")
-    val ink by animateColorAsState(when { filled -> palette.page; accent -> palette.accent; else -> palette.ink }, RadikoMotion.color(), label = "pill_ink")
+    val ink by animateColorAsState(when { filled -> palette.page; live -> palette.info; accent -> palette.accent; else -> palette.ink }, RadikoMotion.color(), label = "pill_ink")
     val pop by animateFloatAsState(if (accent) 1f else 0.9f, RadikoMotion.pop(), label = "pill_pop")
     Row(
         modifier = Modifier
@@ -509,13 +529,14 @@ internal fun Pill(icon: ImageVector, text: String, onClick: () -> Unit, filled: 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(15.dp).scaled(if (accent) pop else 1f))
+        if (live) LiveDot(ink)
+        if (icon != null) Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(15.dp).scaled(if (accent) pop else 1f))
         Text(text, style = playerTextStyle(13, FontWeight.Medium), color = ink, maxLines = 1)
     }
 }
 
 @Composable
-private fun MentionsFold(mentions: List<SearchGroup>, key: String, actions: SearchActions) {
+private fun MentionsFold(mentions: List<SearchGroup>, key: String, favoriteProgramKeys: Set<String>, actions: SearchActions) {
     val strings = appStrings()
     val palette = radikoPalette()
     var open by remember { mutableStateOf(false) }
@@ -539,7 +560,7 @@ private fun MentionsFold(mentions: List<SearchGroup>, key: String, actions: Sear
         ) {
             Column {
                 mentions.forEach { group ->
-                    ResultRow(group, action = { group ->
+                    ResultRow(group, favorite = "${group.hit.stationId}|${group.hit.title}" in favoriteProgramKeys, onOpen = { actions.onOpenDetail(it.toDetailTarget()) }, action = { group ->
                         if (group.hit.status == SearchHit.Status.Past && group.hit.timefreeAvailable) {
                             CircleActionButton(PlayerIcons.Play, null, onClick = { actions.onReplay(group.hit.toProgramEntry()) }, iconSize = 14.dp)
                         }
@@ -555,7 +576,13 @@ private fun MentionsFold(mentions: List<SearchGroup>, key: String, actions: Sear
  * 多的时候先列两行，「全部 N 个电台」展开。
  */
 @Composable
-private fun StationMatches(stations: List<Station>, wide: Boolean, onPlay: (String) -> Unit) {
+private fun StationMatches(
+    stations: List<Station>,
+    wide: Boolean,
+    favoriteIds: Set<String>,
+    onPlay: (String) -> Unit,
+    onMenu: (Station, Rect) -> Unit,
+) {
     val strings = appStrings()
     val palette = radikoPalette()
     var expanded by remember(stations) { mutableStateOf(false) }
@@ -580,20 +607,31 @@ private fun StationMatches(stations: List<Station>, wide: Boolean, onPlay: (Stri
                     row.forEachIndexed { columnIndex, station ->
                         val interaction = remember { MutableInteractionSource() }
                         val frame = animatedFrame(interaction, restColor = palette.lineStrong, selectedColor = null)
+                        var bounds by remember { mutableStateOf(Rect.Zero) }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(58.dp)
+                                .onGloballyPositioned { bounds = it.boundsInRoot() }
                                 .staggeredEnter(rowIndex * columns + columnIndex, shownAt)
                                 .scaled(frame.scale)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(palette.plate)
                                 .border(1.dp, frame.border, RoundedCornerShape(10.dp))
                                 .hoverIfSupported(interaction)
-                                .clickable(interactionSource = interaction, indication = null) { onPlay(station.id) },
+                                .stationPress(interaction, onClick = { onPlay(station.id) }, onMenu = { onMenu(station, bounds) }),
                             contentAlignment = Alignment.Center,
                         ) {
                             CroppedStationLogo(station, LogoSize(64.dp, 20.dp, 900f))
+                            // 已收藏的台：右上角一颗韓紅花小星。
+                            if (station.id in favoriteIds) {
+                                Icon(
+                                    PlayerIcons.StarFilled,
+                                    contentDescription = strings.favoritedLabel,
+                                    tint = palette.accent,
+                                    modifier = Modifier.align(Alignment.TopEnd).padding(top = 5.dp, end = 6.dp).size(10.dp),
+                                )
+                            }
                         }
                     }
                     repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
