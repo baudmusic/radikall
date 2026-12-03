@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
 import { broadcastClock, broadcastDayKey } from "../broadcastDay";
 import type { LibraryCopy } from "../libraryCopy";
-import { StationLogo } from "../StationCard";
+import { StationArt, StationLogo } from "../StationCard";
 import { haptic } from "../touchMotion";
 import type { StationProgramSlot, StationSummary } from "../types";
 import { ChevronRightIcon, SmallPlayIcon, StarIcon } from "./icons";
@@ -63,8 +63,8 @@ export function useLongPress(onLongPress: (element: HTMLElement) => void) {
 export interface StationMenuTarget {
   station: StationSummary;
   rect: { left: number; top: number; width: number; height: number };
-  /** 按住的是「我的」里下面写着在播什么的格子：浮起来的那格也写上。 */
-  captioned?: boolean;
+  /** 按住的是「我的」里带节目图的格子（收藏的电台）：浮起来的那格也是节目图 + 台标。 */
+  withArt?: boolean;
 }
 
 /**
@@ -167,12 +167,15 @@ export function StationMenu({
         }}
       />
       <div
-        className={`station-menu-lift logo-cell ${shown.captioned ? "now-cell" : ""}`}
+        className={`station-menu-lift logo-cell ${shown.withArt ? "art-cell" : ""}`}
         style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
         aria-hidden="true"
       >
-        <StationLogo station={station} size={{ maxW: 64, maxH: 20, area: 900 }} scale={1} />
-        {shown.captioned ? <span className="now-cell-t clip1">{slot?.title ?? ""}</span> : null}
+        {shown.withArt ? (
+          <StationArt station={station} coverUrl={slot?.imageUrl ?? null} scale={1.15} />
+        ) : (
+          <StationLogo station={station} size={{ maxW: 56, maxH: 16, area: 620 }} scale={1} />
+        )}
       </div>
       <div
         ref={menuRef}

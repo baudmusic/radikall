@@ -6121,15 +6121,10 @@ button.schedule-row:hover .schedule-play {
   pointer-events: auto;
 }
 
-/* 「我的」的电台格子：台标下面一行小字（现在在播什么），底边一根细进度线；编辑时左上角一个 ✕。 */
-.now-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  height: 78px;
-  padding: 0 10px;
+/* 「我的」收藏的电台格子：和主页手机卡片左边那块一样，上面节目图、下面一条台标，不写字；编辑时左上角一个 ✕。 */
+.art-cell {
+  display: block;
+  height: auto;
   overflow: hidden;
   font: inherit;
   transition:
@@ -6139,41 +6134,46 @@ button.schedule-row:hover .schedule-play {
     transform 480ms var(--spring-press);
 }
 
-.mine-view.wide .now-cell {
-  height: 84px;
+.mine-view.wide .art-cell {
+  height: auto;
 }
 
-.now-cell-t {
-  max-width: 100%;
-  color: var(--ink-2);
-  font-size: 11px;
-  line-height: 15px;
-  opacity: 0;
-  transition: opacity 320ms var(--ease);
+.station-art {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  width: 100%;
+  aspect-ratio: 96 / 86;
+  background: var(--plate);
 }
 
-.now-cell-t.ready {
-  opacity: 1;
+.station-art.solo {
+  align-items: center;
+  justify-content: center;
 }
 
-.now-cell-pg {
+.station-art .station-cover {
+  flex: none;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 10;
+}
+
+/* 正在听的那格：韓紅花双线框的内圈要画在节目图上面（.logo-cell.on 的内阴影会被图片盖住）。 */
+.art-cell.on::after {
+  content: "";
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 2px;
-  background: var(--track);
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--accent);
+  pointer-events: none;
 }
 
-.now-cell-pg i {
-  display: block;
-  height: 100%;
-  background: var(--progress);
-  transition: width 600ms var(--ease);
-}
-
-.now-cell.on .now-cell-pg i {
-  background: var(--accent);
+/* 「添加」格和节目图格子一样高。 */
+.now-grid .logo-cell.add {
+  height: auto;
+  aspect-ratio: 96 / 86;
 }
 
 .now-cell-x {
@@ -6201,7 +6201,7 @@ button.schedule-row:hover .schedule-play {
   transform: none;
 }
 
-.now-cell.leaving {
+.art-cell.leaving {
   opacity: 0;
   transform: scale(0.86);
   transition-duration: 220ms;
@@ -6508,9 +6508,6 @@ button.schedule-row:hover .schedule-play {
   box-shadow: 0 16px 40px color-mix(in srgb, var(--nc-konjyo) 24%, transparent);
 }
 
-.station-menu-lift .now-cell-t {
-  opacity: 1;
-}
 
 .station-menu {
   position: fixed;
@@ -6698,7 +6695,7 @@ button.schedule-row:hover .schedule-play {
   .detail-sheet,
   .station-menu,
   .station-menu-lift,
-  .now-cell,
+  .art-cell,
   .now-cell-x,
   .swap-a,
   .swap-b {
