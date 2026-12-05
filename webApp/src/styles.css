@@ -6872,3 +6872,1004 @@ button.schedule-row:hover .schedule-play {
 .app-shell[data-detail="open"] .player-dock {
   right: 520px;
 }
+
+/* ===== 新版导览（canvas「第七轮 · 新版导览」）=====
+ * 欢迎页：手机整页；桌面窗口中间一张卡片，背后虚化，不压灰。
+ * 小纸条：胡粉卡片 + 墨色细框，标题前一个韓紅花小点，「知道了」用瑠璃；目标上一圈呼吸圈（舞台上胡粉，页面上瑠璃）。
+ * 进场：淡入 + 上浮 6px，0.42s；减少动效时只有淡入淡出，手指和呼吸圈不出现。
+ */
+.welcome-tour {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--page);
+  color: var(--ink);
+  animation: tour-fade-in 360ms var(--ease) both;
+}
+
+.welcome-tour.leaving {
+  animation: tour-fade-out 200ms ease both;
+}
+
+@keyframes tour-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes tour-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+.welcome-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  max-width: 480px;
+  margin: 0 auto;
+  padding: calc(48px + env(safe-area-inset-top)) 24px calc(28px + env(safe-area-inset-bottom));
+}
+
+.welcome-card:focus {
+  outline: none;
+}
+
+.welcome-logo {
+  display: block;
+  align-self: flex-start;
+  width: auto;
+  height: 30px;
+}
+
+.welcome-title {
+  margin: 22px 0 0;
+  font-size: 30px;
+  line-height: 40px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.welcome-subtitle {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--ink-2);
+}
+
+.welcome-list {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  margin-top: 32px;
+}
+
+.welcome-item {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  animation: tour-rise 560ms var(--ease-slide) var(--d, 0ms) both;
+}
+
+@keyframes tour-rise {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: none; }
+}
+
+.welcome-item-x {
+  flex: 1;
+  min-width: 0;
+  padding-top: 1px;
+}
+
+.welcome-item-x h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 22px;
+  font-weight: 600;
+}
+
+.welcome-item-x p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+
+.welcome-foot {
+  margin-top: auto;
+  padding-top: 32px;
+}
+
+.welcome-start {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 50px;
+  border: 0;
+  border-radius: 25px;
+  background: var(--ink);
+  color: var(--page);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 320ms var(--ease);
+}
+
+.welcome-start:active {
+  transform: scale(0.97);
+  transition-duration: 120ms;
+}
+
+.welcome-start:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 3px;
+}
+
+.welcome-again {
+  margin: 12px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-3);
+  text-align: center;
+}
+
+.welcome-tour.wide {
+  display: grid;
+  place-items: center;
+  padding: 32px;
+  background: color-mix(in srgb, var(--page) 40%, transparent);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+.welcome-tour.wide .welcome-card {
+  width: 100%;
+  min-height: 0;
+  max-width: 760px;
+  margin: 0;
+  padding: 40px 44px 32px;
+  border-radius: 20px;
+  background: var(--page);
+  box-shadow:
+    0 0 0 1px var(--line-strong),
+    0 30px 80px color-mix(in srgb, var(--nc-konjyo) 24%, transparent),
+    0 2px 8px color-mix(in srgb, var(--nc-konjyo) 8%, transparent);
+  animation: tour-rise 560ms var(--ease-slide) 120ms both;
+}
+
+:root[data-theme="dark"] .welcome-tour.wide .welcome-card {
+  box-shadow: 0 0 0 1px var(--line-strong), 0 30px 80px color-mix(in srgb, var(--nc-ro) 60%, transparent);
+}
+
+.welcome-tour.wide .welcome-list {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 26px 28px;
+  margin-top: 30px;
+}
+
+.welcome-tour.wide .welcome-foot {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin-top: 34px;
+  padding-top: 0;
+}
+
+.welcome-tour.wide .welcome-start {
+  flex: none;
+  width: 200px;
+  height: 48px;
+  border-radius: 24px;
+  font-size: 15px;
+}
+
+.welcome-tour.wide .welcome-start:hover {
+  transform: scale(1.03);
+}
+
+.welcome-tour.wide .welcome-again {
+  margin: 0;
+  text-align: left;
+}
+
+/* 欢迎页每一条左边的小动画 */
+.wdemo {
+  position: relative;
+  flex: none;
+  width: 112px;
+  height: 76px;
+  overflow: hidden;
+  border-radius: 12px;
+}
+
+.wdemo.framed {
+  background: var(--page);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.wdemo-live {
+  background: var(--stage);
+  animation: wd-stage 6s infinite;
+}
+
+@keyframes wd-stage {
+  0%, 20% { background: var(--stage); }
+  28%, 70% { background: var(--replay); }
+  78%, 100% { background: var(--stage); }
+}
+
+.wd-label {
+  position: absolute;
+  left: 10px;
+  top: 9px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--nc-gofun);
+}
+
+.wd-label::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 3px;
+  background: currentColor;
+}
+
+.wd-label.a {
+  animation: wd-label-a 6s infinite;
+}
+
+.wd-label.b {
+  opacity: 0;
+  animation: wd-label-b 6s infinite;
+}
+
+@keyframes wd-label-a {
+  0%, 20% { opacity: 1; }
+  26%, 72% { opacity: 0; }
+  78%, 100% { opacity: 1; }
+}
+
+@keyframes wd-label-b {
+  0%, 22% { opacity: 0; }
+  28%, 70% { opacity: 1; }
+  76%, 100% { opacity: 0; }
+}
+
+.wd-track,
+.wd-fill {
+  position: absolute;
+  left: 10px;
+  bottom: 17px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.wd-track {
+  right: 10px;
+  background: color-mix(in srgb, var(--nc-gofun) 28%, transparent);
+}
+
+.wd-fill {
+  width: 78px;
+  background: var(--nc-gofun);
+  animation: wd-fill 6s var(--ease-slide) infinite;
+}
+
+.wd-thumb {
+  position: absolute;
+  left: 88px;
+  bottom: 13.5px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 5px;
+  background: var(--nc-gofun);
+  animation: wd-thumb 6s var(--ease-slide) infinite;
+}
+
+@keyframes wd-thumb {
+  0%, 8% { left: 88px; }
+  24%, 70% { left: 42px; }
+  84%, 100% { left: 88px; }
+}
+
+@keyframes wd-fill {
+  0%, 8% { width: 78px; }
+  24%, 70% { width: 32px; }
+  84%, 100% { width: 78px; }
+}
+
+.wd-time,
+.wd-name,
+.wd-artist {
+  position: absolute;
+  left: 12px;
+}
+
+.wd-time {
+  top: 12px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ink-2);
+}
+
+.wd-name {
+  top: 30px;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.wd-artist {
+  top: 50px;
+  font-size: 10px;
+  line-height: 14px;
+  letter-spacing: 0.02em;
+  color: var(--ink-2);
+}
+
+.wd-play,
+.wd-tap {
+  position: absolute;
+  right: 12px;
+  top: 23px;
+  width: 30px;
+  height: 30px;
+  border-radius: 15px;
+}
+
+.wd-play {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  animation: wd-play 3.2s infinite;
+}
+
+@keyframes wd-play {
+  0%, 30% { box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); }
+  36%, 70% { box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--accent); }
+  80%, 100% { box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); }
+}
+
+.wd-tap {
+  box-shadow: 0 0 0 2px var(--info);
+  opacity: 0;
+  animation: wd-tap 3.2s infinite;
+}
+
+@keyframes wd-tap {
+  0%, 24% { opacity: 0; transform: scale(0.5); }
+  30% { opacity: 0.9; transform: scale(1); }
+  52%, 100% { opacity: 0; transform: scale(1.7); }
+}
+
+.wd-pill {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 12px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  border-radius: 14px;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--ink-3);
+}
+
+.wd-q {
+  position: absolute;
+  left: 29px;
+  font-size: 12.5px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.wd-q.q1 {
+  color: var(--ink);
+  animation: wd-q1 5s infinite;
+}
+
+.wd-q.q2 {
+  color: var(--info);
+  opacity: 0;
+  animation: wd-q2 5s infinite;
+}
+
+@keyframes wd-q1 {
+  0%, 34% { opacity: 1; }
+  42%, 92% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes wd-q2 {
+  0%, 36% { opacity: 0; transform: translateY(4px); }
+  44%, 90% { opacity: 1; transform: none; }
+  98%, 100% { opacity: 0; }
+}
+
+.wd-result {
+  position: absolute;
+  left: 12px;
+  right: 10px;
+  top: 46px;
+  overflow: hidden;
+  font-size: 10.5px;
+  line-height: 14px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  opacity: 0;
+  animation: wd-result 5s infinite;
+}
+
+.wd-result span {
+  display: block;
+  color: var(--ink-2);
+}
+
+@keyframes wd-result {
+  0%, 48% { opacity: 0; transform: translateY(4px); }
+  56%, 90% { opacity: 1; transform: none; }
+  98%, 100% { opacity: 0; }
+}
+
+.wd-icons {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 10px;
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+}
+
+.wd-ic {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--ink-2);
+}
+
+.wd-ic .on {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  opacity: 0;
+}
+
+.wd-ic.star .on {
+  background: var(--page);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  color: var(--accent);
+  animation: wd-star 5s infinite;
+}
+
+.wd-ic.bell .on {
+  background: var(--info);
+  color: var(--page);
+  animation: wd-bell 5s infinite;
+}
+
+@keyframes wd-star {
+  0%, 18% { opacity: 0; transform: scale(0.7); }
+  26%, 88% { opacity: 1; transform: none; }
+  96%, 100% { opacity: 0; }
+}
+
+@keyframes wd-bell {
+  0%, 40% { opacity: 0; transform: scale(0.7); }
+  48%, 88% { opacity: 1; transform: none; }
+  96%, 100% { opacity: 0; }
+}
+
+.wd-tabs {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 7px;
+  display: flex;
+  justify-content: space-around;
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--ink-3);
+}
+
+.wd-tabs span {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.wd-tabs span::after {
+  content: "";
+  width: 3px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.wd-tabs .me {
+  color: var(--ink);
+  font-weight: 600;
+  animation: wd-me 5s infinite;
+}
+
+.wd-tabs .me::after {
+  background: var(--accent);
+}
+
+@keyframes wd-me {
+  0%, 60% { opacity: 0.45; }
+  68%, 92% { opacity: 1; }
+  100% { opacity: 0.45; }
+}
+
+/* 小纸条：挂在目标旁边，每一帧跟着目标走（位置由 tour/TourViews.tsx 写进 transform） */
+.tour-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+}
+
+.tour-tip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: min(300px, calc(100vw - 24px));
+  pointer-events: auto;
+  will-change: transform;
+}
+
+.tour-tip-in {
+  position: relative;
+  padding: 12px 14px 4px;
+  border-radius: 12px;
+  background: var(--page);
+  color: var(--ink);
+  box-shadow:
+    0 0 0 1px var(--line-hover),
+    0 16px 40px color-mix(in srgb, var(--nc-konjyo) 22%, transparent),
+    0 2px 6px color-mix(in srgb, var(--nc-konjyo) 8%, transparent);
+  animation: tour-tip-in 420ms var(--ease-slide) both;
+}
+
+:root[data-theme="dark"] .tour-tip-in {
+  box-shadow: 0 0 0 1px var(--line-hover), 0 16px 40px color-mix(in srgb, var(--nc-ro) 60%, transparent);
+}
+
+.tour-tip[data-side="above"] .tour-tip-in {
+  animation-name: tour-tip-in-above;
+}
+
+@keyframes tour-tip-in {
+  from { opacity: 0; transform: translateY(6px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes tour-tip-in-above {
+  from { opacity: 0; transform: translateY(-6px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+
+.tour-tip-in::after {
+  content: "";
+  position: absolute;
+  left: var(--ax, 24px);
+  width: 12px;
+  height: 12px;
+  background: var(--page);
+  transform: rotate(45deg);
+}
+
+.tour-tip[data-side="below"] .tour-tip-in::after {
+  top: -7px;
+  border-left: 1px solid var(--line-hover);
+  border-top: 1px solid var(--line-hover);
+}
+
+.tour-tip[data-side="above"] .tour-tip-in::after {
+  bottom: -7px;
+  border-right: 1px solid var(--line-hover);
+  border-bottom: 1px solid var(--line-hover);
+}
+
+.tour-tip-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+}
+
+.tour-tip-title::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.tour-tip-body {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+
+.tour-tip-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-right: -6px;
+}
+
+.tour-tip-ok {
+  height: 36px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--info);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tour-tip-ok:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.tour-ring {
+  position: fixed;
+  left: 0;
+  top: 0;
+  box-shadow: 0 0 0 2px var(--info);
+  opacity: 0;
+  animation: tour-pulse 2.4s var(--ease) infinite;
+}
+
+.tour-ring.on-stage {
+  box-shadow: 0 0 0 2px var(--nc-gofun);
+}
+
+@keyframes tour-pulse {
+  0% { opacity: 0; scale: 0.85; }
+  14% { opacity: 1; }
+  62%, 100% { opacity: 0; scale: 1.22; }
+}
+
+.tour-finger-anchor {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 44px;
+  height: 44px;
+}
+
+.tour-finger {
+  position: absolute;
+  inset: 0;
+  border-radius: 22px;
+  background: color-mix(in srgb, var(--nc-sumi) 6%, transparent);
+  box-shadow: 0 0 0 2px var(--ink);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tour-finger.on-stage {
+  background: color-mix(in srgb, var(--nc-gofun) 24%, transparent);
+  box-shadow: 0 0 0 2px var(--nc-gofun);
+}
+
+.tour-finger.tap {
+  animation: tour-tap 3.4s 600ms infinite both;
+}
+
+@keyframes tour-tap {
+  0%, 10% { opacity: 0; scale: 1.35; }
+  22% { opacity: 1; scale: 1; }
+  30% { scale: 0.86; }
+  40% { scale: 1; }
+  60%, 100% { opacity: 0; scale: 1; }
+}
+
+.tour-finger.hold {
+  animation: tour-hold-finger 4s 600ms infinite both;
+}
+
+@keyframes tour-hold-finger {
+  0%, 10% { opacity: 0; scale: 1.3; }
+  18%, 48% { opacity: 1; scale: 0.92; }
+  58%, 100% { opacity: 0; scale: 0.92; }
+}
+
+.tour-hold {
+  position: absolute;
+  inset: 0;
+  border-radius: 22px;
+  box-shadow: 0 0 0 2px var(--info);
+  opacity: 0;
+  animation: tour-hold 4s var(--ease) 600ms infinite both;
+}
+
+@keyframes tour-hold {
+  0%, 16% { opacity: 0; scale: 0.8; }
+  20% { opacity: 0.9; }
+  48%, 100% { opacity: 0; scale: 1.9; }
+}
+
+/* 进度条上的演示：半透明的「手指」按住圆点往回拖一段，气泡跟着出来（只是演示，不改变播放） */
+.scrub-demo {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.scrub-demo-move {
+  position: absolute;
+  top: 15px;
+  left: var(--from);
+  width: 0;
+  height: 0;
+  animation: scrub-demo-move 7s var(--ease-slide) 400ms infinite both;
+}
+
+@keyframes scrub-demo-move {
+  0%, 14% { left: var(--from); }
+  44%, 100% { left: var(--to); }
+}
+
+.scrub-demo-thumb {
+  position: absolute;
+  left: -12px;
+  top: -12px;
+  width: 24px;
+  height: 24px;
+  border-radius: 12px;
+  background: var(--hero-ink);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--nc-sumi) 18%, transparent);
+  opacity: 0;
+  animation: scrub-demo-show 7s 400ms infinite both;
+}
+
+.tour-finger.scrub-demo-finger {
+  inset: auto;
+  left: -22px;
+  top: -22px;
+  width: 44px;
+  height: 44px;
+  animation: scrub-demo-finger 7s 400ms infinite both;
+}
+
+/* 用鼠标的时候不画「手指」，只留幽灵圆点和气泡。 */
+@media (hover: hover) and (pointer: fine) {
+  .tour-finger.scrub-demo-finger {
+    display: none;
+  }
+}
+
+.scrubber-bubble.scrub-demo-bubble {
+  left: 0;
+  bottom: 19px;
+  opacity: 0;
+  animation: scrub-demo-bubble 7s 400ms infinite both;
+}
+
+@keyframes scrub-demo-show {
+  0%, 8% { opacity: 0; scale: 0.6; }
+  14%, 70% { opacity: 1; scale: 1; }
+  78%, 100% { opacity: 0; }
+}
+
+@keyframes scrub-demo-finger {
+  0%, 6% { opacity: 0; scale: 1.3; }
+  12%, 70% { opacity: 1; scale: 1; }
+  78%, 100% { opacity: 0; }
+}
+
+@keyframes scrub-demo-bubble {
+  0%, 20% { opacity: 0; translate: 0 4px; }
+  28%, 70% { opacity: 1; translate: 0 0; }
+  78%, 100% { opacity: 0; }
+}
+
+/* 播放页第一次打开（手机）：推上来之后整页轻轻下沉 16px 再弹回去，提示可以下拉收起。 */
+@property --tour-dip {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+.overlay-shell[data-overlay-stage="open"][data-overlay-view="now-playing"] .now-playing-panel[data-tour-dip] {
+  transform: translateY(calc(var(--sheet-drag-offset, 0px) + var(--tour-dip)));
+  transition: none;
+  animation: tour-dip 900ms var(--ease-slide) both;
+}
+
+@keyframes tour-dip {
+  0% { --tour-dip: 0px; }
+  30% { --tour-dip: 16px; }
+  100% { --tour-dip: 0px; }
+}
+
+/* 搜索页的提示：写在页面里（不浮起来），点例子就搜 */
+.search-hint {
+  position: relative;
+  margin: 14px 0 4px;
+  padding: 14px 44px 14px 16px;
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.search-hint-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+}
+
+.search-hint-title::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.search-hint-body {
+  margin: 5px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+
+.search-hint .chip-row {
+  margin-top: 10px;
+}
+
+.query-chip.search-hint-chip {
+  padding: 0 14px;
+  background: transparent;
+  color: var(--info);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.search-hint-close {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 18px;
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.search-hint-close:hover {
+  color: var(--accent);
+}
+
+/* 「我的」空的一节：虚线细框里写怎么用 */
+.empty-hint {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 12px;
+  padding: 14px 16px;
+  border: 1px dashed color-mix(in srgb, var(--nc-sumi) 28%, transparent);
+  border-radius: 12px;
+}
+
+:root[data-theme="dark"] .empty-hint {
+  border-color: color-mix(in srgb, var(--nc-shironeri) 30%, transparent);
+}
+
+.empty-hint-icons {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+
+.empty-hint-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--ink-2);
+}
+
+.empty-hint p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--ink-2);
+}
+
+/* 设置 › 关于：再看一遍新版导览 */
+.settings-tour-again {
+  margin-left: auto;
+  height: 36px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--info);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 240ms var(--ease);
+}
+
+.settings-tour-again:hover {
+  opacity: 0.72;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .welcome-tour,
+  .welcome-item,
+  .welcome-tour.wide .welcome-card,
+  .tour-tip-in {
+    animation-name: tour-fade-in;
+  }
+
+  .wdemo *,
+  .wdemo-live {
+    animation: none !important;
+  }
+
+  .wd-label.b,
+  .wd-q.q2 {
+    opacity: 0;
+  }
+
+  .wd-result {
+    opacity: 1;
+  }
+
+  .tour-ring,
+  .tour-finger,
+  .tour-hold,
+  .scrub-demo {
+    display: none;
+  }
+}

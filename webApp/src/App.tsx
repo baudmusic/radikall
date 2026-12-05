@@ -32,7 +32,10 @@ import { rectOf, StationMenu, type StationMenuTarget } from "./sections/StationM
 import { requestNotificationPermission, usePlayStationRequests, useReminderAlarms } from "./sections/useReminderAlarms";
 import { useListeningRecorder } from "./sections/useListeningRecorder";
 import { StationCard } from "./StationCard";
-import { haptic, installImageFade, installTouchPress } from "./touchMotion";
+import { haptic, installImageFade, installTouchPress, isTouchDevice } from "./touchMotion";
+import { tourCopy } from "./tour/tourCopy";
+import { SearchHint, TourTipLayer, WelcomeTour } from "./tour/TourViews";
+import { useTour } from "./tour/useTour";
 import { StationSection } from "./StationSection";
 import {
   ALL_AREAS_ID,
@@ -363,6 +366,45 @@ export default function App() {
 
   // 播放页往下拖收起（手机和平板的触摸、桌面的鼠标都可以）。
   useSheetDrag(nowPlayingPanelRef, appShellRef, overlay === "now-playing" && overlayStage !== "closing", () => hideOverlay());
+
+  // 新版导览（canvas「第七轮」）：欢迎页 + 第一次走到那里才出现的小纸条。这里只给「现在哪张可以出」。
+  const tcopy = tourCopy(language);
+  const playerOpen = overlay === "now-playing" && overlayStage === "open" && !scheduleOpen && detailTarget == null;
+  const tour = useTour(
+    {
+      scrub: playerOpen && REPLAY_UI_ENABLED,
+      replay: playerOpen && detailIsCurrent && playback.replay != null,
+      log: playerOpen && REPLAY_UI_ENABLED,
+      mineHold: tab === "mine" && overlay == null && !mineEditing && detailTarget == null && stationMenu == null,
+    },
+    bootstrap != null,
+  );
+  // 播放页第一次打开时（手机）整页轻轻下沉一下再弹回去：提示可以下拉收起，不写字。
+  const [sheetDip, setSheetDip] = useState(false);
+  const dipPending = tour.dipPending;
+  const markDip = tour.markDip;
+  useEffect(() => {
+    if (!dipPending || overlay !== "now-playing" || overlayStage !== "open" || !isTouchDevice()) {
+      return;
+    }
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      markDip();
+      return;
+    }
+    // 等推上来的动画走完再沉（沉的时候不走 transform 过渡，早了会把推上来的动画吃掉）。
+    const start = window.setTimeout(() => setSheetDip(true), 520);
+    const end = window.setTimeout(() => {
+      setSheetDip(false);
+      markDip();
+    }, 520 + 1000);
+    return () => {
+      window.clearTimeout(start);
+      window.clearTimeout(end);
+      setSheetDip(false);
+    };
+    // markDip 每次渲染都是新函数，不放进依赖（只看页面状态）。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dipPending, overlay, overlayStage]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -1180,6 +1222,7 @@ export default function App() {
         return;
       }
       library.addRecentSearch(text);
+      tour.dismissSearchHint();
       if (tab !== "search") {
         setTab("search");
       }
@@ -1297,6 +1340,7 @@ export default function App() {
 
   function openStationMenu(station: StationSummary, element: HTMLElement, withArt: boolean): void {
     dismissKeyboard();
+    tour.done("mineHold");
     void nowOnAirStore?.ensureStations([station], [selectedAreaId]);
     setStationMenu({ station, rect: rectOf(element), withArt });
   }
@@ -1557,6 +1601,16 @@ export default function App() {
             wide={wideLayout}
             showField={!wideLayout}
             actions={searchActions}
+            hint={tour.searchHintVisible ? (
+              <SearchHint
+                copy={tcopy}
+                onTry={(query) => {
+                  searchActions.onQueryChange(query);
+                  searchActions.onSubmit(query);
+                }}
+                onClose={tour.dismissSearchHint}
+              />
+            ) : null}
           />
         </div>
       ) : (
@@ -1776,6 +1830,16 @@ export default function App() {
                   <div className="settings-about-head">
                     <PersonalLogo />
                     <span className="settings-about-version">{extra.aboutBody}</span>
+                    <button
+                      type="button"
+                      className="settings-tour-again"
+                      onClick={() => {
+                        tour.restart();
+                        hideOverlay();
+                      }}
+                    >
+                      {tcopy.showTourAgain}
+                    </button>
                   </div>
                   <SettingsAboutBlock title={extra.aboutOpenSourceLabel} body={extra.aboutOpenSourceBody} accent="red">
                     <SettingsAboutLink href={extra.aboutRepoUrl}>{extra.aboutRepoLabel}</SettingsAboutLink>
@@ -1808,6 +1872,7 @@ export default function App() {
           <section
             ref={nowPlayingPanelRef}
             className="overlay-panel now-playing-panel"
+            data-tour-dip={sheetDip ? "" : undefined}
           >
             <NowPlayingPage
               language={language}
@@ -1838,11 +1903,14 @@ export default function App() {
                   }
                 : null}
               onReturnToLive={() => {
+                tour.done("replay");
                 if (detailStation != null) {
                   returnToLive(detailStation, true);
                 }
               }}
               favorites={playerFavorites}
+              tourDemo={tour.active?.id === "scrub"}
+              onTourDone={tour.done}
             />
           </section>
 
@@ -1870,6 +1938,12 @@ export default function App() {
           ) : null}
         </div>
       ) : null}
+
+      {tour.welcomeVisible ? (
+        <WelcomeTour copy={tcopy} wide={wideLayout} onClose={tour.closeWelcome} />
+      ) : (
+        <TourTipLayer tip={tour.active} copy={tcopy} touch={isTouchDevice()} onDismiss={tour.dismiss} />
+      )}
 
       <ProgramDetailSheet
         language={language}

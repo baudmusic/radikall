@@ -340,7 +340,8 @@ function LogProgram({
     </button>
   ) : null;
   const playButton = onPlay != null ? (
-    <button type="button" className="log-play log-program-play" aria-label={copy.playProgram(program.title)} onClick={onPlay}>
+    // 新版导览：还没放过歌时，「从这首歌开始听」挂在节目旁的 ▶ 上（备用目标）。
+    <button type="button" className="log-play log-program-play" aria-label={copy.playProgram(program.title)} onClick={onPlay} data-tour="log" data-tour-variant="program">
       <PlayIcon size={11} />
     </button>
   ) : null;
@@ -425,6 +426,7 @@ function LogSong({
       className="log-play"
       aria-label={copy.playFromSong(time)}
       disabled={onPlay == null}
+      data-tour={onPlay != null && !future ? "log" : undefined}
       onClick={() => onPlay?.(program, song)}
     >
       <PlayIcon size={11} />

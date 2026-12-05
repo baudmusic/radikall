@@ -3,6 +3,7 @@ import { broadcastDayKeyAt, groupByBroadcastDay, parseTokyoCompactTimestamp, pro
 import { useClock, useElementHeight, useMediaQuery } from "../hooks";
 import { localizeText, t } from "../i18n";
 import type { StationCatalog } from "../stationCatalog";
+import type { TipId } from "../tour/useTour";
 import type { BootstrapResponse, LanguageCode, NowPlayingResponse, OnAirSong, ProgramEntry, ReplayState, StationSummary } from "../types";
 import { AboutProgram } from "./AboutProgram";
 import { BroadcastLog } from "./BroadcastLog";
@@ -65,6 +66,10 @@ export interface NowPlayingPageProps {
   onReturnToLive: () => void;
   /** ☆ 收藏这个台 / 这档节目（第五轮）。没传时不显示。 */
   favorites?: PlayerFavorites | null;
+  /** 新版导览正在讲进度条：进度条上演示往回拖。 */
+  tourDemo?: boolean;
+  /** 用户自己拖了进度条 / 点了歌旁的 ▶：导览里这一条不用再教。 */
+  onTourDone?: (id: TipId) => void;
 }
 
 /**
@@ -93,6 +98,8 @@ export function NowPlayingPage({
   onReplay,
   onReturnToLive,
   favorites = null,
+  tourDemo = false,
+  onTourDone,
 }: NowPlayingPageProps) {
   const copy = playerCopy(language);
   const nowMillis = useClock(replay != null ? 5_000 : 15_000).getTime();
@@ -216,6 +223,7 @@ export function NowPlayingPage({
   const canSeek = onReplay != null && program != null && span != null;
   const handleSeek = canSeek
     ? (fraction: number) => {
+        onTourDone?.("scrub");
         // 拖到最右边（直播点）就是回到直播；直播时松在原处什么都不做。
         if ((replay == null || replayOnAir) && fraction >= available - LIVE_EDGE) {
           if (replay != null) {
@@ -280,6 +288,7 @@ export function NowPlayingPage({
           valueText={leftLabel}
           onSeek={handleSeek}
           describe={describe}
+          demo={tourDemo}
         />
       ) : null}
       <TransportRow
@@ -328,6 +337,7 @@ export function NowPlayingPage({
           onPlaySong={onReplay == null
             ? null
             : (songProgram, song) => {
+                onTourDone?.("log");
                 const epoch = parseTokyoCompactTimestamp(songStamp(song) ?? "");
                 if (epoch != null) {
                   onReplay(songProgram, epoch, true);
@@ -336,6 +346,7 @@ export function NowPlayingPage({
           onPlayProgram={onReplay == null
             ? null
             : (logProgram) => {
+                onTourDone?.("log");
                 const start = parseTokyoCompactTimestamp(logProgram.startAt);
                 if (start != null) {
                   onReplay(logProgram, start, true);

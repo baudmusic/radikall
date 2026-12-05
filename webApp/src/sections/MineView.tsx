@@ -9,7 +9,7 @@ import { StationArt, StationLogo } from "../StationCard";
 import { isTouchDevice } from "../touchMotion";
 import type { LanguageCode, StationProgramSlot, StationSummary } from "../types";
 import { SectionHead } from "./MainTabs";
-import { SmallPlayIcon, XIcon } from "./icons";
+import { BellIcon, ClockIcon, SmallPlayIcon, StarIcon, XIcon } from "./icons";
 import type { DetailTarget } from "./ProgramDetailSheet";
 import { useLongPress } from "./StationMenu";
 
@@ -74,7 +74,7 @@ export function MineView({
   const history = (
     <section className="mine-section">
       <SectionHead title={copy.continueListening} />
-      {replays.length === 0 ? <p className="empty-line">{copy.continueListeningEmpty}</p> : null}
+      {replays.length === 0 ? <EmptyHint icons={[<ClockIcon key="c" size={17} />]} text={copy.continueListeningEmpty} /> : null}
       {replays.slice(0, wide ? 8 : 4).map((entry) => (
         <HistoryRow key={historyKey(entry)} language={language} copy={copy} entry={entry} station={stationsById.get(entry.stationId) ?? null} onResume={() => actions.onResume(entry)} />
       ))}
@@ -105,7 +105,7 @@ export function MineView({
         </span>
         {editButton}
       </SectionHead>
-      {favoriteStations.length === 0 ? <p className="empty-line">{copy.noFavoriteStationsYet}</p> : null}
+      {favoriteStations.length === 0 ? <EmptyHint icons={[<StarIcon key="s" on={false} size={17} />]} text={copy.noFavoriteStationsYet} /> : null}
       <StationGrid
         copy={copy}
         stations={favoriteStations}
@@ -124,7 +124,7 @@ export function MineView({
       <RemovableList
         items={library.favoritePrograms}
         idOf={favoriteKey}
-        empty={<p className="empty-line appear">{copy.noFavoriteProgramsYet}</p>}
+        empty={<EmptyHint icons={[<StarIcon key="s" on={false} size={17} />, <BellIcon key="b" on={false} size={17} />]} text={copy.noFavoriteProgramsYet} appear />}
         render={(program, leave) => (
           <FavoriteRow
             language={language}
@@ -149,7 +149,7 @@ export function MineView({
       <RemovableList
         items={library.reminders}
         idOf={reminderId}
-        empty={<p className="empty-line appear">{copy.noRemindersYet}</p>}
+        empty={<EmptyHint icons={[<BellIcon key="b" on={false} size={17} />]} text={copy.noRemindersYet} appear />}
         render={(reminder, leave) => (
           <ReminderRow
             language={language}
@@ -185,6 +185,22 @@ export function MineView({
       {stations}
       {programs}
       {reminders}
+    </div>
+  );
+}
+
+/** 还没有内容的一节：虚线细框里写怎么用（新版导览：空的地方直接教，不用小纸条）。 */
+function EmptyHint({ icons, text, appear = false }: { icons: ReactNode[]; text: string; appear?: boolean }) {
+  return (
+    <div className={`empty-hint ${appear ? "appear" : ""}`}>
+      <span className="empty-hint-icons" aria-hidden="true">
+        {icons.map((icon, index) => (
+          <span key={index} className="empty-hint-icon">
+            {icon}
+          </span>
+        ))}
+      </span>
+      <p>{text}</p>
     </div>
   );
 }
@@ -447,6 +463,7 @@ function ArtCell({
       data-press="card"
       aria-label={editing ? `${copy.removeFromFavorites} ${station.name}` : station.name}
       title={station.name}
+      data-tour={editing ? undefined : "mineHold"}
       onClick={editing ? onRemove : onPlay}
       {...(editing ? {} : press)}
     >

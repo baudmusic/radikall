@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import type { KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import type { CSSProperties, KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { haptic } from "../touchMotion";
 
 export interface ProgressScrubberProps {
@@ -20,7 +20,12 @@ export interface ProgressScrubberProps {
   onSeek: ((fraction: number) => void) | null;
   /** 拖动时气泡里显示的内容（时间、当时在放的歌、比直播晚多少）。 */
   describe?: (fraction: number) => ReactNode;
+  /** 新版导览：一个半透明的「手指」按住圆点往回拖一段，气泡跟着出来（只是演示，不改变播放）。 */
+  demo?: boolean;
 }
+
+/** 演示往回拖多少（占节目长度的比例）。 */
+const DEMO_DISTANCE = 0.2;
 
 /** 节目进度条：三种深浅（已播放实心、已播出半透明、未播出最淡），上方有歌曲刻度。 */
 export function ProgressScrubber({
@@ -33,10 +38,13 @@ export function ProgressScrubber({
   valueText,
   onSeek,
   describe,
+  demo = false,
 }: ProgressScrubberProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [dragFraction, setDragFraction] = useState<number | null>(null);
   const shown = dragFraction ?? position;
+  const demoTarget = clamp(position - DEMO_DISTANCE, Math.min(0.04, position), available);
+  const showDemo = demo && onSeek != null && dragFraction == null && position - demoTarget > 0.03;
 
   function fractionAt(clientX: number): number {
     const rect = trackRef.current?.getBoundingClientRect();
@@ -120,7 +128,24 @@ export function ProgressScrubber({
         {ticks.map((tick, index) => (
           <div key={`${tick}-${index}`} className="scrubber-tick" style={{ left: percent(tick) }} />
         ))}
-        <div className="scrubber-thumb" style={{ left: percent(shown) }} />
+        <div className="scrubber-thumb" style={{ left: percent(shown) }} data-tour={onSeek != null ? "scrub" : undefined} />
+        {showDemo ? (
+          <div
+            className="scrub-demo"
+            aria-hidden="true"
+            style={{ "--from": percent(position), "--to": percent(demoTarget) } as CSSProperties}
+          >
+            <span className="scrub-demo-move">
+              {describe != null ? (
+                <span className="scrubber-bubble scrub-demo-bubble" style={{ transform: `translateX(-${(demoTarget * 100).toFixed(1)}%)` }}>
+                  {describe(demoTarget)}
+                </span>
+              ) : null}
+              <span className="scrub-demo-thumb" />
+              <span className="tour-finger on-stage scrub-demo-finger" />
+            </span>
+          </div>
+        ) : null}
         {dragFraction != null && describe != null ? (
           // 气泡跟着手指走，但不超出进度条两端：越靠右越往左对齐。
           <div className="scrubber-bubble" style={{ left: percent(dragFraction), transform: `translateX(-${(dragFraction * 100).toFixed(1)}%)` }}>
