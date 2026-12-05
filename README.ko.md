@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  Windows와 Android를 위한 일본 라디오 클라이언트 — 전 세계 어디서나 모든 Radiko 방송국을 들을 수 있습니다.
+  Windows, Android, 웹(iPhone / Mac)을 위한 일본 라디오 클라이언트 — 전 세계 어디서나 모든 Radiko 방송국을 듣고, 지난 7일 방송을 다시 들을 수 있습니다.
 </p>
 
 <p align="center">
@@ -22,27 +22,95 @@
 
 덧붙여 한마디 하자면, Claude는 정말 인색합니다. 사용량 제한이 순식간에 사라지더군요.
 
-### 2026.11.15 업데이트
+### 2026.12.05 업데이트 (1.0.2)
+
+드디어 다시 듣기가 됩니다. 일요일 오후에 놓친 선데이 송북도 일주일 안이라면 따라잡을 수 있고, 듣고 싶은 곡으로 바로 건너뛸 수도 있어요. 검색, 즐겨찾기, 방송 시작 알림도 함께 넣었습니다. 새 버전을 처음 열면 짧은 안내가 새 기능이 어디 있는지 알려 줍니다.
+
+### 2026.11.15 업데이트 (1.0.1)
 
 1.0.0에서 1.0.1로 숫자만 살짝 바뀌었지만, 사실 정말 큰 업데이트입니다. UI부터 밑바닥 네트워크 버그까지 거의 전부 새로 칠했습니다. 아니, 차라리 다 부수고 리모델링했다고 하는 편이 맞겠네요. 겨울이 왔습니다. 크리스마스와 새해는 어떻게 보낼지 다들 정하셨나요?
+
+## 스크린샷
+
+<table>
+  <tr>
+    <td align="center"><img src=".github/assets/screenshots/en/home.webp" width="260" alt="홈" /><br /><sub>홈: 전국 방송국과 지금 방송 중인 프로그램</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/en/player.webp" width="260" alt="재생 화면" /><br /><sub>재생 화면: 파란색은 생방송</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/en/replay.webp" width="260" alt="다시 듣기" /><br /><sub>다시 듣기: 빨간 무대, 끌 수 있는 진행 바</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src=".github/assets/screenshots/en/log.webp" width="260" alt="방송 기록" /><br /><sub>방송 기록: 원하는 곡부터 듣기</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/en/schedule.webp" width="260" alt="전체 편성표" /><br /><sub>전체 편성표</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/en/search.webp" width="260" alt="검색" /><br /><sub>검색: ‘sunday songbook’으로 サンデー・ソングブック 찾기</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src=".github/assets/screenshots/en/detail.webp" width="260" alt="프로그램 상세" /><br /><sub>프로그램 상세: 다시 듣기, 매주 알림, 즐겨찾기</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/en/library.webp" width="260" alt="보관함" /><br /><sub>보관함: 즐겨찾기, 알림, 기록</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/en/welcome.webp" width="260" alt="새 기능 안내" /><br /><sub>새 기능 안내</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src=".github/assets/screenshots/en/desktop-player.webp" width="880" alt="넓은 화면의 재생 화면" /><br />
+  <sub>넓은 화면의 재생 화면: 프로그램, 방송 기록, 청취 가능 지역 지도</sub>
+</p>
+
+<p align="center">
+  <img src=".github/assets/screenshots/en/desktop-dark.webp" width="880" alt="넓은 화면의 홈(다크 모드)" /><br />
+  <sub>넓은 화면의 홈(다크 모드)</sub>
+</p>
+
+스크린샷은 영어로 표시한 웹 버전입니다. Windows와 Android 앱도 거의 같은 화면입니다.
 
 ## 개요
 
 Radikall은 Radiko가 공식 제공하는 47개 도도부현의 모든 일본 방송국을 아우르는 크로스 플랫폼 라디오 클라이언트입니다. 위치 잠금도 IP 잠금도 없어 인터넷이 연결된 세계 어디서나 들을 수 있습니다.
 
-부드러운 방송국 탐색, 현재 재생 중 상세 정보, 주간 편성표, Windows 트레이 재생 제어, 그리고 Windows와 Android를 아우르는 다국어 설정 시스템을 제공합니다.
+생방송뿐 아니라 지난 7일 동안 방송된 프로그램을 다시 들을 수 있고(radiko의 タイムフリー), 원하는 순간이나 원하는 곡부터 재생할 수 있습니다. Windows와 Android는 네이티브 앱이 있고, iPhone, iPad, Mac에서는 웹 버전을 홈 화면이나 Dock에 추가하면 앱처럼 쓸 수 있습니다.
 
 이 프로젝트는 [jackyzy823/rajiko](https://github.com/jackyzy823/rajiko)의 아이디어, 리버스 엔지니어링 경로, 그리고 영감 덕분에 가능했습니다. 그 저장소 없이는 이 네이티브 앱 방식에 도달하기 훨씬 어려웠을 것입니다.
 
+## 기능
+
+### 듣기
+
+- 전국 방송국 목록: 47개 도도부현의 방송국이 모두 있어, 지역을 바꾸지 않고 한 번에 재생
+- 생방송과 다시 듣기: 지난 7일 방송을 모두 다시 들을 수 있습니다. 재생 화면에서 진행 바를 누른 채 뒤로 끌고, 손을 떼면 그 순간부터 재생됩니다. 오른쪽 끝까지 끌면 생방송으로 돌아갑니다. 파란색은 생방송, 빨간색은 다시 듣기
+- 15초 뒤로, 30초 앞으로. 다시 듣기 중에는 잠금 화면과 알림의 재생 컨트롤로도 탐색할 수 있어요
+- 방송 기록: 프로그램마다 나온 곡 목록. 곡 옆의 ▶를 누르면 그 곡부터 재생
+- 전체 편성표: 7일 전부터 6일 뒤까지, radiko의 방송일 기준(심야는 24:00, 25:00으로 표기). 휴대폰은 하루씩, 넓은 화면은 주간 보기
+- 청취 가능 지역 지도: 실제 윤곽의 일본 지도로 방송국을 들을 수 있는 도도부현을 표시
+
+### 프로그램 찾기
+
+- 프로그램, 진행자, 방송국 검색: 중국어(간체·번체), 로마자, 한국어, 영어로 입력해도 일본어 표기로 바꿔서 찾아요
+- 많이 듣는 다시 듣기: 지역에서 지난 7일 동안 많이 다시 들은 프로그램
+- 프로그램 상세: 소개, 매주 방송 시간대, 다음 방송 시간, 지난 일주일의 방송. 한 번에 다시 듣기, 알림, 즐겨찾기
+- 방송국 카드를 길게 누르면 지금 방송 중인 프로그램 보기, 재생, 즐겨찾기
+
+### 보관함
+
+- 방송국과 프로그램 즐겨찾기. 편집 모드에서 지울 수 있고, 실행 취소도 됩니다
+- 방송 시작 알림: 시작할 때, 5분 전, 15분 전. 매주 반복도 가능
+- 청취 기록과, 듣다 만 다시 듣기 프로그램의 ‘이어 듣기’
+
+### 기타
+
+- 새 기능 안내: 새 버전을 처음 열면 새 기능을 소개하고, 필요한 순간에 한 번 더 알려 줍니다. ‘설정 › 정보’에서 다시 볼 수 있어요
+- 설정: 시작 지역, 실행 시 자동 재생, 수면 타이머, 알람, Wi-Fi에서만 재생과 모바일 데이터 확인, 라이트 / 다크 테마, 데스크톱 닫기 버튼 동작, 운전 모드
+- Windows 트레이 재생 제어
+- 새 버전이 나오면 앱에서 알림
+- 표시 언어: 简体中文, 繁體中文, English, 日本語, 한국어
+
 ## 사용 전에
 
-소스에서 빌드하는 대신 앱을 사용하려면 먼저 이 섹션을 읽어주세요.
+소스에서 빌드하지 않고 앱만 사용하려면 이 섹션을 먼저 읽어 주세요.
 
 ### Windows
 
-1. GitHub Releases 페이지에서 최신 Windows 설치 프로그램을 다운로드하세요.
-2. 먼저 **VLC 미디어 플레이어**를 설치하세요.
-3. VLC 설치 후 Radikall을 실행하세요. 데스크톱 재생은 `vlcj`를 통한 `libVLC`에 의존합니다.
+1. GitHub Releases 페이지에서 최신 Windows 설치 파일(`Radikall-Setup-<버전>.exe`)을 내려받습니다.
+2. 먼저 **VLC 미디어 플레이어**를 설치합니다.
+3. 데스크톱 재생은 `vlcj`를 통해 `libVLC`를 사용하므로, VLC를 설치한 뒤 Radikall을 실행하세요.
 
 권장 환경:
 
@@ -52,9 +120,9 @@ Radikall은 Radiko가 공식 제공하는 47개 도도부현의 모든 일본 �
 
 ### Android
 
-1. GitHub Releases 페이지에서 최신 **서명된** Android APK를 다운로드하세요.
-2. Android가 물어보면 알 수 없는 출처의 설치를 허용하세요.
-3. 앱을 열고 재생 전에 지역을 선택하세요.
+1. GitHub Releases 페이지에서 최신 Android APK를 내려받습니다.
+2. Android에서 요청하면 출처를 알 수 없는 앱의 설치를 허용합니다.
+3. 이전 버전이 설치되어 있다면 그 위에 바로 설치하면 됩니다. 설정은 유지됩니다.
 
 권장 환경:
 
@@ -63,31 +131,46 @@ Radikall은 Radiko가 공식 제공하는 47개 도도부현의 모든 일본 �
 
 ### iOS
 
-1. Safari로 [https://radikall-web.baudmusic.workers.dev](https://radikall-web.baudmusic.workers.dev)를 여세요.
-2. 홈 화면 / 바탕화면에 저장하면 바로 사용할 수 있습니다.
+1. Safari에서 [https://radikall-web.baudmusic.workers.dev](https://radikall-web.baudmusic.workers.dev)를 엽니다.
+2. ‘공유 › 홈 화면에 추가’를 누른 뒤 홈 화면에서 실행합니다.
 
 ### macOS
 
-1. Safari로 [https://radikall-web.baudmusic.workers.dev](https://radikall-web.baudmusic.workers.dev)를 여세요.
-2. 바탕화면에 저장하면 바로 사용할 수 있습니다.
+1. Safari에서 [https://radikall-web.baudmusic.workers.dev](https://radikall-web.baudmusic.workers.dev)를 엽니다.
+2. 데스크톱이나 Dock에 추가하면 바로 쓸 수 있습니다.
 
 ### 소스에서 빌드
 
-프로젝트를 직접 빌드하려면 다음을 먼저 설치하세요:
+직접 빌드하려면 먼저 다음을 설치하세요:
 
 - Git
-- 완전한 JDK 24 설치
-- Node.js LTS 및 npm
+- JDK 24 전체 설치
+- Node.js LTS와 npm
 - Android SDK 35가 포함된 Android Studio
 - Platform Tools / `adb`
-- 데스크톱 재생 테스트를 위한 Windows의 VLC 미디어 플레이어
+- 데스크톱 재생 테스트용 Windows의 VLC 미디어 플레이어
 
-그런 다음 실행하세요:
+그다음 실행합니다:
 
 ```powershell
 .\gradlew.bat :desktopApp:run
 .\gradlew.bat :androidApp:installDebug
 ```
+
+웹 버전을 로컬에서 개발하려면, 저장소 루트의 `.dev.vars.example`을 `.dev.vars`로 복사해 충분히 긴 무작위 문자열을 넣고 터미널 두 개를 엽니다:
+
+```powershell
+# 터미널 1: Cloudflare Worker (API와 오디오 프록시)
+cd webApp
+npm install
+npm run dev:cloudflare
+
+# 터미널 2: 프런트엔드
+cd webApp
+npm run dev
+```
+
+그다음 `http://localhost:5173`을 엽니다.
 
 ### Web App 소스 배포
 
@@ -112,11 +195,14 @@ npm run deploy:cloudflare
 & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" tools\installer\radikall-setup.iss
 ```
 
-Output:
+출력:
 
-- `desktopApp/build/compose/binaries/main-release/Radikall-Setup-0.1.0.exe`
+- `desktopApp/build/compose/binaries/main-release/Radikall-Setup-<버전>.exe`
 
 ### Android
+
+1. `keystore.properties.example`을 `keystore.properties`로 복사하고 키스토어 경로, 비밀번호, 별칭을 적습니다. 이 파일은 `.gitignore`에 있어 저장소에 올라가지 않습니다.
+2. 실행합니다:
 
 ```powershell
 .\gradlew.bat :androidApp:assembleRelease
@@ -124,21 +210,28 @@ Output:
 
 출력:
 
-- `androidApp/build/outputs/apk/release/`
+- `androidApp/build/outputs/apk/release/androidApp-release.apk` (v1, v2, v3 서명 포함)
 
 참고:
 
-- 이 프로젝트는 현재 **하나의 범용 Android APK**를 빌드합니다. ABI 분할이나 밀도 분할은 활성화되어 있지 않습니다.
+- `keystore.properties`가 없어도 빌드되지만, 서명되지 않은 `*-unsigned.apk`가 나옵니다.
+- 릴리스 버전을 Android Studio의 ‘Generate Signed APK’ 마법사로 만들지 마세요. v2만 서명되어 일부 휴대폰의 설치 프로그램에서 설치되지 않습니다.
+- 이전 버전 위에 설치하려면 이전 버전과 같은 키로 서명해야 합니다.
+- 명령줄 릴리스 빌드는 마법사의 출력 폴더 `androidApp/release/`를 지웁니다. 남겨 둘 APK가 있으면 먼저 옮겨 두세요.
+- 이 프로젝트는 **하나의 범용 Android APK**를 빌드하며, ABI 분할이나 해상도 분할은 사용하지 않습니다.
 
 ## 기술 경로
 
-Radikall은 Kotlin Multiplatform 아키텍처로 구축되었습니다:
+Radikall은 Kotlin Multiplatform 구조이고, 따로 웹 버전이 있습니다:
 
-- `shared/`: 공유 비즈니스 로직, Compose UI, 테마 시스템, 로컬라이제이션, 설정, 방송국 데이터, 재생 상태, 편성표 로직
-- `androidApp/`: Android 호스트 앱, `Media3 ExoPlayer`, 라이프사이클 훅, 알람, 뒤로 가기 네비게이션, APK 패키징
-- `desktopApp/`: Compose Desktop 셸, 커스텀 타이틀 바, 트레이 통합, Windows 패키징, 데스크톱 창 동작
+- `shared/`: 공유 비즈니스 로직, Compose UI, 테마, 현지화, 설정, 방송국 데이터, 재생 상태, 편성표, 다시 듣기, 검색, 보관함
+- `androidApp/`: Android 호스트 앱, `Media3 ExoPlayer`, 시스템 미디어 컨트롤, 알림과 알람, 뒤로 가기, APK 패키징
+- `desktopApp/`: Compose Desktop 셸, 사용자 지정 제목 표시줄, 트레이 연동, Windows 패키징, 데스크톱 창 동작
+- `webApp/`: React + TypeScript 웹 버전(PWA)과, `webApp/worker/`에 있는 radiko 인증·세션·HLS 프록시를 맡는 Cloudflare Worker
+- `webProxy/`: 선택해서 쓰는 로컬 Ktor 프록시. `shared/`를 재사용하며 Worker와 같은 API를 제공
+- `iosApp/`: iOS 네이티브 셸(미출시, iPhone에서는 웹 버전을 사용하세요)
 
-저장소에서 사용된 핵심 기술:
+주요 기술:
 
 - Kotlin 2.1.0
 - Compose Multiplatform 1.7.3
@@ -147,10 +240,12 @@ Radikall은 Kotlin Multiplatform 아키텍처로 구축되었습니다:
 - kotlinx.serialization
 - kotlinx.datetime
 - Coil 3
-- Android `Media3 ExoPlayer`
-- 데스크톱 `vlcj` + 재생을 위한 로컬 HLS 프록시
-- JVM Preferences / Android 영속 설정
-- 간체 중국어, 번체 중국어, 영어, 일본어, 한국어를 위한 앱 측 다국어 시스템
+- Android `Media3 ExoPlayer` + `MediaSession`
+- 데스크톱 `vlcj` + 로컬 HLS 프록시로 재생
+- React 18 + TypeScript + Vite, `hls.js`(Apple 기기는 시스템 기본 HLS), `vite-plugin-pwa`
+- Cloudflare Workers(`wrangler`)
+- JVM Preferences / Android 설정 저장
+- 앱 내 다국어 시스템(간체 중국어, 번체 중국어, 영어, 일본어, 한국어)
 
 ## 디자인 언어
 
@@ -168,26 +263,19 @@ Radikall은 Kotlin Multiplatform 아키텍처로 구축되었습니다:
 
 이 세 가지 색은 모두 '일본과 세계의 교류'를 상징합니다. 저는 이 앱에서 이 색들을 사용하여 단순한 한 가지를 전달하고 싶었습니다: 라디오는 사람보다 쉽게 바다를 건넙니다.
 
-## 기능
-
-- Windows + Android 듀얼 플랫폼 앱
-- 네이티브 방송국 탐색 UI
-- 반응형 현재 재생 중 페이지
-- 현재 프로그램 자동 포커스가 있는 주간 편성표
-- 데스크톱 트레이 재생 제어
-- 설정 페이지 (시작 지역, 자동 재생, 수면 타이머, 알람, Wi-Fi 규칙, 테마 모드, 데스크톱 종료 동작)
-- 드라이빙 모드
-- 로컬 다국어 UI
-
 ## 프로젝트 구조
 
 ```text
 radiko-app/
-|-- androidApp/
-|-- desktopApp/
-|-- shared/
-|-- tools/
-|-- .github/assets/
+|-- androidApp/        Android 앱
+|-- desktopApp/        Windows 데스크톱 앱
+|-- shared/            공유 로직과 Compose UI
+|-- webApp/            웹 버전(PWA)과 Cloudflare Worker
+|-- webProxy/          선택용 로컬 Ktor 프록시
+|-- iosApp/            iOS 네이티브 셸(미출시)
+|-- tools/             설치 파일 스크립트, 지도·검색 사전 등 데이터 생성 스크립트
+|-- docs/              릴리스 노트와 기술 문서
+|-- .github/assets/    로고와 스크린샷
 `-- README.md
 ```
 
@@ -196,6 +284,8 @@ radiko-app/
 특별한 감사를:
 
 - [jackyzy823/rajiko](https://github.com/jackyzy823/rajiko)
+- [Natural Earth](https://www.naturalearthdata.com/): 청취 가능 지역 지도 데이터(퍼블릭 도메인)
+- [OpenCC](https://github.com/BYVoid/OpenCC): 검색에 쓰는 중국어·일본어 한자 변환표
 - Codex
 - Claude Code
 
