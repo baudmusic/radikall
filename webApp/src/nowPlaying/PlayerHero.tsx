@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import type { ProgramEntry, StationSummary } from "../types";
 import type { PlayerCopy } from "./copy";
 import { ChevronIcon } from "./icons";
@@ -69,7 +69,11 @@ export function PlayerTopBar({
   );
 }
 
-/** 舞台：整宽封面（按原比例完整显示，不裁切）、时段、标题、主持人，下面接进度条和按钮。 */
+/**
+ * 舞台：整宽封面（按原比例完整显示，不裁切）、时段、标题、主持人，下面接进度条和按钮。
+ * 桌面上窗口矮时封面按高度等比缩小（居中），整张卡片正好放进那一栏，不出滚动条；
+ * 为此外框要知道图片的宽高比（--cover-ratio，图片到之前按 radiko 节目图的 16:10）。
+ */
 export function PlayerHero({
   station,
   program,
@@ -81,10 +85,26 @@ export function PlayerHero({
   meta: string;
   children: ReactNode;
 }) {
+  const [coverRatio, setCoverRatio] = useState<{ url: string; ratio: string } | null>(null);
+  const imageUrl = program?.imageUrl ?? null;
+  const ratio = coverRatio != null && coverRatio.url === imageUrl ? coverRatio.ratio : null;
   return (
     <section className="player-hero">
-      {program?.imageUrl ? (
-        <img className="player-cover" src={program.imageUrl} alt="" referrerPolicy="no-referrer" />
+      {imageUrl ? (
+        <div className="player-cover-frame" style={ratio != null ? ({ "--cover-ratio": ratio } as CSSProperties) : undefined}>
+          <img
+            className="player-cover"
+            src={imageUrl}
+            alt=""
+            referrerPolicy="no-referrer"
+            onLoad={(event) => {
+              const { naturalWidth, naturalHeight } = event.currentTarget;
+              if (naturalWidth > 0 && naturalHeight > 0) {
+                setCoverRatio({ url: imageUrl, ratio: `${naturalWidth} / ${naturalHeight}` });
+              }
+            }}
+          />
+        </div>
       ) : (
         <div className="player-cover-fallback">
           <div className="player-logo-plate large">

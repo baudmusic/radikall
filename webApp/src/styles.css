@@ -52,6 +52,9 @@
   --line: color-mix(in srgb, var(--nc-sumi) 8%, transparent);
   --line-strong: color-mix(in srgb, var(--nc-sumi) 14%, transparent);
   --line-hover: color-mix(in srgb, var(--nc-sumi) 42%, transparent);
+  /* 滚动条：墨色细条，没有轨道；悬停在条上时加深到 line-hover。 */
+  --scrollbar: color-mix(in srgb, var(--nc-sumi) 22%, transparent);
+  --scrollbar-hover: var(--line-hover);
   --progress: color-mix(in srgb, var(--nc-ruri) 78%, transparent);
   --track: color-mix(in srgb, var(--nc-sumi) 6%, transparent);
   --icon: color-mix(in srgb, var(--nc-sumi) 80%, transparent);
@@ -106,6 +109,7 @@
   --line: color-mix(in srgb, var(--nc-shironeri) 10%, transparent);
   --line-strong: color-mix(in srgb, var(--nc-shironeri) 18%, transparent);
   --line-hover: color-mix(in srgb, var(--nc-shironeri) 46%, transparent);
+  --scrollbar: color-mix(in srgb, var(--nc-shironeri) 24%, transparent);
   --progress: var(--nc-wasurenagusa);
   --track: color-mix(in srgb, var(--nc-shironeri) 8%, transparent);
   --icon: color-mix(in srgb, var(--nc-shironeri) 84%, transparent);
@@ -167,6 +171,55 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+}
+
+/*
+ * 滚动条（桌面，用鼠标 / 触控板时）：不要系统那根灰色的粗条。
+ * 没有轨道、没有箭头，只有一根 4px 的墨色圆条，鼠标移到能滚动的区域上才出现，移到条上再加深一点。
+ * 手机（触屏）用系统自己的浮层滚动条，不改。Firefox 不认 ::-webkit-scrollbar，用标准属性做同样的事。
+ * 「悬停才出现」要经过元素自己的 --scrollbar-thumb：Chrome 只在元素本身的样式变了时才重画滚动条，
+ * 直接写 :hover::-webkit-scrollbar-thumb 的话鼠标移开后那根条不会消失。
+ */
+@media (hover: hover) and (pointer: fine) {
+  * {
+    --scrollbar-thumb: transparent;
+  }
+
+  :hover {
+    --scrollbar-thumb: var(--scrollbar);
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-button {
+    display: none;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 5px;
+    background: var(--scrollbar-thumb) padding-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--scrollbar-hover);
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+    }
+  }
 }
 
 button,
@@ -2887,16 +2940,20 @@ a {
     padding-bottom: 0;
   }
 
+  /*
+   * 窗口矮（不论是窗口本身小，还是浏览器缩放到 110%、125%、150%）时，上下留白和按钮跟着 vh 收一点；
+   * 窗口高度 ≥ 800px 时全部是原来的尺寸。
+   */
   .player-layout {
     flex: 1;
     min-height: 0;
     width: 100%;
     max-width: 1800px;
     margin: 0 auto;
-    padding: 24px 24px 20px;
+    padding: clamp(14px, 3vh, 24px) 24px clamp(12px, 2.5vh, 20px);
     display: grid;
     grid-template-columns: 360px minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     column-gap: clamp(28px, 2.5vw, 48px);
     overflow: hidden;
   }
@@ -2905,21 +2962,86 @@ a {
     padding-inline: 24px;
   }
 
+  /*
+   * 舞台卡片是一列 flex：放不下时只有封面按高度等比缩小（最小 --cover-min），文字、进度条、按钮都保持原样。
+   * 极端矮的窗口连最小封面也放不下时，卡片自己细细地滚动（滚动条见文件开头），不裁掉内容。
+   */
   .player-hero {
+    --cover-min: 80px;
+    --scrollbar: var(--hero-edge);
+    --scrollbar-hover: var(--hero-ink-2);
     grid-column: 1;
     grid-row: 1;
     align-self: start;
-    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    max-height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: clamp(14px, 2.5vh, 20px);
     border-radius: 20px;
+  }
+
+  .player-hero > * {
+    flex: none;
+  }
+
+  .player-hero > .player-cover-frame,
+  .player-hero > .player-cover-fallback {
+    flex: 0 1 auto;
+    min-height: var(--cover-min);
+  }
+
+  /* 有 aspect-ratio 的 flex 子项默认不横向拉伸，宽度要写明。 */
+  .player-cover-frame {
+    width: 100%;
+    aspect-ratio: var(--cover-ratio, 16 / 10);
+    container-type: size;
+  }
+
+  .player-cover-frame .player-cover {
+    width: auto;
+    max-width: 100%;
+    height: 100cqh;
+    margin-inline: auto;
+    object-fit: contain;
+  }
+
+  .player-meta {
+    margin-top: clamp(10px, 2vh, 16px);
   }
 
   .player-title {
     font-size: 21px;
   }
 
+  .player-hero .scrubber {
+    margin-top: clamp(8px, 1.75vh, 14px);
+  }
+
+  .player-hero .transport {
+    margin-top: clamp(4px, 1.25vh, 10px);
+  }
+
+  .player-hero .transport-play {
+    width: clamp(52px, 8vh, 64px);
+    height: clamp(52px, 8vh, 64px);
+  }
+
+  .player-hero .transport-skip {
+    width: clamp(40px, 6vh, 48px);
+    height: clamp(40px, 6vh, 48px);
+  }
+
+  .player-hero .song-strip {
+    margin-top: clamp(10px, 2vh, 16px);
+    padding: clamp(6px, 1.25vh, 10px);
+  }
+
   .player-main {
     grid-column: 2;
-    grid-row: 1 / span 2;
+    grid-row: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -2942,11 +3064,11 @@ a {
     flex-direction: column;
   }
 
-  .player-main .about > :not(.about-text) {
+  :is(.player-main, .player-left) .about > :not(.about-text) {
     flex-shrink: 0;
   }
 
-  .player-main .about-text.expanded {
+  :is(.player-main, .player-left) .about-text.expanded {
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -2986,13 +3108,33 @@ a {
   }
 
   .player-areas {
-    grid-column: 1;
-    grid-row: 2;
     min-height: 0;
     overflow-y: auto;
     margin: 28px 0 0;
     padding: 0;
     border-top: 0;
+  }
+
+  /*
+   * 两栏（980–1199px）的左栏：舞台卡片 + 可收听地区，一起滚动。
+   * 这个宽度的窗口（1280–1536 的屏幕放大到 125%–150%）都不够高，卡片下面放不下地图，
+   * 所以卡片最多比这一栏矮 60px，正好在下面露出「可收听地区」标题，告诉人往下还有；
+   * 窗口太矮时不再硬露标题：卡片至少留 400px（两行标题 + 歌曲条 + 最小封面），但不超过整栏，卡片始终完整可见。
+   */
+  .player-side {
+    grid-column: 1;
+    grid-row: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .player-side > .player-hero:not(:last-child) {
+    max-height: max(100% - 60px, min(100%, 400px));
+  }
+
+  .player-side > .player-areas {
+    overflow: visible;
   }
 
   .area-map {
@@ -3034,12 +3176,7 @@ a {
     grid-template-rows: minmax(0, 1fr);
   }
 
-  /* 三栏（窗口矮时）：舞台卡片和地区都按自然高度，不拉伸；放不下时在各自那栏里滚动。 */
-  .player-hero {
-    max-height: 100%;
-    overflow-y: auto;
-  }
-
+  /* 三栏（窗口矮时）：舞台卡片和地区都按自然高度，不拉伸；卡片放不下时缩小封面（见上面），地区在自己那栏里滚动。 */
   .player-main {
     grid-row: 1;
   }
@@ -3052,7 +3189,9 @@ a {
 
   /*
    * 方案 C（窗口高时，NowPlayingPage 量出正文区够高才加 .tall）：
-   * 左边舞台卡片 + 关于本节目，一起滚动；右边日志占满高度、排成对齐的几列，可收听地区横排在最底下。
+   * 左边舞台卡片 + 关于本节目，正好放满这一栏：简介保持原样，放不下时缩小卡片里的封面；
+   * 展开全文后简介最多占这一栏的一半，在自己里面滚动。
+   * 右边日志占满高度、排成对齐的几列，可收听地区横排在最底下。
    */
   .player-layout.tall {
     display: flex;
@@ -3064,16 +3203,25 @@ a {
     width: 440px;
     flex: none;
     min-height: 0;
+    display: flex;
+    flex-direction: column;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
 
   .player-left .player-hero {
+    flex: 0 1 auto;
+    align-self: stretch;
     max-height: none;
-    overflow: visible;
   }
 
+  /* 展开后最多占一半，而且给卡片至少留 470px（两行标题 + 歌曲条 + 最小封面），卡片自己不会被挤得滚动。 */
   .player-left .about {
+    flex: none;
+    max-height: min(50%, 100% - 470px);
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
     margin-top: 24px;
     padding-bottom: 8px;
   }
