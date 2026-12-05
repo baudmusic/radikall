@@ -56,7 +56,7 @@ export function PlayerTopBar({
         </button>
       ) : null}
       {onReturnToLive != null ? (
-        <button type="button" className="player-live-pill" onClick={onReturnToLive}>
+        <button type="button" className="player-live-pill" onClick={onReturnToLive} data-tour="replay">
           <i aria-hidden="true" />
           {copy.returnToLive}
         </button>

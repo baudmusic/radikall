@@ -80,6 +80,7 @@ export function SearchView({
   wide,
   showField,
   actions,
+  hint = null,
 }: {
   language: LanguageCode;
   copy: LibraryCopy;
@@ -100,6 +101,8 @@ export function SearchView({
   wide: boolean;
   showField: boolean;
   actions: SearchActions;
+  /** 还没输入时最上面的提示（新版导览「用中文也能搜」）。 */
+  hint?: ReactNode;
 }) {
   const stationName = (id: string) => stationsById.get(id)?.name ?? id;
   const blank = query.trim() === "";
@@ -159,6 +162,7 @@ export function SearchView({
       {blank ? (
         <div className="search-columns">
           <div className="search-main">
+            {hint}
             {recentSearches.length > 0 ? (
               <section className="search-section">
                 <SectionHead title={copy.recentSearches}>
