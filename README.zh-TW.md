@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  適用於 Windows 和 Android 的日本廣播客戶端，可在全球任何地區收聽全部 Radiko 電台。
+  適用於 Windows、Android 和網頁（iPhone / Mac）的日本廣播客戶端，可在全球任何地區收聽全部 Radiko 電台，還能回聽過去 7 天的節目。
 </p>
 
 <p align="center">
@@ -22,17 +22,85 @@
 
 順帶抱怨一下，Claude 真小氣，額度轉瞬即逝。
 
-### 2026.11.15 更新
+### 2026.12.05 更新（1.0.2）
+
+這一版終於能回聽了。週日下午錯過的 Sunday Songbook，一週之內都還追得上，還能直接跳到想聽的那首歌。順手加了搜尋、收藏和開播提醒；第一次開啟新版時會有一段小導覽，告訴你新東西都在哪。
+
+### 2026.11.15 更新（1.0.1）
 
 雖然只是從 1.0.0 到 1.0.1，但這真的是一次非常大的更新，我們把從 UI 到底層網路 bug 幾乎都粉刷了一遍，喔不，應該說是打掉重新裝修了一番。入冬了，大家想好怎麼過聖誕和新年了嗎？
+
+## 截圖
+
+<table>
+  <tr>
+    <td align="center"><img src=".github/assets/screenshots/zh-CN/home.webp" width="260" alt="首頁" /><br /><sub>首頁：全國電台和正在播出的節目</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/zh-CN/player.webp" width="260" alt="播放頁" /><br /><sub>播放頁：藍色是直播</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/zh-CN/replay.webp" width="260" alt="回聽" /><br /><sub>回聽：紅色舞台，進度條可以拖</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src=".github/assets/screenshots/zh-CN/log.webp" width="260" alt="播出日誌" /><br /><sub>播出日誌：從任意一首歌開始聽</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/zh-CN/schedule.webp" width="260" alt="完整節目表" /><br /><sub>完整節目表</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/zh-CN/search.webp" width="260" alt="搜尋" /><br /><sub>搜尋：「山下达郎」會換成「山下達郎」再找</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src=".github/assets/screenshots/zh-CN/detail.webp" width="260" alt="節目詳情" /><br /><sub>節目詳情：回聽、每週提醒、收藏</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/zh-CN/library.webp" width="260" alt="我的" /><br /><sub>我的：收藏、提醒和收聽記錄</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/zh-CN/welcome.webp" width="260" alt="新版導覽" /><br /><sub>新版導覽</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src=".github/assets/screenshots/zh-CN/desktop-player.webp" width="880" alt="寬螢幕播放頁" /><br />
+  <sub>寬螢幕播放頁：節目、播出日誌和收聽地區地圖</sub>
+</p>
+
+<p align="center">
+  <img src=".github/assets/screenshots/zh-CN/desktop-dark.webp" width="880" alt="寬螢幕首頁（深色）" /><br />
+  <sub>寬螢幕首頁（深色模式）</sub>
+</p>
+
+截圖來自簡體中文介面的網頁版；Windows 和 Android 版的介面基本一致。
 
 ## 概覽
 
 Radikall 是一款跨平台廣播客戶端，涵蓋 Radiko 官方提供的 47 個都道府縣的所有日本電台，且沒有位置鎖和 IP 鎖，可在世界上任何有網路的地方暢聽。
 
-提供流暢的電台瀏覽體驗、正在播放詳情、每週節目表、Windows 系統匣播放控制，以及跨 Windows 和 Android 的多語言設定系統。
+除了直播，過去 7 天播過的節目都能回聽（radiko 的タイムフリー），可以從任意時刻、任意一首歌開始。Windows 和 Android 有原生 App，iPhone、iPad 和 Mac 用網頁版，加入主畫面或桌面後和 App 一樣使用。
 
 本專案的實現得益於 [jackyzy823/rajiko](https://github.com/jackyzy823/rajiko) 提供的思路、逆向工程路徑和靈感。沒有那個倉庫，這條原生應用路線將難以走通。
+
+## 功能特性
+
+### 收聽
+
+- 全國電台總表：47 個都道府縣的電台都在，點一下就能聽，不用切換地區
+- 直播和回聽：過去 7 天的節目都能回聽。在播放頁按住進度條往回拖，放手就從那一刻開始播；拖回最右邊就回到直播。藍色是直播，紅色是回聽
+- 倒退 15 秒、快轉 30 秒；回聽時，鎖定畫面和通知欄的播放控制也能拖動進度
+- 播出日誌：列出每檔節目播過的歌，每首歌旁的 ▶ 直接從那首歌開始聽
+- 完整節目表：往前 7 天到之後 6 天，按 radiko 的播出日排列（深夜寫成 24:00、25:00）；手機上一天一頁，寬螢幕是一週視圖
+- 收聽地區地圖：用真實輪廓的日本地圖標出電台能在哪些都道府縣收聽
+
+### 找節目
+
+- 搜尋節目、主持人和電台：輸入簡體、繁體、羅馬字、韓文或英文，都會換成日文寫法再找
+- 大家在回聽：所在地區過去 7 天的熱門回聽
+- 節目詳情：簡介、每週播出時段、下次播出時間和過去一週的播出，一鍵回聽、設提醒或收藏
+- 長按電台卡片：看正在播什麼、收聽、收藏
+
+### 我的
+
+- 收藏電台和節目，可以編輯，刪錯了能復原
+- 開播提醒：開播時、提前 5 分鐘或 15 分鐘提醒，也可以每週提醒
+- 收聽記錄，回聽到一半的節目可以繼續聽
+
+### 其他
+
+- 新版導覽：第一次開啟新版時介紹新功能，用到時再提示一次；在「設定 › 關於」裡可以再看一遍
+- 設定：啟動地區、啟動時自動播放、睡眠計時器、鬧鐘、僅 Wi-Fi 播放和行動數據確認、淺色 / 深色主題、桌面關閉按鈕行為、駕駛模式
+- Windows 系統匣播放控制
+- 有新版本時 App 內會提示下載
+- 介面語言：简体中文、繁體中文、English、日本語、한국어
 
 ## 使用前須知
 
@@ -40,7 +108,7 @@ Radikall 是一款跨平台廣播客戶端，涵蓋 Radiko 官方提供的 47 �
 
 ### Windows
 
-1. 從 GitHub Releases 頁面下載最新的 Windows 安裝程式。
+1. 從 GitHub Releases 頁面下載最新的 Windows 安裝程式（`Radikall-Setup-<版本號>.exe`）。
 2. 先安裝 **VLC 媒體播放器**。
 3. 安裝 VLC 後再啟動 Radikall，因為桌面端播放依賴透過 `vlcj` 呼叫的 `libVLC`。
 
@@ -52,9 +120,9 @@ Radikall 是一款跨平台廣播客戶端，涵蓋 Radiko 官方提供的 47 �
 
 ### Android
 
-1. 從 GitHub Releases 頁面下載最新的已簽署 Android APK。
+1. 從 GitHub Releases 頁面下載最新的 Android APK。
 2. 若 Android 提示，需要允許安裝來自未知來源的應用程式。
-3. 開啟 App，在播放前選擇你的地區。
+3. 已經裝了舊版本的話，直接覆蓋安裝即可，設定會保留。
 
 推薦環境：
 
@@ -64,12 +132,12 @@ Radikall 是一款跨平台廣播客戶端，涵蓋 Radiko 官方提供的 47 �
 ### iOS
 
 1. 用 Safari 開啟 [https://radikall-web.baudmusic.workers.dev](https://radikall-web.baudmusic.workers.dev)。
-2. 儲存到桌面 / 主畫面後即可使用。
+2. 點「分享 › 加入主畫面」，之後從主畫面開啟即可使用。
 
 ### macOS
 
 1. 用 Safari 開啟 [https://radikall-web.baudmusic.workers.dev](https://radikall-web.baudmusic.workers.dev)。
-2. 儲存到桌面後即可使用。
+2. 儲存到桌面或 Dock 後即可使用。
 
 ### 從原始碼建置
 
@@ -88,6 +156,21 @@ Radikall 是一款跨平台廣播客戶端，涵蓋 Radiko 官方提供的 47 �
 .\gradlew.bat :desktopApp:run
 .\gradlew.bat :androidApp:installDebug
 ```
+
+網頁版本地開發：先把倉庫根目錄的 `.dev.vars.example` 複製成 `.dev.vars`，填一串夠長的隨機字元，然後開兩個終端機：
+
+```powershell
+# 終端機 1：Cloudflare Worker（介面和音訊代理）
+cd webApp
+npm install
+npm run dev:cloudflare
+
+# 終端機 2：前端
+cd webApp
+npm run dev
+```
+
+然後開啟 `http://localhost:5173`。
 
 ### Web App 原始碼部署
 
@@ -112,31 +195,41 @@ npm run deploy:cloudflare
 & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" tools\installer\radikall-setup.iss
 ```
 
-Output:
+輸出：
 
-- `desktopApp/build/compose/binaries/main-release/Radikall-Setup-0.1.0.exe`
+- `desktopApp/build/compose/binaries/main-release/Radikall-Setup-<版本號>.exe`
 
 ### Android
+
+1. 把 `keystore.properties.example` 複製成 `keystore.properties`，填上金鑰庫路徑、密碼和別名。這個檔案在 `.gitignore` 裡，不會進倉庫。
+2. 執行：
 
 ```powershell
 .\gradlew.bat :androidApp:assembleRelease
 ```
 
-輸出目錄：
+輸出：
 
-- `androidApp/build/outputs/apk/release/`
+- `androidApp/build/outputs/apk/release/androidApp-release.apk`，同時帶 v1、v2、v3 簽章
 
 注意：
 
+- 沒有 `keystore.properties` 時也能建置，但產出的是未簽署的 `*-unsigned.apk`。
+- 不要用 Android Studio 的「Generate Signed APK」精靈建置正式版：它只簽 v2，有些手機的安裝程式會裝不上。
+- 要覆蓋安裝舊版本，必須用和舊版本同一把金鑰簽署。
+- 命令列建置會清掉精靈輸出的 `androidApp/release/` 資料夾，裡面有要留的 APK 請先移走。
 - 本專案目前建置**一個通用 Android APK**，未啟用 ABI 拆分或解析度拆分。
 
 ## 技術路線
 
-Radikall 採用 Kotlin Multiplatform 架構：
+Radikall 採用 Kotlin Multiplatform 架構，另有一個網頁版：
 
-- `shared/`：共用業務邏輯、Compose UI、主題系統、在地化、設定、電台資料、播放狀態和節目表邏輯
-- `androidApp/`：Android 宿主應用、`Media3 ExoPlayer`、生命週期掛鉤、鬧鐘、返回導航和 APK 打包
+- `shared/`：共用業務邏輯、Compose UI、主題系統、在地化、設定、電台資料、播放狀態、節目表、回聽、搜尋和收藏
+- `androidApp/`：Android 宿主應用、`Media3 ExoPlayer`、系統媒體控制、開播提醒和鬧鐘、返回導航和 APK 打包
 - `desktopApp/`：Compose Desktop 外殼、自訂標題列、系統匣整合、Windows 打包和桌面視窗行為
+- `webApp/`：React + TypeScript 網頁版（PWA），以及 `webApp/worker/` 裡負責 radiko 認證、工作階段和 HLS 代理的 Cloudflare Worker
+- `webProxy/`：可選的 Ktor 本地代理，重用 `shared/` 的邏輯，和 Worker 提供同一套介面
+- `iosApp/`：iOS 原生外殼（尚未發布，iPhone 請用網頁版）
 
 倉庫使用的核心技術：
 
@@ -147,8 +240,10 @@ Radikall 採用 Kotlin Multiplatform 架構：
 - kotlinx.serialization
 - kotlinx.datetime
 - Coil 3
-- Android `Media3 ExoPlayer`
+- Android `Media3 ExoPlayer` + `MediaSession`
 - 桌面端 `vlcj` + 本地 HLS 代理用於播放
+- React 18 + TypeScript + Vite，`hls.js`（Apple 裝置用系統內建的 HLS），`vite-plugin-pwa`
+- Cloudflare Workers（`wrangler`）
 - JVM Preferences / Android 持久化設定
 - 本地應用側多語言系統，支援簡體中文、繁體中文、英語、日語和韓語
 
@@ -168,26 +263,19 @@ Radikall 採用 Kotlin Multiplatform 架構：
 
 這三種顏色都代表著「日本與世界的交流」，我在 App 中使用這三種顏色，目的就是傳達一件簡單的事：廣播跨越海洋，比人更容易。
 
-## 功能特性
-
-- Windows + Android 雙平台應用
-- 原生電台瀏覽介面
-- 響應式正在播放頁面
-- 附當前節目自動聚焦的每週節目表
-- 桌面系統匣播放控制
-- 設定頁面（啟動地區、自動播放、睡眠計時器、鬧鐘、Wi-Fi 規則、主題模式、桌面關閉行為）
-- 駕駛模式
-- 本地多語言介面
-
 ## 專案結構
 
 ```text
 radiko-app/
-|-- androidApp/
-|-- desktopApp/
-|-- shared/
-|-- tools/
-|-- .github/assets/
+|-- androidApp/        Android 應用
+|-- desktopApp/        Windows 桌面應用
+|-- shared/            共用的邏輯和 Compose 介面
+|-- webApp/            網頁版（PWA）和 Cloudflare Worker
+|-- webProxy/          可選的 Ktor 本地代理
+|-- iosApp/            iOS 原生外殼（尚未發布）
+|-- tools/             安裝程式腳本，地圖、搜尋詞庫等資料產生腳本
+|-- docs/              發布說明和技術文件
+|-- .github/assets/    Logo 和截圖
 `-- README.md
 ```
 
@@ -196,6 +284,8 @@ radiko-app/
 特別感謝：
 
 - [jackyzy823/rajiko](https://github.com/jackyzy823/rajiko)
+- [Natural Earth](https://www.naturalearthdata.com/)：收聽地區地圖的資料來源（公有領域）
+- [OpenCC](https://github.com/BYVoid/OpenCC)：搜尋時的簡繁、日文漢字轉換表
 - Codex
 - Claude Code
 

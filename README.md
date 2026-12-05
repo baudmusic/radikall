@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  A Windows + Android radio client for Japanese stations — listen to every Radiko station from anywhere in the world.
+  A Japanese radio client for Windows, Android and the web (iPhone / Mac). Listen to every Radiko station from anywhere in the world, and replay anything from the past 7 days.
 </p>
 
 <p align="center">
@@ -22,17 +22,85 @@ I built this app primarily so I could listen to Tatsuro Yamashita's Rakuten Card
 
 Also: Claude, you really are stingy with those usage limits.
 
-### 2026.11.15 Update
+### 2026.12.05 Update (1.0.2)
+
+Replay is finally here. Missed Sunday Songbook on Sunday afternoon? You have a whole week to catch up, and you can jump straight to the song you want. Search, saves and start-of-broadcast reminders came along too, and the first time you open the new version, a short tour shows you where everything is.
+
+### 2026.11.15 Update (1.0.1)
 
 It's only 1.0.0 to 1.0.1 on paper, but this is a genuinely huge update. From the UI all the way down to low-level networking bugs, we gave almost everything a fresh coat of paint. No, scratch that: we tore it down to the studs and rebuilt it. Winter is here. Have you figured out how you're spending Christmas and New Year's yet?
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src=".github/assets/screenshots/en/home.webp" width="260" alt="Home" /><br /><sub>Home: stations nationwide, with what's on now</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/en/player.webp" width="260" alt="Player" /><br /><sub>Player: blue means live</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/en/replay.webp" width="260" alt="Replay" /><br /><sub>Replay: a red stage and a draggable progress bar</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src=".github/assets/screenshots/en/log.webp" width="260" alt="On-air log" /><br /><sub>On-air log: start from any song</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/en/schedule.webp" width="260" alt="Full schedule" /><br /><sub>Full schedule</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/en/search.webp" width="260" alt="Search" /><br /><sub>Search: “sunday songbook” finds サンデー・ソングブック</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src=".github/assets/screenshots/en/detail.webp" width="260" alt="Program details" /><br /><sub>Program details: replay, weekly reminder, save</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/en/library.webp" width="260" alt="Library" /><br /><sub>Library: saves, reminders and history</sub></td>
+    <td align="center"><img src=".github/assets/screenshots/en/welcome.webp" width="260" alt="What's new tour" /><br /><sub>What's new tour</sub></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src=".github/assets/screenshots/en/desktop-player.webp" width="880" alt="Player on a wide screen" /><br />
+  <sub>Player on a wide screen: the program, the on-air log and the coverage map</sub>
+</p>
+
+<p align="center">
+  <img src=".github/assets/screenshots/en/desktop-dark.webp" width="880" alt="Home on a wide screen, dark mode" /><br />
+  <sub>Home on a wide screen (dark mode)</sub>
+</p>
+
+Screenshots are from the web app; the Windows and Android apps look almost the same.
+
 ## Overview
 
-Radikall is a cross-platform radio client covering all Japanese stations across Radiko's official 47 prefectures, with full station browsing and playback support — listen from anywhere in the world with a network connection.
+Radikall is a cross-platform radio client covering all Japanese stations across Radiko's official 47 prefectures, with no region lock or IP lock. Listen from anywhere in the world with a network connection.
 
-It features smooth station browsing, now-playing details, weekly schedules, tray playback controls on Windows, and a multi-language settings system across Windows and Android.
+Besides live radio, anything aired in the past 7 days can be replayed (radiko's タイムフリー / time-free), starting from any moment or any song. Windows and Android have native apps; on iPhone, iPad and Mac, use the web app and add it to the Home Screen or Dock to use it like an app.
 
 This project was made possible in part by the ideas, reverse-engineering path, and inspiration from [jackyzy823/rajiko](https://github.com/jackyzy823/rajiko). Without that repository, this native app route would have been much harder to reach.
+
+## Features
+
+### Listening
+
+- Every station nationwide: all 47 prefectures in one list, one tap to play, no area switching
+- Live and replay: anything from the past 7 days can be replayed. On the player, hold the progress bar and drag back; let go to listen from that moment, or drag all the way right to return to live. Blue is live, red is replay
+- Back 15 s and forward 30 s; during replay, the lock screen and notification controls can seek too
+- On-air log: the songs each program played, each with a ▶ that starts playback from that song
+- Full schedule: from 7 days back to 6 days ahead, laid out by radiko's broadcast day (late night shows as 24:00, 25:00); one day per page on phones, a week view on wide screens
+- Coverage map: a real outline map of Japan showing the prefectures where the station can be heard
+
+### Finding programs
+
+- Search programs, hosts and stations: type Chinese, romaji, Korean or English and it is turned into Japanese before searching
+- Popular replays: what people in your area replayed over the past 7 days
+- Program details: description, weekly time slot, next airing and the past week's airings, with one tap to replay, set a reminder or save
+- Long-press a station card to see what's on, listen or save it
+
+### Library
+
+- Saved stations and programs, with an edit mode and undo
+- Start-of-broadcast reminders: at the start, or 5 or 15 minutes before, once or weekly
+- Listening history, and "continue listening" for replays you didn't finish
+
+### More
+
+- What's new tour: the first launch of a new version introduces the new features, and a short tip appears the first time you need one. See it again in Settings › About
+- Settings: startup area, autoplay on launch, sleep timer, alarm, Wi-Fi-only playback and mobile-data confirmation, light / dark theme, desktop close-button behavior, and driving mode
+- Tray playback controls on Windows
+- In-app notice when a new version is available
+- Five UI languages: 简体中文, 繁體中文, English, 日本語 and 한국어
 
 ## Before You Use It
 
@@ -40,9 +108,9 @@ If you just want to use the app instead of building it from source, read this se
 
 ### Windows
 
-1. Download the latest Windows installer from your GitHub Releases page.
+1. Download the latest Windows installer (`Radikall-Setup-<version>.exe`) from the GitHub Releases page.
 2. Install **VLC media player** first.
-3. Launch Radikall after VLC is installed, because desktop playback currently depends on `libVLC` through `vlcj`.
+3. Launch Radikall after VLC is installed, because desktop playback depends on `libVLC` through `vlcj`.
 
 Recommended environment:
 
@@ -52,9 +120,9 @@ Recommended environment:
 
 ### Android
 
-1. Download the latest **signed** Android APK from your GitHub Releases page.
+1. Download the latest Android APK from the GitHub Releases page.
 2. On the phone, allow installation from unknown sources if Android asks.
-3. Open the app and choose your area before playback.
+3. If an older version is installed, just install over it; your settings are kept.
 
 Recommended environment:
 
@@ -64,12 +132,12 @@ Recommended environment:
 ### iOS
 
 1. Open [https://radikall-web.baudmusic.workers.dev](https://radikall-web.baudmusic.workers.dev) in Safari.
-2. Save it to the Home Screen / desktop, then launch it from there.
+2. Tap Share › Add to Home Screen, then launch it from the Home Screen.
 
 ### macOS
 
 1. Open [https://radikall-web.baudmusic.workers.dev](https://radikall-web.baudmusic.workers.dev) in Safari.
-2. Save it to the desktop, then launch it from there.
+2. Save it to the desktop or the Dock, then launch it from there.
 
 ### Build From Source
 
@@ -88,6 +156,21 @@ Then run:
 .\gradlew.bat :desktopApp:run
 .\gradlew.bat :androidApp:installDebug
 ```
+
+To work on the web app locally, copy `.dev.vars.example` in the repository root to `.dev.vars` and fill in a long random string, then use two terminals:
+
+```powershell
+# Terminal 1: the Cloudflare Worker (API and audio proxy)
+cd webApp
+npm install
+npm run dev:cloudflare
+
+# Terminal 2: the front end
+cd webApp
+npm run dev
+```
+
+Then open `http://localhost:5173`.
 
 ### Web App Source Deployment
 
@@ -114,9 +197,12 @@ npm run deploy:cloudflare
 
 Output:
 
-- `desktopApp/build/compose/binaries/main-release/Radikall-Setup-0.1.0.exe`
+- `desktopApp/build/compose/binaries/main-release/Radikall-Setup-<version>.exe`
 
 ### Android
+
+1. Copy `keystore.properties.example` to `keystore.properties` and fill in the keystore path, passwords and alias. The file is in `.gitignore` and never gets committed.
+2. Run:
 
 ```powershell
 .\gradlew.bat :androidApp:assembleRelease
@@ -124,20 +210,26 @@ Output:
 
 Output:
 
-- `androidApp/build/outputs/apk/release/`
+- `androidApp/build/outputs/apk/release/androidApp-release.apk`, signed with v1, v2 and v3 signatures
 
-Note:
+Notes:
 
-- This project currently builds **one universal Android APK**.
-- It does **not** enable ABI splits or density splits, so you do not get many APKs.
+- Without `keystore.properties` the build still works, but produces an unsigned `*-unsigned.apk`.
+- Don't use Android Studio's "Generate Signed APK" wizard for releases: it signs v2 only, and some phones' installers then refuse the APK.
+- To install over an older version, the APK must be signed with the same key as that version.
+- A command-line release build clears the wizard's `androidApp/release/` folder, so move out any APK you want to keep first.
+- This project builds **one universal Android APK**; ABI and density splits are not enabled.
 
 ## Technical Route
 
-Radikall is built with a Kotlin Multiplatform architecture:
+Radikall is built with a Kotlin Multiplatform architecture, plus a web app:
 
-- `shared/`: shared business logic, Compose UI, theme system, localization, settings, station data, playback state, and schedule logic
-- `androidApp/`: Android host app, `Media3 ExoPlayer`, lifecycle hooks, alarms, back navigation, and APK packaging
+- `shared/`: shared business logic, Compose UI, theme system, localization, settings, station data, playback state, schedules, replay, search and the library
+- `androidApp/`: Android host app, `Media3 ExoPlayer`, system media controls, reminders and alarms, back navigation, and APK packaging
 - `desktopApp/`: Compose Desktop shell, custom title bar, tray integration, Windows packaging, and desktop window behavior
+- `webApp/`: the React + TypeScript web app (PWA), and in `webApp/worker/` the Cloudflare Worker that handles radiko auth, sessions and the HLS proxy
+- `webProxy/`: an optional local Ktor proxy that reuses `shared/` and serves the same API as the Worker
+- `iosApp/`: a native iOS shell (not released; use the web app on iPhone)
 
 Core technologies used in the repository:
 
@@ -148,8 +240,10 @@ Core technologies used in the repository:
 - kotlinx.serialization
 - kotlinx.datetime
 - Coil 3
-- Android `Media3 ExoPlayer`
+- Android `Media3 ExoPlayer` + `MediaSession`
 - Desktop `vlcj` + local HLS proxy for playback
+- React 18 + TypeScript + Vite, `hls.js` (Apple devices use the system's own HLS), `vite-plugin-pwa`
+- Cloudflare Workers (`wrangler`)
 - JVM Preferences / Android persistent settings
 - Local app-side multilingual system for Simplified Chinese, Traditional Chinese, English, Japanese, and Korean
 
@@ -169,26 +263,19 @@ The palette is deliberate, not accidental.
 
 All three colors represent Japan's exchange with the wider world. I chose them for this app to say one simple thing: radio crosses the ocean more easily than people do.
 
-## Features
-
-- Windows + Android dual-platform app
-- Native station browsing UI
-- Responsive now-playing page
-- Weekly schedule with current-program auto-focus
-- Desktop tray playback controls
-- Settings page with startup area, autoplay, sleep timer, alarm, Wi-Fi rules, theme mode, and desktop close behavior
-- Driving mode
-- Local multi-language UI
-
 ## Project Structure
 
 ```text
 radiko-app/
-|-- androidApp/
-|-- desktopApp/
-|-- shared/
-|-- tools/
-|-- .github/assets/
+|-- androidApp/        Android app
+|-- desktopApp/        Windows desktop app
+|-- shared/            shared logic and Compose UI
+|-- webApp/            web app (PWA) and Cloudflare Worker
+|-- webProxy/          optional local Ktor proxy
+|-- iosApp/            native iOS shell (not released)
+|-- tools/             installer script and data generators (map, search lexicon, ...)
+|-- docs/              release notes and technical notes
+|-- .github/assets/    logo and screenshots
 `-- README.md
 ```
 
@@ -197,6 +284,8 @@ radiko-app/
 Special thanks to:
 
 - [jackyzy823/rajiko](https://github.com/jackyzy823/rajiko)
+- [Natural Earth](https://www.naturalearthdata.com/): data for the coverage map (public domain)
+- [OpenCC](https://github.com/BYVoid/OpenCC): conversion tables for Chinese and Japanese kanji in search
 - Codex
 - Claude Code
 
