@@ -158,7 +158,8 @@ fun NowPlayingSheet(
                 .forEach { onRequestProgramSongs(it.program) }
         }
         val todayKey = broadcastDayKey(now)
-        val todayCount = sortedWeekly.count { it.dayKey == todayKey }
+        // 每档节目算播出日要换算两次东京时间：节目表或日期变了才重算，不在每次重组时算一遍。
+        val todayCount = remember(sortedWeekly, todayKey) { sortedWeekly.count { it.dayKey == todayKey } }
         val subtitle = if (replay) strings.replayLabel else stationSubtitle(station, playerState.currentAreaId, playerState.playbackAreaId)
 
         val start = program?.startAt?.let(::parseTokyoCompactTimestamp)

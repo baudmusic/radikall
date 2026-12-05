@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.minutes
 
 enum class OnAirHistoryMode {
     CURRENT_PROGRAM,
@@ -69,6 +71,9 @@ class NowPlayingViewModel(
 
     /** 用户手动选的播出日；null 表示跟着「今天」走。换台时清掉。 */
     private var pinnedDayKey: String? = null
+
+    /** 上一次取到周节目表的台和时刻：5 分钟内重新打开同一个台的播放页，不重新下载、解析。 */
+    private var scheduleFetched: Pair<String, kotlinx.datetime.Instant>? = null
 
     fun show(stationId: String) {
         val stationChanged = _state.value.stationId != stationId
@@ -179,24 +184,39 @@ class NowPlayingViewModel(
     private fun startScheduleRefresh(stationId: String) {
         scheduleRefreshJob?.cancel()
         scheduleRefreshJob = scope.launch {
+            // 刚取过（同一个台、不到 5 分钟、手上有数据）：先用手上的，等满 5 分钟再刷新。
+            // 每次打开播放页都重新下载 1MB 的节目表，打开后马上往下拉就会撞上解析和重组。
+            val fetched = scheduleFetched
+            if (fetched != null && fetched.first == stationId && _state.value.weeklyPrograms.isNotEmpty()) {
+                val age = clock.now() - fetched.second
+                if (age < SCHEDULE_REFRESH) {
+                    _state.update { if (it.stationId == stationId) it.copy(isLoadingSchedule = false) else it }
+                    delay(SCHEDULE_REFRESH - age)
+                }
+            }
             while (isActive) {
                 // 周节目表本来就是往前 7 个播出日到之后几天，正好是能回听的范围加上预告，不再过滤。
                 val weeklyPrograms = programRepository.fetchWeeklyPrograms(stationId)
+                // 按播出日分组也放到后台线程（几百档节目，每档要换算两次东京时间）。
+                val days = withContext(Dispatchers.Default) { weeklyPrograms.groupByBroadcastDay() }
+                scheduleFetched = stationId to clock.now()
                 _state.update { current ->
                     if (current.stationId != stationId) {
                         current
                     } else {
-                        current.withSchedule(weeklyPrograms).copy(isLoadingSchedule = false)
+                        current.withSchedule(weeklyPrograms, days).copy(isLoadingSchedule = false)
                     }
                 }
-                delay(300_000L)
+                delay(SCHEDULE_REFRESH)
             }
         }
     }
 
     /** 按播出日分组，选中用户选的那天；没选过（或那天已经不在数据里）就选今天。 */
-    private fun NowPlayingState.withSchedule(weeklyPrograms: List<ProgramEntry>): NowPlayingState {
-        val days = weeklyPrograms.groupByBroadcastDay()
+    private fun NowPlayingState.withSchedule(
+        weeklyPrograms: List<ProgramEntry>,
+        days: List<com.radiko.program.BroadcastDayPrograms> = weeklyPrograms.groupByBroadcastDay(),
+    ): NowPlayingState {
         val dayKeys = days.map { it.dayKey }
         val today = broadcastDayKey(clock.now())
         val selected = pinnedDayKey?.takeIf { it in dayKeys }
@@ -208,5 +228,9 @@ class NowPlayingViewModel(
             selectedDayKey = selected,
             todayPrograms = days.firstOrNull { it.dayKey == selected }?.programs.orEmpty(),
         )
+    }
+
+    private companion object {
+        val SCHEDULE_REFRESH = 5.minutes
     }
 }
