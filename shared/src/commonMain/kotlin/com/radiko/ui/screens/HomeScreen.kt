@@ -109,6 +109,14 @@ import kotlinx.datetime.Clock
 import org.jetbrains.compose.resources.painterResource
 import radiko_app.shared.generated.resources.Res
 import radiko_app.shared.generated.resources.logo1
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import com.radiko.tour.TipId
 
 @Composable
 fun HomeScreen(
@@ -142,6 +150,10 @@ fun HomeScreen(
     var stationMenu by remember { mutableStateOf<StationMenuTarget?>(null) }
     var mineEditing by remember { mutableStateOf(false) }
     var undo by remember { mutableStateOf<UndoOffer?>(null) }
+    // 第七轮：新版导览（欢迎页 + 第一次走到那里才出现的小纸条，canvas「第七轮」）。
+    val tour = remember { RadikoAppGraph.tourController }
+    val tourRepository = remember { RadikoAppGraph.tourRepository }
+    val tourState by tourRepository.state.collectAsState()
     SideEffect {
         HomeBackNavigation.register(
             enabled = reminderDraft != null || stationMenu != null || detailTarget != null || mineEditing || tab != MainTab.Radio,
@@ -216,7 +228,12 @@ fun HomeScreen(
             val typing = Clock.System.now().toEpochMilliseconds() >= ignoreQueryUntil[0]
             if (typing && (isWideLayout || tab == MainTab.Search)) searchViewModel.onQueryChange(query, playerState.currentAreaId)
         },
-        onSubmit = { query -> if (query.isNotBlank()) searchViewModel.submit(query, playerState.currentAreaId) },
+        onSubmit = { query ->
+            if (query.isNotBlank()) {
+                tourRepository.dismissSearchHint()
+                searchViewModel.submit(query, playerState.currentAreaId)
+            }
+        },
         onSearchOriginal = { searchViewModel.searchOriginalOnly(playerState.currentAreaId) },
         onFilter = searchViewModel::setFilter,
         onRemoveRecent = libraryRepository::removeRecentSearch,
@@ -243,6 +260,7 @@ fun HomeScreen(
         },
         onStationMenu = { station, bounds ->
             leaveSearchField()
+            tour.done(TipId.MineHold)
             stationMenu = StationMenuTarget(station, bounds, withArt = false)
         },
     )
@@ -288,7 +306,10 @@ fun HomeScreen(
             val index = libraryRepository.removeFavoriteProgram(program)
             if (index >= 0) offerUndo(strings.removedFavorite(program.title)) { libraryRepository.restoreFavoriteProgram(program, index) }
         },
-        onStationMenu = { station, bounds, withArt -> stationMenu = StationMenuTarget(station, bounds, withArt) },
+        onStationMenu = { station, bounds, withArt ->
+            tour.done(TipId.MineHold)
+            stationMenu = StationMenuTarget(station, bounds, withArt)
+        },
         onToggleEdit = { mineEditing = !mineEditing },
     )
     val detailActions = DetailActions(
@@ -398,7 +419,25 @@ fun HomeScreen(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        BoxWithConstraints(modifier = Modifier.fillMaxSize().then(if (touchMotion) Modifier.background(behindColor) else Modifier)) {
+        var rootOffset by remember { mutableStateOf(Offset.Zero) }
+        CompositionLocalProvider(LocalTour provides tour) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (touchMotion) Modifier.background(behindColor) else Modifier)
+                .onGloballyPositioned { rootOffset = it.positionInWindow() }
+                // 小纸条出来以后，按在它外面任何地方（包括真的去做那个动作）都收起；只看不拦，下面照样收到这一下。
+                .pointerInput(tour) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.type == PointerEventType.Press) {
+                                event.changes.firstOrNull()?.let { tour.onPress(it.position + rootOffset) }
+                            }
+                        }
+                    }
+                },
+        ) {
             // 横卡的栏数跟着宽度走（canvas「主页 · 横卡」）：≥1400 三栏，980–1399 两栏，手机一栏；驾驶模式卡片更大。
             val wide = maxWidth >= WideLayoutBreakpoint
             SideEffect { isWideLayout = wide }
@@ -412,7 +451,19 @@ fun HomeScreen(
             var searchOpen by remember { mutableStateOf(false) }
             val showMobileSearch = !wide && !drivingModeEnabled && (searchOpen || stationState.searchQuery.isNotEmpty())
             val recede = touchMotion && !wide
-            val menuBlur by animateDpAsState(if (stationMenu != null) 8.dp else 0.dp, tween(200, easing = RadikoMotion.Ease), label = "menu_blur")
+            val welcomeCard = wide && !tourState.welcomeSeen
+            val menuBlur by animateDpAsState(
+                when {
+                    welcomeCard -> 10.dp
+                    stationMenu != null -> 8.dp
+                    else -> 0.dp
+                },
+                tween(200, easing = RadikoMotion.Ease),
+                label = "menu_blur",
+            )
+            // 主页那一层是不是用户正在看的（小纸条只挂在正在看的那一页上）。
+            val homeInFront = !nowPlayingState.isVisible && detailTarget == null && stationMenu == null && reminderDraft == null && !mineEditing
+            TourScope(active = homeInFront) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -495,6 +546,19 @@ fun HomeScreen(
                         favoriteStationIds = favoriteStationIds,
                         actions = searchActions,
                         modifier = if (wide) Modifier else Modifier.statusBarsPadding(),
+                        hint = if (tourState.welcomeSeen && !tourState.searchHintSeen) {
+                            {
+                                SearchHint(
+                                    onTry = { query ->
+                                        searchActions.onQueryChange(query)
+                                        searchActions.onSubmit(query)
+                                    },
+                                    onClose = tourRepository::dismissSearchHint,
+                                )
+                            }
+                        } else {
+                            null
+                        },
                     )
                     MainTab.Mine -> MineScreen(
                         library = library,
@@ -624,6 +688,7 @@ fun HomeScreen(
                     RadikoTabBar(current = tab, onSelect = { selectTab(it) })
                 }
             }
+            }
 
             // 回听入口的操作（REPLAY_UI_ENABLED 关着时界面上一律置灰，传了也不会用）。
             val replayActions = remember(playerViewModel, nowPlayingViewModel) {
@@ -672,6 +737,7 @@ fun HomeScreen(
                 },
             )
 
+            TourScope(active = nowPlayingState.isVisible && !nowPlayingState.isScheduleVisible && detailTarget == null && reminderDraft == null) {
             NowPlayingSheet(
                 isVisible = nowPlayingState.isVisible,
                 playerState = playerState,
@@ -692,7 +758,10 @@ fun HomeScreen(
                 onRequestProgramSongs = nowPlayingViewModel::loadProgramSongs,
                 dragState = sheetDrag,
                 scrollToTopRequest = playerScrollToTop.intValue,
+                dipPending = tourState.welcomeSeen && !tourState.dipSeen,
+                onDipShown = tourRepository::markDip,
             )
+            }
 
             // 完整节目表叠在播放页上面，从右边滑进来；返回时回到播放页。
             AnimatedVisibility(
@@ -823,6 +892,10 @@ fun HomeScreen(
                     onOpenReleasePage = appUpdateChecker::openReleasePage,
                 )
             }
+
+            // 新版导览画在最上面：欢迎页，或者正在显示的那张小纸条。
+            TourHost(wide = wide, touch = touchMotion)
+        }
         }
     }
 }

@@ -222,6 +222,10 @@ fun SettingsScreen(
                                 onClearCache = {
                                     cacheClearMessage = strings.cacheClearMessage(PlatformRuntimeInfo.clearCaches())
                                 },
+                                onShowTourAgain = {
+                                    RadikoAppGraph.tourController.restart()
+                                    onBack()
+                                },
                             )
                         }
                     }
@@ -286,6 +290,8 @@ private fun SettingsSectionBlock(
     alarmStationOptions: List<DropdownOption<String>>,
     onSetSleepTimer: (Int?) -> Unit,
     onClearCache: () -> Unit,
+    /** 关于里的「再看一遍新版导览」：导览从头来，回到主页。 */
+    onShowTourAgain: () -> Unit,
 ) {
     val settingsRepository = remember { RadikoAppGraph.settingsRepository }
     val palette = radikoPalette()
@@ -545,6 +551,16 @@ private fun SettingsSectionBlock(
                                 text = strings.aboutBody(PlatformRuntimeInfo.versionName),
                                 style = playerTextStyle(13),
                                 color = palette.ink2,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = strings.tourShowAgain,
+                                style = playerTextStyle(14, FontWeight.Medium),
+                                color = palette.info,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(role = Role.Button, onClick = onShowTourAgain)
+                                    .padding(horizontal = 4.dp, vertical = 8.dp),
                             )
                         }
                     },

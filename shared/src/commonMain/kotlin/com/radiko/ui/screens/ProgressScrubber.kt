@@ -41,7 +41,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.IntOffset
 import com.radiko.i18n.appStrings
+import com.radiko.tour.TipId
 import kotlin.math.roundToInt
 
 /**
@@ -66,6 +70,9 @@ internal fun ProgressScrubber(
     describe: ((Float) -> ScrubBubble)? = null,
 ) {
     val strings = appStrings()
+    // 新版导览：小纸条讲进度条时演示往回拖；用户真的按下去拖了，这一条就不用再教。
+    val tour = LocalTour.current
+    val currentTour by rememberUpdatedState(tour)
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     val currentOnSeek by rememberUpdatedState(onSeek)
     val currentAvailable by rememberUpdatedState(available.coerceIn(0f, 1f))
@@ -113,6 +120,7 @@ internal fun ProgressScrubber(
                         Modifier.pointerInput(Unit) {
                             awaitEachGesture {
                                 val down = awaitFirstDown()
+                                currentTour?.done(TipId.Scrub)
                                 fun fractionAt(x: Float) = (x / size.width).coerceIn(0f, currentAvailable)
                                 dragFraction = fractionAt(down.position.x)
                                 down.consume()
@@ -173,6 +181,19 @@ internal fun ProgressScrubber(
                     }
                 },
         )
+            // 小纸条挂在圆点上（只是一个看不见的 16dp 方块，跟着圆点走）。
+            if (seekable && trackWidth > 0) {
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset((trackWidth * shown).roundToInt() - 8.dp.roundToPx(), 7.dp.roundToPx()) }
+                        .size(16.dp)
+                        .tourAnchor(TipId.Scrub),
+                )
+            }
+            val demoTo = (progress - 0.2f).coerceIn(minOf(0.04f, progress), available.coerceIn(0f, 1f))
+            if (tour?.active == TipId.Scrub && seekable && dragFraction == null && trackWidth > 0 && progress - demoTo > 0.03f) {
+                ScrubDemo(from = progress, to = demoTo, trackWidth = trackWidth, bubble = describe?.invoke(demoTo), colors = colors, touch = touchMotion)
+            }
             val fraction = dragFraction
             if (fraction != null && describe != null) {
                 ScrubBubbleView(bubble = describe(fraction), fraction = fraction, trackWidth = trackWidth, colors = colors)

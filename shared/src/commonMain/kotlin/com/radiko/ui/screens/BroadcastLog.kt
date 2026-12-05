@@ -65,6 +65,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.radiko.i18n.appStrings
+import com.radiko.tour.TipId
 import com.radiko.program.ProgramStatus
 import com.radiko.program.tokyoCompactTimestamp
 import com.radiko.station.OnAirSong
@@ -325,6 +326,7 @@ private fun ProgramLine(
     columns: Boolean,
 ) {
     val strings = appStrings()
+    val tour = LocalTour.current
     val palette = radikoPalette()
     val past = entry.status == ProgramStatus.Replayable || entry.status == ProgramStatus.NotReplayable
     val onAir = entry.status == ProgramStatus.OnAir
@@ -432,7 +434,16 @@ private fun ProgramLine(
                 )
                 Box(modifier = Modifier.width(LogCountColumn), contentAlignment = Alignment.CenterEnd) { countButton() }
                 Box(modifier = Modifier.width(32.dp)) {
-                    onPlay?.let { play -> PlayCircle(label = strings.playProgram(program.title), onClick = play) }
+                    onPlay?.let { play ->
+                        PlayCircle(
+                            label = strings.playProgram(program.title),
+                            onClick = {
+                                tour?.done(TipId.Log)
+                                play()
+                            },
+                            modifier = Modifier.tourAnchor(TipId.Log, secondary = true),
+                        )
+                    }
                 }
             }
             return@RailRow
@@ -489,8 +500,11 @@ private fun ProgramLine(
             onPlay?.let { play ->
                 PlayCircle(
                     label = strings.playProgram(program.title),
-                    onClick = play,
-                    modifier = Modifier.offset(y = (-6).dp),
+                    onClick = {
+                        tour?.done(TipId.Log)
+                        play()
+                    },
+                    modifier = Modifier.offset(y = (-6).dp).tourAnchor(TipId.Log, secondary = true),
                 )
             }
         }
@@ -510,6 +524,7 @@ private fun SongLine(
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
+    val tour = LocalTour.current
     val time = calendarClock(song.startCompact)
     RailRow(
         timeWidth = timeWidth,
@@ -549,7 +564,11 @@ private fun SongLine(
                     modifier = Modifier.width(LogPersonColumn),
                 )
                 Spacer(modifier = Modifier.width(LogCountColumn))
-                PlayCircle(label = strings.playFromSong(time), onClick = onPlaySong?.let { play -> { play(program, song) } })
+                PlayCircle(
+                    label = strings.playFromSong(time),
+                    onClick = onPlaySong?.let { play -> { tour?.done(TipId.Log); play(program, song) } },
+                    modifier = Modifier.tourAnchor(TipId.Log, enabled = onPlaySong != null),
+                )
             }
             return@RailRow
         }
@@ -590,7 +609,8 @@ private fun SongLine(
             }
             PlayCircle(
                 label = strings.playFromSong(time),
-                onClick = onPlaySong?.let { play -> { play(program, song) } },
+                onClick = onPlaySong?.let { play -> { tour?.done(TipId.Log); play(program, song) } },
+                modifier = Modifier.tourAnchor(TipId.Log, enabled = onPlaySong != null),
             )
         }
     }
