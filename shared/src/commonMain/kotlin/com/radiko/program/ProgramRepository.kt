@@ -9,6 +9,8 @@ import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDateTime
@@ -21,30 +23,34 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
+/**
+ * radiko 的节目、歌曲接口。下载和解析都在后台线程（[Dispatchers.Default]）上做：一周的节目表有 1MB 上下，
+ * 放在主线程上解析会卡住界面好几百毫秒（打开播放页马上往下拉，手势和收起动画都会卡）。
+ */
 class ProgramRepository(
     private val httpClient: HttpClient,
     private val clock: Clock = Clock.System,
 ) {
-    suspend fun fetchWeeklyPrograms(stationId: String): List<ProgramEntry> {
+    suspend fun fetchWeeklyPrograms(stationId: String): List<ProgramEntry> = withContext(Dispatchers.Default) {
         val xml = httpClient
             .get("https://api.radiko.jp/program/v3/weekly/$stationId.xml")
             .bodyAsText()
-        return parsePrograms(stationId, xml)
+        parsePrograms(stationId, xml)
     }
 
     /**
      * radiko 按地区的 now 接口：一次拿到该地区所有电台的「当前 + 下一档」节目（约 60KB）。
      * 用 api.radiko.jp 而不是 radiko.jp：后者不管请求头都返回 gzip，桌面端的 CIO 引擎不会自动解压。
      */
-    suspend fun fetchAreaNowPrograms(areaId: String): AreaNowPrograms {
+    suspend fun fetchAreaNowPrograms(areaId: String): AreaNowPrograms = withContext(Dispatchers.Default) {
         val xml = httpClient
             .get("https://api.radiko.jp/program/v3/now/$areaId.xml")
             .bodyAsText()
-        return parseAreaNowPrograms(areaId, xml)
+        parseAreaNowPrograms(areaId, xml)
     }
 
-    suspend fun fetchOnAirSongs(stationId: String, size: Int = 20): List<OnAirSong> {
-        return runCatching {
+    suspend fun fetchOnAirSongs(stationId: String, size: Int = 20): List<OnAirSong> = withContext(Dispatchers.Default) {
+        runCatching {
             val json = httpClient
                 .get("https://api.radiko.jp/music/api/v1/noas/$stationId/latest") {
                     parameter("size", size)
@@ -62,8 +68,8 @@ class ProgramRepository(
      * 某段时间里播过的歌（回听时用）。同一个 noas 接口按时间段查询，几天前的节目也有；
      * 只给每首歌的开始时间。失败时返回空列表。
      */
-    suspend fun fetchSongs(stationId: String, from: Instant, to: Instant): List<OnAirSong> {
-        return runCatching {
+    suspend fun fetchSongs(stationId: String, from: Instant, to: Instant): List<OnAirSong> = withContext(Dispatchers.Default) {
+        runCatching {
             val json = httpClient
                 .get("https://api.radiko.jp/music/api/v1/noas/$stationId") {
                     parameter("start_time_gte", tokyoIsoTimestamp(from))
@@ -196,9 +202,15 @@ internal fun parsePrograms(stationId: String, xml: String): List<ProgramEntry> =
         )
     }.toList()
 
+/** `<tag>…</tag>` 里的文字（第一个）。直接找位置，不为每个标签现编译正则（一周几百档节目，每档 8 个标签）。 */
 private fun extractTag(payload: String, tag: String): String? {
-    val regex = Regex("""<$tag>([\s\S]*?)</$tag>""")
-    return regex.find(payload)?.groupValues?.get(1)?.trim()
+    val open = "<$tag>"
+    val start = payload.indexOf(open)
+    if (start < 0) return null
+    val from = start + open.length
+    val end = payload.indexOf("</$tag>", from)
+    if (end < 0) return null
+    return payload.substring(from, end).trim()
 }
 
 /**
