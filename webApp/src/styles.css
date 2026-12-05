@@ -7385,21 +7385,32 @@ button.schedule-row:hover .schedule-play {
 
 .wd-tabs {
   position: absolute;
-  left: 8px;
-  right: 8px;
+  left: 4px;
+  right: 4px;
   bottom: 7px;
   display: flex;
-  justify-content: space-around;
+  gap: 2px;
   font-size: 10px;
   line-height: 13px;
   color: var(--ink-3);
 }
 
+/* 三格平分：英文「Stations / Search / Library」也挤得下，放不下的字收成省略号，不叠在一起。 */
 .wd-tabs span {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.wd-tabs.small {
+  font-size: 8.5px;
+  letter-spacing: -0.01em;
 }
 
 .wd-tabs span::after {

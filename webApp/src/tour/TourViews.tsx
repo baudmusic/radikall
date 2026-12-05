@@ -130,7 +130,8 @@ function LibraryDemo({ copy }: { copy: TourCopy }) {
           </span>
         </span>
       </span>
-      <span className="wd-tabs">
+      {/* 英文这种长标签字再小一号（和 Compose 的 LibraryDemo 同一个规则）。 */}
+      <span className={`wd-tabs ${copy.demoTabs.join("").length > 12 ? "small" : ""}`}>
         <span>{copy.demoTabs[0]}</span>
         <span>{copy.demoTabs[1]}</span>
         <span className="me">{copy.demoTabs[2]}</span>

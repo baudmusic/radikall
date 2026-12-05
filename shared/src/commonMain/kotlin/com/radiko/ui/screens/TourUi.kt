@@ -674,14 +674,23 @@ private fun LibraryDemo() {
             DemoIcon(PlayerIcons.Star, PlayerIcons.StarFilled, star, onColor = palette.accent, filledBackground = false)
             DemoIcon(PlayerIcons.Bell, PlayerIcons.BellFilled, bell, onColor = palette.page, filledBackground = true)
         }
+        // 三格平分：英文「Stations / Search / Library」也挤得下（字再小一号），放不下的收成省略号，不叠在一起。
+        val labels = listOf(strings.tabRadio, strings.tabSearch, strings.tabMine)
+        val labelSize = if (labels.sumOf { it.length } > 12) 8.5.sp else 10.sp
         Row(
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 5.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            listOf(strings.tabRadio, strings.tabSearch, strings.tabMine).forEachIndexed { index, label ->
+            labels.forEachIndexed { index, label ->
                 val mine = index == 2
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.graphicsLayer { alpha = if (mine) me else 1f }) {
-                    Text(label, style = playerTextStyle(10, if (mine) FontWeight.SemiBold else FontWeight.Normal), color = if (mine) palette.ink else palette.ink3, maxLines = 1)
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f).graphicsLayer { alpha = if (mine) me else 1f }) {
+                    Text(
+                        label,
+                        style = playerTextStyle(labelSize, if (mine) FontWeight.SemiBold else FontWeight.Normal),
+                        color = if (mine) palette.ink else palette.ink3,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Box(Modifier.padding(top = 2.dp).size(3.dp).background(if (mine) palette.accent else Color.Transparent, CircleShape))
                 }
             }
