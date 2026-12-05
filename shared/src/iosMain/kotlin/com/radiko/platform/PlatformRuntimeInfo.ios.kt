@@ -14,7 +14,7 @@ actual object PlatformRuntimeInfo {
         get() {
             val shortVersion = NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleShortVersionString") as? String
             val buildVersion = NSBundle.mainBundle.objectForInfoDictionaryKey("CFBundleVersion") as? String
-            return shortVersion ?: buildVersion ?: "1.0.1"
+            return shortVersion ?: buildVersion ?: "1.0.2"
         }
 
     actual fun clearCaches(): Boolean {

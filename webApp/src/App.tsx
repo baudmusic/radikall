@@ -13,6 +13,7 @@ import {
 } from "./nowOnAir";
 import { broadcastClock, broadcastDayKey, parseTokyoCompactTimestamp } from "./broadcastDay";
 import { REPLAY_UI_ENABLED } from "./features";
+import { APP_VERSION } from "./version";
 import { favoriteKey, library, nextStart, nextWeek, reminderId, useLibrary, type FavoriteProgram, type HistoryEntry, type Reminder } from "./library";
 import { libraryCopy } from "./libraryCopy";
 import { useMediaSession } from "./mediaSession";
@@ -2630,7 +2631,7 @@ function settingsCopy(language: LanguageCode) {
       cacheCleared: "Web 缓存已清除。",
       cacheClearFailed: "清除 Web 缓存失败。",
       aboutTitle: "关于 / 开源许可",
-      aboutBody: "版本 Web 预览版",
+      aboutBody: `版本 ${APP_VERSION} · Web 预览版`,
       aboutOpenSourceLabel: "完全开源免费",
       aboutOpenSourceBody: "Radikall 完全开源且永久免费。任何以此应用收费的行为均为欺诈，请认准原仓库。",
       aboutRepoLabel: "原始仓库",
@@ -2662,7 +2663,7 @@ function settingsCopy(language: LanguageCode) {
       cacheCleared: "Web 快取已清除。",
       cacheClearFailed: "清除 Web 快取失敗。",
       aboutTitle: "關於 / 開源授權",
-      aboutBody: "版本 Web 預覽版",
+      aboutBody: `版本 ${APP_VERSION} · Web 預覽版`,
       aboutOpenSourceLabel: "完全開源免費",
       aboutOpenSourceBody: "Radikall 完全開源且永久免費。任何以此應用收費的行為均為欺詐，請認準原倉庫。",
       aboutRepoLabel: "原始倉庫",
@@ -2694,7 +2695,7 @@ function settingsCopy(language: LanguageCode) {
       cacheCleared: "Web cache cleared.",
       cacheClearFailed: "Unable to clear Web cache.",
       aboutTitle: "About / Open-source notices",
-      aboutBody: "Version Web Preview",
+      aboutBody: `Version ${APP_VERSION} · Web Preview`,
       aboutOpenSourceLabel: "Free and Open Source",
       aboutOpenSourceBody: "Radikall is completely free and open source. Any paid version of this app is fraudulent. Always download from the official repository.",
       aboutRepoLabel: "Source Repository",
@@ -2726,7 +2727,7 @@ function settingsCopy(language: LanguageCode) {
       cacheCleared: "Web キャッシュを削除しました。",
       cacheClearFailed: "Web キャッシュを削除できませんでした。",
       aboutTitle: "情報 / オープンソース表記",
-      aboutBody: "バージョン Webプレビュー",
+      aboutBody: `バージョン ${APP_VERSION}・Webプレビュー`,
       aboutOpenSourceLabel: "完全無料・オープンソース",
       aboutOpenSourceBody: "Radikall は完全無料かつオープンソースです。有料で販売されているものはすべて偽物です。必ず公式リポジトリからダウンロードしてください。",
       aboutRepoLabel: "元のリポジトリ",
@@ -2758,7 +2759,7 @@ function settingsCopy(language: LanguageCode) {
       cacheCleared: "Web 캐시를 지웠습니다.",
       cacheClearFailed: "Web 캐시를 지울 수 없습니다.",
       aboutTitle: "정보 / 오픈소스 안내",
-      aboutBody: "버전 Web 프리뷰",
+      aboutBody: `버전 ${APP_VERSION} · Web 프리뷰`,
       aboutOpenSourceLabel: "완전 무료 오픈소스",
       aboutOpenSourceBody: "Radikall은 완전히 무료이며 오픈소스입니다. 유료로 판매되는 버전은 모두 사기입니다. 반드시 공식 저장소에서 다운로드하세요.",
       aboutRepoLabel: "원본 저장소",
