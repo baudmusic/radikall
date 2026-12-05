@@ -20,7 +20,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -29,9 +28,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -62,8 +71,15 @@ object RadikoMotion {
     // 手机端触摸动效（canvas「手机端动效 · 触摸优先」），和 Web 的 --spring-press / --spring-up / --spring-pop 一样。
     /** 手指按下：0.14 秒缩下去。 */
     fun <T> touchPress(): FiniteAnimationSpec<T> = tween(durationMillis = 140, easing = Ease)
-    /** 松手回弹：阻尼 0.55，约 0.52 秒停稳，带一点点回弹。 */
-    fun <T> pressRelease(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.55f, stiffness = 470f)
+    /**
+     * 按下缩放的「停稳」门槛。缩放只差 3%，用 animate*AsState 默认的 0.01，回弹的弹簧走 80ms 就算停了，
+     * 剩下的一截直接跳过去：回弹看不到，最后还顿一下。animateFloatAsState 会用自己的门槛盖掉弹簧里的，
+     * 所以两处都要传。
+     */
+    const val ScaleThreshold = 0.0005f
+
+    /** 松手回弹（缩放比例）：阻尼 0.55，约 0.52 秒停稳，带一点点回弹。 */
+    fun pressRelease(): FiniteAnimationSpec<Float> = spring(dampingRatio = 0.55f, stiffness = 470f, visibilityThreshold = ScaleThreshold)
     /** 迷你播放条弹上来、播放页没拖够时弹回：阻尼 0.75。 */
     fun <T> rise(): FiniteAnimationSpec<T> = spring(dampingRatio = 0.75f, stiffness = 220f)
     /** 选中的台音柱弹出来：阻尼 0.45。 */
@@ -77,9 +93,19 @@ object RadikoMotion {
 internal val touchMotion: Boolean
     get() = !PlatformEnvironment.supportsPointerHover
 
-/** 带细框的东西此刻的样子：细框颜色和缩放比例。 */
-@Immutable
-data class FrameLook(val border: Color, val scale: Float)
+/**
+ * 带细框的东西此刻的样子：细框颜色和缩放比例。两个值都是读的时候才取动画的当前值：
+ * 用 [scaled]（在 graphicsLayer 里读）和 [frameBorder]（在绘制时读），按下、松手的动画每一帧只改图层、重画细框，
+ * 不让整张卡片跟着重组（以前在组合时读，手机上按一下卡片，动画的每一帧都要把整张卡片重组一遍）。
+ */
+@Stable
+class FrameLook internal constructor(
+    private val borderState: State<Color>,
+    private val scaleState: State<Float>,
+) {
+    val border: Color get() = borderState.value
+    val scale: Float get() = scaleState.value
+}
 
 /**
  * 带细框的东西（卡片、地区按钮、▶、主题小图……）共用的交互：
@@ -100,7 +126,7 @@ fun animatedFrame(
     val hovered by interactionSource.collectIsHoveredAsState()
     val touch = !PlatformEnvironment.supportsPointerHover
     val pressed by if (touch) interactionSource.collectIsPressedForMotion() else interactionSource.collectIsPressedAsState()
-    val border by animateColorAsState(
+    val border = animateColorAsState(
         targetValue = when {
             selectedColor != null -> selectedColor
             pressed && touch -> palette.ink.copy(alpha = 0.42f)
@@ -110,7 +136,7 @@ fun animatedFrame(
         animationSpec = RadikoMotion.color(),
         label = "frame_border",
     )
-    val scale by animateFloatAsState(
+    val scale = animateFloatAsState(
         targetValue = when {
             pressed -> if (touch) minOf(pressScale, 0.97f) else pressScale
             hovered -> hoverScale
@@ -121,14 +147,72 @@ fun animatedFrame(
             pressed -> RadikoMotion.press()
             else -> RadikoMotion.scale()
         },
+        visibilityThreshold = RadikoMotion.ScaleThreshold,
         label = "frame_scale",
     )
-    return FrameLook(border = border, scale = scale)
+    return remember(border, scale) { FrameLook(border, scale) }
+}
+
+/** 按 [frame] 此刻的比例缩放。在 graphicsLayer 里读，动画时不重组。 */
+fun Modifier.scaled(frame: FrameLook): Modifier = graphicsLayer {
+    val value = frame.scale
+    scaleX = value
+    scaleY = value
+}
+
+/** 按 [scale]（[animatedPressScale] 的结果）此刻的比例缩放。在 graphicsLayer 里读，动画时不重组。 */
+fun Modifier.scaled(scale: State<Float>): Modifier = graphicsLayer {
+    val value = scale.value
+    scaleX = value
+    scaleY = value
+}
+
+/**
+ * [frame] 的细框，宽 [width]。和 [androidx.compose.foundation.border] 画得一样（整条线在边界里面、画在内容上面），
+ * 只是颜色在绘制时才读：颜色动画每一帧只重画，不重组。
+ */
+fun Modifier.frameBorder(width: Dp, frame: FrameLook, shape: Shape): Modifier = drawWithCache {
+    val strokeWidth = width.toPx()
+    val half = strokeWidth / 2f
+    val stroke = Stroke(strokeWidth)
+    when (val outline = shape.createOutline(size, layoutDirection, this)) {
+        is Outline.Rounded -> {
+            val box = outline.roundRect
+            fun CornerRadius.inset() = CornerRadius((x - half).coerceAtLeast(0f), (y - half).coerceAtLeast(0f))
+            val path = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        left = box.left + half,
+                        top = box.top + half,
+                        right = box.right - half,
+                        bottom = box.bottom - half,
+                        topLeftCornerRadius = box.topLeftCornerRadius.inset(),
+                        topRightCornerRadius = box.topRightCornerRadius.inset(),
+                        bottomRightCornerRadius = box.bottomRightCornerRadius.inset(),
+                        bottomLeftCornerRadius = box.bottomLeftCornerRadius.inset(),
+                    ),
+                )
+            }
+            onDrawWithContent {
+                drawContent()
+                drawPath(path, frame.border, style = stroke)
+            }
+        }
+        is Outline.Rectangle -> onDrawWithContent {
+            drawContent()
+            drawRect(frame.border, topLeft = Offset(half, half), size = Size(size.width - strokeWidth, size.height - strokeWidth), style = stroke)
+        }
+        is Outline.Generic -> onDrawWithContent {
+            drawContent()
+            drawOutline(outline, frame.border, style = stroke)
+        }
+    }
 }
 
 /**
  * 不带细框的按钮（播放键、前进后退、翻页箭头）：悬停放大到 [hoverScale]，按下缩到 [pressScale]。
  * 手机上（canvas「手机端动效」第 6 条）：按下缩到 88%，松手用弹簧弹回。
+ * 返回动画的 State，交给 [scaled] 在 graphicsLayer 里读（动画时不重组）。
  */
 @Composable
 fun animatedPressScale(
@@ -136,11 +220,11 @@ fun animatedPressScale(
     hoverScale: Float,
     pressScale: Float,
     enabled: Boolean = true,
-): Float {
+): State<Float> {
     val hovered by interactionSource.collectIsHoveredAsState()
     val touch = touchMotion
     val pressed by if (touch) interactionSource.collectIsPressedForMotion() else interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    return animateFloatAsState(
         targetValue = when {
             // 按下以后按钮马上变成「加载中」（不可点）也要把这一下弹跳放完；不可用的按钮本来就按不下去。
             pressed -> if (touch) 0.88f else pressScale
@@ -153,9 +237,9 @@ fun animatedPressScale(
             pressed -> RadikoMotion.press()
             else -> RadikoMotion.scale()
         },
+        visibilityThreshold = RadikoMotion.ScaleThreshold,
         label = "press_scale",
     )
-    return scale
 }
 
 /** 不带细框的文字链接（「展开全文」「N 首歌」「完整节目表 ›」）：悬停 0.24 秒变浅到 72%。 */
@@ -196,8 +280,13 @@ fun animatedHoverTint(interactionSource: MutableInteractionSource, rest: Color, 
 @Composable
 fun rememberTouchHaptic(): () -> Unit {
     val haptic = LocalHapticFeedback.current
-    return remember(haptic) {
-        { if (touchMotion) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
+    val platform = rememberPlatformTouchHaptic()
+    return remember(haptic, platform) {
+        {
+            if (touchMotion) {
+                if (platform != null) platform() else haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            }
+        }
     }
 }
 
@@ -217,11 +306,15 @@ fun Modifier.staggeredEnter(index: Int, startedAt: TimeSource.Monotonic.ValueTim
         if (wait > 0) delay(wait)
         progress.animateTo(1f, tween(durationMillis = 380, easing = RadikoMotion.Ease))
     }
-    return graphicsLayer {
-        val value = progress.value
-        alpha = value
-        translationY = (1f - value) * 12.dp.toPx()
+    // 同一个 Modifier 实例：不然每次重组都是新的，卡片永远跳不过重组（点一下卡片，整屏卡片都要重组一遍）。
+    val layer = remember(progress) {
+        Modifier.graphicsLayer {
+            val value = progress.value
+            alpha = value
+            translationY = (1f - value) * 12.dp.toPx()
+        }
     }
+    return this.then(layer)
 }
 
 /** 播放页往下拖的位移（px）：播放页跟着手指走，主页按它退回来。 */

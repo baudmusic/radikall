@@ -80,12 +80,23 @@ class SettingsRepository {
         it.copy(drivingModeEnabled = enabled)
     }
 
+    /**
+     * 没变就什么都不做；闹钟只在闹钟设置变了时重排。每次开始播放都会记一下上次的台（[rememberLastStation]），
+     * 以前每次都要在主线程上重排闹钟（好几次跨进程调用），正好压在点电台卡片的回弹动画上。
+     */
     private fun persist(transform: (AppSettings) -> AppSettings) {
-        val updated = transform(_state.value)
+        val previous = _state.value
+        val updated = transform(previous)
+        if (updated == previous) return
         _state.value = updated
         save(updated)
-        PlatformAlarmScheduler.sync(updated)
+        if (updated.alarmSchedule() != previous.alarmSchedule()) {
+            PlatformAlarmScheduler.sync(updated)
+        }
     }
+
+    /** 闹钟用到的那几项（见 [PlatformAlarmScheduler.sync]）。 */
+    private fun AppSettings.alarmSchedule() = listOf(alarmEnabled, alarmHour, alarmMinute, alarmStationId)
 
     private fun load(): AppSettings {
         val defaultLanguage = AppLocalizer.resolveLanguageTag(

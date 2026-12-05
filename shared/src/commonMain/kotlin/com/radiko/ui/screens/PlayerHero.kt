@@ -274,7 +274,7 @@ private fun BackToLivePill(colors: HeroColors, onClick: (() -> Unit)?, wide: Boo
         modifier = Modifier
             .height(if (wide) 36.dp else 34.dp)
             .tourAnchor(TipId.Replay)
-            .scaled(frame.scale)
+            .scaled(frame)
             .clip(shape)
             .then(if (wide) Modifier.border(1.dp, content, shape) else Modifier.background(NipponColors.Gofun))
             .hoverIfSupported(interactionSource)

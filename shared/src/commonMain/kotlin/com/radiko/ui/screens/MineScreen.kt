@@ -301,10 +301,10 @@ private fun RecentStations(
             modifier = Modifier
                 .size(76.dp, 44.dp)
                 .onGloballyPositioned { bounds = it.boundsInRoot() }
-                .scaled(frame.scale)
+                .scaled(frame)
                 .clip(RoundedCornerShape(8.dp))
                 .background(palette.plate)
-                .border(if (playing) 2.dp else 1.dp, frame.border, RoundedCornerShape(8.dp))
+                .frameBorder(if (playing) 2.dp else 1.dp, frame, RoundedCornerShape(8.dp))
                 .hoverIfSupported(interaction)
                 .stationPress(interaction, onClick = { onPlay(station.id) }, onMenu = { onMenu(station, bounds, false) }),
             contentAlignment = Alignment.Center,
@@ -440,7 +440,7 @@ private fun ArtCell(
     ) {
         StationArt(station = station, coverUrl = coverUrl, width = width)
         // 框画在节目图上面，正在听的那格是韓紅花双线框。
-        Box(modifier = Modifier.matchParentSize().border(if (playing) 2.dp else 1.dp, frame.border, shape))
+        Box(modifier = Modifier.matchParentSize().frameBorder(if (playing) 2.dp else 1.dp, frame, shape))
         if (badge > 0.01f) {
             Box(
                 modifier = Modifier

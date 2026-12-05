@@ -189,8 +189,8 @@ private fun AreaMenuButton(text: String, selected: Boolean, onClick: () -> Unit)
     val shape = RoundedCornerShape(8.dp)
     Box(
         modifier = Modifier
-            .scaled(frame.scale)
-            .border(if (selected) 2.dp else 1.dp, frame.border, shape)
+            .scaled(frame)
+            .frameBorder(if (selected) 2.dp else 1.dp, frame, shape)
             .hoverIfSupported(interactionSource)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .heightIn(min = 36.dp)

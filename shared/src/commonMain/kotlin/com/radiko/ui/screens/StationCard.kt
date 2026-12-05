@@ -133,10 +133,10 @@ fun StationCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .scaled(frame.scale)
+            .scaled(frame)
             .clip(shape)
             .background(color = palette.page, shape = shape)
-            .border(width = if (isActive) 2.dp else 1.dp, color = frame.border, shape = shape)
+            .frameBorder(width = if (isActive) 2.dp else 1.dp, frame = frame, shape = shape)
             .hoverIfSupported(interactionSource)
             .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
             .semantics(mergeDescendants = true) {
