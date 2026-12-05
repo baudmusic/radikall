@@ -4,6 +4,26 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
+// 正式版的签名：密钥库路径和密码放在仓库根目录的 keystore.properties（不进仓库，格式见 keystore.properties.example）。
+// 没有这个文件时正式版照样能打，只是不签名（打出来的是 *-unsigned.apk）。-PkeystoreProperties=<路径> 可以换一个文件。
+// 自己按「键=值」一行一行读，不用 java.util.Properties：它把 \ 当转义符，Windows 路径 D:\keys\a.jks 会变成 D:keysa.jks。
+// 值两边的引号去掉，路径里有空格也不用加引号。
+val releaseSigning: Map<String, String>? =
+    ((findProperty("keystoreProperties") as String?)?.let { rootProject.file(it) } ?: rootProject.file("keystore.properties"))
+        .takeIf { it.isFile }
+        ?.readLines(Charsets.UTF_8)
+        ?.map { it.trim().removePrefix("\uFEFF") }
+        ?.filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("!") }
+        ?.mapNotNull { line ->
+            val split = line.indexOfFirst { it == '=' || it == ':' }
+            if (split <= 0) return@mapNotNull null
+            val value = line.substring(split + 1).trim().let {
+                if (it.length >= 2 && (it.first() == '"' && it.last() == '"' || it.first() == '\'' && it.last() == '\'')) it.substring(1, it.length - 1) else it
+            }
+            line.substring(0, split).trim() to value
+        }
+        ?.toMap()
+
 android {
     namespace = "com.radiko.android"
     compileSdk = 35
@@ -14,6 +34,31 @@ android {
         targetSdk = 35
         versionCode = 2
         versionName = "1.0.1"
+    }
+
+    signingConfigs {
+        if (releaseSigning != null) {
+            create("release") {
+                fun value(key: String): String = requireNotNull(releaseSigning[key]?.takeIf { it.isNotBlank() }) {
+                    "keystore.properties 里缺少 $key"
+                }
+                storeFile = rootProject.file(value("storeFile"))
+                storePassword = value("storePassword")
+                keyAlias = value("keyAlias")
+                keyPassword = value("keyPassword")
+                // minSdk 是 24，默认只签 v2（Android 7.0 起系统只看 v2）。可有些手机的安装器（厂商的「安全安装」检查、
+                // 第三方文件管理器）只认 v1（JAR 签名），只签 v2 的包会报解析错误、装不上。三种都签：老安装器看 v1，系统看 v2 / v3。
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            signingConfigs.findByName("release")?.let { signingConfig = it }
+        }
     }
 
     buildFeatures {
