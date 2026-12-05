@@ -101,7 +101,7 @@ function weeklySlot(copy: LibraryCopy, language: LanguageCode, airings: ProgramE
 /**
  * 节目详情（canvas「第六轮 · 节目详情」）：手机从下面推上来一张卡片（没有灰色遮罩，上面露出一截原来的页面），
  * 桌面是右边一栏。节目图（原比例）、台、节目名、时段；收听 / 回听、提醒、收藏三个胶囊；关于本节目；最近的播出。
- * 播出列表来自这个台的节目表（过去 7 天 + 之后几天），按节目名归成同一档；简介取「最近的那一次」的完整信息，取到了淡入。
+ * 播出列表来自这个台的节目表（过去 7 天 + 之后几天），按节目名归成同一档；简介取「下一次还没播的那一期」的完整信息，取到了淡入。
  */
 export function ProgramDetailSheet({
   language,
@@ -228,7 +228,8 @@ function DetailBody({
   const replayable = airings.filter((program) => statusOf(program) === "replayable");
   const upcoming = airings.filter((program) => statusOf(program) === "upcoming").sort((a, b) => a.startAt.localeCompare(b.startAt));
   const past = airings.filter((program) => statusOf(program) === "replayable" || statusOf(program) === "not-replayable");
-  const ref = onAir ?? replayable[0] ?? past[0] ?? upcoming[0] ?? null;
+  // 详情（图、主持人、关于本节目）写的是下一次还没播的那一期；节目表里没有将播出的才退回正在播 / 最近播过的。
+  const ref = upcoming[0] ?? onAir ?? replayable[0] ?? past[0] ?? null;
   // 节目表还没回来时先不取简介（收藏的节目记的可能是几周前那一次）。
   const settled = week.programs != null || week.failed;
   const detail = useProgramDetail(settled ? ref?.stationId ?? target.stationId : null, settled ? ref?.startAt ?? target.startAt : null);
@@ -316,7 +317,9 @@ function DetailBody({
       </div>
 
       <section className="detail-section detail-about">
-        <SectionHead title={pcopy.aboutTitle} />
+        <SectionHead title={pcopy.aboutTitle}>
+          {ref != null && ref === next ? <span className="section-sub tnum">{`${copy.upcomingTag} · ${whenOf(ref)}`}</span> : null}
+        </SectionHead>
         <div>
           <AboutProgram copy={pcopy} blocks={blocks} url={detail.program?.url ?? null} pending={detail.loading || !settled} />
         </div>
