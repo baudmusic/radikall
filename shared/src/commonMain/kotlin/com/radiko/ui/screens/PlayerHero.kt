@@ -59,6 +59,7 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
 import com.radiko.i18n.appStrings
+import com.radiko.tour.TipId
 import com.radiko.station.OnAirSong
 import com.radiko.station.Station
 import com.radiko.ui.theme.NipponColors
@@ -264,6 +265,7 @@ private fun StationLogoPlate(station: Station, wide: Boolean) {
 @Composable
 private fun BackToLivePill(colors: HeroColors, onClick: (() -> Unit)?, wide: Boolean) {
     val strings = appStrings()
+    val tour = LocalTour.current
     val content = colors.replay
     val interactionSource = remember { MutableInteractionSource() }
     val frame = animatedFrame(interactionSource, restColor = content, selectedColor = content, hoverScale = 1.04f, pressScale = 0.96f)
@@ -271,11 +273,15 @@ private fun BackToLivePill(colors: HeroColors, onClick: (() -> Unit)?, wide: Boo
     Row(
         modifier = Modifier
             .height(if (wide) 36.dp else 34.dp)
+            .tourAnchor(TipId.Replay)
             .scaled(frame.scale)
             .clip(shape)
             .then(if (wide) Modifier.border(1.dp, content, shape) else Modifier.background(NipponColors.Gofun))
             .hoverIfSupported(interactionSource)
-            .clickable(interactionSource = interactionSource, indication = null, enabled = onClick != null, role = Role.Button) { onClick?.invoke() }
+            .clickable(interactionSource = interactionSource, indication = null, enabled = onClick != null, role = Role.Button) {
+                tour?.done(TipId.Replay)
+                onClick?.invoke()
+            }
             .padding(horizontal = if (wide) 14.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),

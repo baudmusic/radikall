@@ -73,6 +73,9 @@ object RadikoAppGraph {
     val programSearchRepository: ProgramSearchRepository by lazy { ProgramSearchRepository(httpClient) }
 
     val searchViewModel: SearchViewModel by lazy { SearchViewModel(programSearchRepository, libraryRepository) }
+    /** 新版导览看过哪些（canvas「第七轮」）。 */
+    val tourRepository: com.radiko.tour.TourRepository by lazy { com.radiko.tour.TourRepository() }
+    val tourController: com.radiko.tour.TourController by lazy { com.radiko.tour.TourController(tourRepository) }
 
     private val backgroundScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     private var backgroundStarted = false

@@ -148,6 +148,8 @@ internal fun SearchScreen(
     favoriteStationIds: Set<String>,
     actions: SearchActions,
     modifier: Modifier = Modifier,
+    /** 还没输入时最上面的提示（新版导览「用中文也能搜」）。 */
+    hint: (@Composable () -> Unit)? = null,
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
@@ -190,6 +192,11 @@ internal fun SearchScreen(
         }
         if (state.query.isBlank()) {
             LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = side).widthLimit(wide), contentPadding = bottom) {
+                if (hint != null) {
+                    item(key = "tour-hint") {
+                        Box(modifier = Modifier.padding(top = 14.dp, bottom = 4.dp)) { hint() }
+                    }
+                }
                 if (recentSearches.isNotEmpty()) {
                     item {
                         SectionHead(strings.recentSearches, Modifier.padding(top = 8.dp)) {

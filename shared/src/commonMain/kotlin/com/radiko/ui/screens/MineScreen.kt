@@ -68,6 +68,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.radiko.i18n.appStrings
+import com.radiko.tour.TipId
 import com.radiko.library.FavoriteProgram
 import com.radiko.library.HistoryEntry
 import com.radiko.library.LibraryState
@@ -130,7 +131,7 @@ internal fun MineScreen(
     }
     val history: LazyListScope.() -> Unit = {
         item { SectionHead(strings.continueListening, Modifier.padding(top = 6.dp)) }
-        if (replays.isEmpty()) item { EmptyLine(strings.continueListeningEmpty) }
+        if (replays.isEmpty()) item { TourEmptyHint(strings.continueListeningEmpty, listOf(PlayerIcons.Clock)) }
         items(replays.take(if (wide) 8 else 4), key = { "h:" + it.key }) { entry ->
             HistoryRow(entry, onClick = { actions.onResume(entry) }, modifier = Modifier.animateItem())
         }
@@ -156,7 +157,7 @@ internal fun MineScreen(
                 if (wide) EditTextButton(editing, small = true, onClick = actions.onToggleEdit)
             }
             StationGrid(library.favoriteStations, playingStationId, editing, nowProgram, actions)
-            if (library.favoriteStations.isEmpty()) EmptyLine(strings.noFavoriteStationsYet)
+            if (library.favoriteStations.isEmpty()) TourEmptyHint(strings.noFavoriteStationsYet, listOf(PlayerIcons.Star))
         }
     }
     val programs: LazyListScope.() -> Unit = {
@@ -170,7 +171,7 @@ internal fun MineScreen(
                 Text(hint, style = playerTextStyle(12), color = palette.ink2)
             }
         }
-        if (library.favoritePrograms.isEmpty()) item { EmptyLine(strings.noFavoriteProgramsYet) }
+        if (library.favoritePrograms.isEmpty()) item { TourEmptyHint(strings.noFavoriteProgramsYet, listOf(PlayerIcons.Star, PlayerIcons.Bell)) }
         items(library.favoritePrograms, key = { "f:" + it.key }) { program ->
             val weekly = library.reminders.any { it.weekly && it.stationId == program.stationId && it.title == program.title }
             FavoriteProgramRow(
@@ -186,7 +187,7 @@ internal fun MineScreen(
     }
     val reminders: LazyListScope.() -> Unit = {
         item { SectionHead(strings.upcomingRemindersTitle, Modifier.padding(top = if (wide) 6.dp else 26.dp)) }
-        if (library.reminders.isEmpty()) item { EmptyLine(strings.noRemindersYet) }
+        if (library.reminders.isEmpty()) item { TourEmptyHint(strings.noRemindersYet, listOf(PlayerIcons.Bell)) }
         items(library.reminders, key = { "r:" + it.id }) { reminder ->
             ReminderRow(
                 reminder,
@@ -226,11 +227,6 @@ internal fun MineScreen(
             }
         }
     }
-}
-
-@Composable
-private fun EmptyLine(text: String) {
-    Text(text, style = playerTextStyle(13), color = radikoPalette().ink3, modifier = Modifier.padding(vertical = 14.dp))
 }
 
 @Composable
@@ -424,6 +420,7 @@ private fun ArtCell(
         modifier = Modifier
             .animatePlacement()
             .onGloballyPositioned { bounds = it.boundsInRoot() }
+            .tourAnchor(TipId.MineHold, enabled = !editing)
             .graphicsLayer {
                 val scale = frame.scale * (1f - 0.14f * gone)
                 scaleX = scale

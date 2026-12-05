@@ -63,6 +63,9 @@ import com.radiko.ui.viewmodel.PlaybackMode
 import com.radiko.ui.viewmodel.PlayerState
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.datetime.Instant
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.rememberUpdatedState
+import kotlinx.coroutines.delay
 
 /** 宽屏（桌面）布局的分界：≥980dp 时舞台变成左边的卡片，日志和地区放到右边。 */
 internal val WideLayoutBreakpoint = 980.dp
@@ -105,6 +108,9 @@ fun NowPlayingSheet(
     dragState: SheetDragState? = null,
     /** 每加 1，播放页回到最顶上（从节目表点了回听的节目：节目表还盖着时就先回去）。 */
     scrollToTopRequest: Int = 0,
+    /** 新版导览：播放页第一次打开时（手机）推上来以后整页轻轻下沉 16dp 再弹回去，提示可以下拉收起。 */
+    dipPending: Boolean = false,
+    onDipShown: () -> Unit = {},
 ) {
     val drag = dragState ?: remember { SheetDragState() }
     LaunchedEffect(isVisible) {
@@ -215,6 +221,15 @@ fun NowPlayingSheet(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val sheetStyle = touchMotion && maxWidth < WideLayoutBreakpoint
             val dragConnection = rememberSheetDragConnection(drag, onDismiss)
+            val dip = remember { Animatable(0f) }
+            val currentOnDipShown by rememberUpdatedState(onDipShown)
+            LaunchedEffect(sheetStyle, dipPending) {
+                if (!sheetStyle || !dipPending) return@LaunchedEffect
+                delay(520L)
+                dip.animateTo(1f, tween(270, easing = RadikoMotion.EaseSlide))
+                dip.animateTo(0f, tween(630, easing = RadikoMotion.EaseSlide))
+                currentOnDipShown()
+            }
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
@@ -224,7 +239,7 @@ fun NowPlayingSheet(
                             Modifier
                                 .statusBarsPadding()
                                 .padding(top = 10.dp)
-                                .graphicsLayer { translationY = drag.offset }
+                                .graphicsLayer { translationY = drag.offset + dip.value * 16.dp.toPx() }
                                 .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
                                 .nestedScroll(dragConnection)
                         } else {
