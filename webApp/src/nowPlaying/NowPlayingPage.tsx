@@ -21,7 +21,8 @@ import { useSongsBetween } from "./useSongsBetween";
 const ALL_PREFECTURE_IDS = Array.from({ length: 47 }, (_, index) => `JP${index + 1}`);
 /** 拖到离直播点这么近（占节目长度的比例）就当成「回到直播」。 */
 const LIVE_EDGE = 0.005;
-/** 三栏的宽度门槛，和 styles.css 一致。 */
+/** 桌面（两栏起）和三栏的宽度门槛，和 styles.css 一致。 */
+const DESKTOP_LAYOUT = "(min-width: 980px)";
 const THREE_COLUMN_LAYOUT = "(min-width: 1200px)";
 /**
  * 正文区（顶栏以下，含上下内边距 20 + 16）至少这么高时改用方案 C：
@@ -95,7 +96,9 @@ export function NowPlayingPage({
 }: NowPlayingPageProps) {
   const copy = playerCopy(language);
   const nowMillis = useClock(replay != null ? 5_000 : 15_000).getTime();
+  const desktop = useMediaQuery(DESKTOP_LAYOUT);
   const threeColumns = useMediaQuery(THREE_COLUMN_LAYOUT);
+  const twoColumns = desktop && !threeColumns;
   // 正文区的高度只由窗口决定（页面是整屏高的竖排，正文区占满剩下的），换布局不会反过来改变它。
   const [layoutHeight, layoutRef] = useElementHeight<HTMLDivElement>();
   const tallLayout = threeColumns && layoutHeight >= TALL_LAYOUT_MIN_HEIGHT;
@@ -367,6 +370,14 @@ export function NowPlayingPage({
       onSelect={onBrowseArea}
     />
   ) : null;
+  const areasAside = bootstrap != null ? (
+    <aside className="player-areas">
+      <h2 className="section-title">{copy.areasTitle}</h2>
+      {map(true)}
+      {areaButtons}
+      <p className="area-note">{copy.mapNote}</p>
+    </aside>
+  ) : null;
 
   return (
     <div className="player-page" data-mode={replay != null ? "replay" : "live"}>
@@ -402,6 +413,21 @@ export function NowPlayingPage({
               ) : null}
             </div>
           </>
+        ) : twoColumns ? (
+          <>
+            {/*
+              两栏（980–1199px）：卡片下面放不下地图，卡片和可收听地区合成左边一栏。
+              卡片整张露在外面、下面露出「可收听地区」标题，地图和按钮往下滚就到（见 styles.css 的 .player-side）。
+            */}
+            <div className="player-side">
+              {hero}
+              {areasAside}
+            </div>
+            <div className="player-main">
+              {about}
+              {log}
+            </div>
+          </>
         ) : (
           <>
             {hero}
@@ -409,14 +435,7 @@ export function NowPlayingPage({
               {about}
               {log}
             </div>
-            {bootstrap != null ? (
-              <aside className="player-areas">
-                <h2 className="section-title">{copy.areasTitle}</h2>
-                {map(true)}
-                {areaButtons}
-                <p className="area-note">{copy.mapNote}</p>
-              </aside>
-            ) : null}
+            {areasAside}
           </>
         )}
       </div>
