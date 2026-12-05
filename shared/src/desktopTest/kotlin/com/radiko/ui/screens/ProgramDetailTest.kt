@@ -33,11 +33,12 @@ class ProgramDetailTest {
     )
 
     @Test
-    fun airingsGroupBySeriesAndPickTheOneOnAir() {
+    fun airingsGroupBySeriesAndDescribeTheNextOneNotYetAired() {
         val airings = DetailAirings(week, "オールナイトニッポン MUSIC10", now)
         assertEquals(7, airings.all.size)
         assertEquals("20261203220000", airings.onAir?.startAt)
-        assertEquals("20261203220000", airings.reference?.startAt)
+        // 正在播的不算：详情写下一次还没播的那一期。
+        assertEquals("20261207220000", airings.reference?.startAt)
         assertEquals(listOf("20261201220000", "20261130220000"), airings.replayable.map { it.startAt })
         assertEquals(ProgramStatus.NotReplayable, airings.statusOf(airings.all.first { it.startAt == "20261202220000" }))
         // 最近两次将播出（远的在上）、正在播、播完的（新的在上）。
@@ -48,9 +49,11 @@ class ProgramDetailTest {
     }
 
     @Test
-    fun withoutAnAiringOnAirTheLatestReplayableIsTheReference() {
+    fun withoutAnUpcomingAiringTheOneOnAirThenTheLatestReplayableIsTheReference() {
+        val pastOnly = week.filter { it.startAt < "20261204000000" }
+        assertEquals("20261203220000", DetailAirings(pastOnly, "オールナイトニッポン MUSIC10", now).reference?.startAt)
         val later = parseTokyoCompactTimestamp("20261204120000")!!
-        val airings = DetailAirings(week, "オールナイトニッポン MUSIC10", later)
+        val airings = DetailAirings(pastOnly, "オールナイトニッポン MUSIC10", later)
         assertNull(airings.onAir)
         assertEquals("20261203220000", airings.reference?.startAt)
     }

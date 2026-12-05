@@ -103,7 +103,7 @@ internal class DetailActions(
     val onToggleFavorite: (DetailTarget) -> Unit,
 )
 
-/** 这一档在这个台一周里的几次播出，和详情里要用的那一次（正在播 > 最近能回听的 > 最近播完的 > 下一次）。 */
+/** 这一档在这个台一周里的几次播出，和详情里要用的那一次（下一次还没播的 > 正在播 > 最近能回听的 > 最近播完的）。 */
 internal class DetailAirings(programs: List<ProgramEntry>, title: String, now: Instant) {
     private val key = SearchResults.seriesKey(title)
     val all: List<ProgramEntry> = programs.filter { SearchResults.seriesKey(it.title) == key }.sortedByDescending { it.startAt }
@@ -113,7 +113,8 @@ internal class DetailAirings(programs: List<ProgramEntry>, title: String, now: I
     val replayable: List<ProgramEntry> = all.filter { statusOf(it) == ProgramStatus.Replayable }
     val past: List<ProgramEntry> = all.filter { statusOf(it) == ProgramStatus.Replayable || statusOf(it) == ProgramStatus.NotReplayable }
     val upcoming: List<ProgramEntry> = all.filter { statusOf(it) == ProgramStatus.Upcoming }.sortedBy { it.startAt }
-    val reference: ProgramEntry? = onAir ?: replayable.firstOrNull() ?: past.firstOrNull() ?: upcoming.firstOrNull()
+    /** 详情（图、主持人、关于本节目）写的是下一次还没播的那一期；节目表里没有将播出的才退回正在播 / 最近播过的。 */
+    val reference: ProgramEntry? = upcoming.firstOrNull() ?: onAir ?: replayable.firstOrNull() ?: past.firstOrNull()
 
     /** 列表：最近两次将播出（远的在上）、正在播、播完的（新的在上）。 */
     val listed: List<ProgramEntry> = upcoming.take(2).reversed() + listOfNotNull(onAir) + past
@@ -361,7 +362,13 @@ private fun DetailBody(target: DetailTarget, wide: Boolean, library: LibraryStat
             )
         }
 
-        SectionHead(strings.aboutProgramTitle, Modifier.padding(top = 26.dp))
+        SectionHead(strings.aboutProgramTitle, Modifier.padding(top = 26.dp)) {
+            if (reference != null && reference == next) {
+                val (day, clock) = dayAndClock(reference.startAt)
+                val dayText = if (broadcastDayKey(reference.startAt) == todayKey) strings.todayLabel else day
+                Text("${strings.upcomingTag} · $dayText $clock", style = playerTextStyle(12), color = palette.ink2)
+            }
+        }
         AboutProgram(
             program = reference,
             modifier = Modifier.padding(top = 2.dp),
