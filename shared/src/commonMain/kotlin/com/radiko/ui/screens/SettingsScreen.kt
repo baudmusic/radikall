@@ -1078,9 +1078,9 @@ private fun ThemeOption(mode: AppThemeMode, label: String, selected: Boolean, co
         Canvas(
             modifier = Modifier
                 .size(width = if (compact) 104.dp else 116.dp, height = if (compact) 66.dp else 72.dp)
-                .scaled(frame.scale)
+                .scaled(frame)
                 .clip(shape)
-                .border(if (selected) 2.dp else 1.dp, frame.border, shape),
+                .frameBorder(if (selected) 2.dp else 1.dp, frame, shape),
         ) {
             when (mode) {
                 AppThemeMode.LIGHT -> drawThemeHalf(dark = false)

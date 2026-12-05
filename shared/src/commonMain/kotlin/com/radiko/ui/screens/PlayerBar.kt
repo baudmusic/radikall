@@ -103,7 +103,7 @@ fun PlayerBar(
     val hovered by interactionSource.collectIsHoveredAsState()
     val touch = touchMotion
     val pressed by if (touch) interactionSource.collectIsPressedForMotion() else interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scale = animateFloatAsState(
         targetValue = when {
             touch && pressed -> 0.98f
             hovered && wide -> 1.01f
@@ -113,6 +113,7 @@ fun PlayerBar(
             touch -> if (pressed) tween(durationMillis = 120, easing = RadikoMotion.Ease) else RadikoMotion.pressRelease()
             else -> RadikoMotion.scale()
         },
+        visibilityThreshold = RadikoMotion.ScaleThreshold,
         label = "player_bar_scale",
     )
     // 这次启动第一次出现时从屏幕底部弹上来（只在手机上）；从设置页回来等再次出现时不再弹。

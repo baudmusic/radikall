@@ -218,8 +218,8 @@ private fun ScheduleHeader(
         Box(
             modifier = Modifier
                 .height(36.dp)
-                .scaled(jumpFrame.scale)
-                .border(1.dp, jumpFrame.border, RoundedCornerShape(18.dp))
+                .scaled(jumpFrame)
+                .frameBorder(1.dp, jumpFrame, RoundedCornerShape(18.dp))
                 .hoverIfSupported(jumpInteraction)
                 .clickable(interactionSource = jumpInteraction, indication = null, role = Role.Button, onClick = onJumpToNow)
                 .padding(horizontal = 14.dp),
@@ -653,8 +653,8 @@ private fun ScheduleProgramRow(
                     ProgramStatus.Replayable -> Box(
                         modifier = Modifier
                             .size(30.dp)
-                            .scaled(playFrame.scale)
-                            .border(1.dp, playFrame.border, CircleShape)
+                            .scaled(playFrame)
+                            .frameBorder(1.dp, playFrame, CircleShape)
                             .semantics { contentDescription = strings.replayAvailable },
                         contentAlignment = Alignment.Center,
                     ) {

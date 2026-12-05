@@ -621,10 +621,10 @@ private fun StationMatches(
                                 .height(58.dp)
                                 .onGloballyPositioned { bounds = it.boundsInRoot() }
                                 .staggeredEnter(rowIndex * columns + columnIndex, shownAt)
-                                .scaled(frame.scale)
+                                .scaled(frame)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(palette.plate)
-                                .border(1.dp, frame.border, RoundedCornerShape(10.dp))
+                                .frameBorder(1.dp, frame, RoundedCornerShape(10.dp))
                                 .hoverIfSupported(interaction)
                                 .stationPress(interaction, onClick = { onPlay(station.id) }, onMenu = { onMenu(station, bounds) }),
                             contentAlignment = Alignment.Center,

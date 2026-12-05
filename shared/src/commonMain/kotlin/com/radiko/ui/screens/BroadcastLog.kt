@@ -629,9 +629,9 @@ private fun PlayCircle(label: String, onClick: (() -> Unit)?, modifier: Modifier
     Box(
         modifier = modifier
             .size(32.dp)
-            .scaled(if (onClick == null) 1f else frame.scale)
+            .then(if (onClick == null) Modifier else Modifier.scaled(frame))
             .clip(CircleShape)
-            .border(1.dp, if (onClick == null) palette.lineStrong else frame.border, CircleShape)
+            .then(if (onClick == null) Modifier.border(1.dp, palette.lineStrong, CircleShape) else Modifier.frameBorder(1.dp, frame, CircleShape))
             .hoverIfSupported(interactionSource)
             .clickable(interactionSource = interactionSource, indication = null, enabled = onClick != null, role = Role.Button) {
                 onClick?.invoke()

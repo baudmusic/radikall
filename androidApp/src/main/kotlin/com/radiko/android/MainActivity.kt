@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import com.radiko.platform.AndroidPlatformContext
 import com.radiko.ui.app.RadikallAppLifecycle
 import com.radiko.ui.app.RadikallAppRoot
+import com.radiko.ui.app.createDesignSpeedRecomposer
 import com.radiko.ui.viewmodel.RadikoAppGraph
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -35,7 +36,8 @@ class MainActivity : ComponentActivity() {
         }
         playStationFromIntent(intent)
 
-        setContent {
+        // 动效按设计的速度走，不跟开发者选项里的「动画程序时长缩放」（见 createDesignSpeedRecomposer）。
+        setContent(parent = window.decorView.createDesignSpeedRecomposer(lifecycle)) {
             val nowPlayingViewModel = remember { RadikoAppGraph.nowPlayingViewModel }
             val nowPlayingState by nowPlayingViewModel.state.collectAsState()
             val lifecycleOwner = LocalLifecycleOwner.current
