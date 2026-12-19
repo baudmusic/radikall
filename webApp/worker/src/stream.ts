@@ -38,11 +38,17 @@ export async function buildTimefreeStreamUrl(stationId: string, ft: string, to: 
   return url.toString();
 }
 
-/** 同一档回听换一个起点：沿用原来的地址，只换 seek 和 lsid（radiko 按 lsid 区分会话）。 */
-export function withTimefreeSeek(upstreamMasterUrl: string, seek: string): string {
+/**
+ * 同一档回听换一个起点：沿用原来的地址，只换 seek 和 lsid（radiko 按 lsid 区分会话）。
+ * windowSeconds：播放列表一次给多长（默认沿用 15 秒）。字幕要提前拉分片，用 60–90 秒，一次就拿到整段。
+ */
+export function withTimefreeSeek(upstreamMasterUrl: string, seek: string, windowSeconds?: number): string {
   const url = new URL(upstreamMasterUrl);
   url.searchParams.set("seek", seek);
   url.searchParams.set("lsid", randomHex(32));
+  if (windowSeconds != null) {
+    url.searchParams.set("l", String(windowSeconds));
+  }
   return url.toString();
 }
 

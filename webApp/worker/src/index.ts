@@ -243,7 +243,10 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
     const seekParam = url.searchParams.get("seek");
     if (seekParam != null && session.timefree != null) {
       const seek = clampTimefreeSeek(seekParam, session.timefree.ft, session.timefree.to);
-      return proxyUpstream(request, sessionId, session, withTimefreeSeek(session.upstreamMasterUrl, seek));
+      // l：字幕提前拉分片时一次要 60–90 秒（播放器不带，照旧 15 秒）。只放行 15–300 的整数。
+      const windowParam = Number(url.searchParams.get("l"));
+      const windowSeconds = Number.isInteger(windowParam) && windowParam >= 15 && windowParam <= 300 ? windowParam : undefined;
+      return proxyUpstream(request, sessionId, session, withTimefreeSeek(session.upstreamMasterUrl, seek, windowSeconds));
     }
     return proxyUpstream(request, sessionId, session, session.upstreamMasterUrl);
   }
