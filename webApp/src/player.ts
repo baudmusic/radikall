@@ -96,14 +96,18 @@ export async function attachStream(
 /**
  * 正在播的那一刻的真实时间（毫秒），来自播放列表里的 EXT-X-PROGRAM-DATE-TIME。回听时用它算节目里的位置。
  * hls.js 用 playingDate；Safari 原生 HLS 用 getStartDate() + currentTime。拿不到时返回 null。
+ * 早于 2000 年的日期也当作拿不到：iPhone Safari 刚换源（回听拖动后会重建会话）时 getStartDate() 会先给 1970 年
+ * （时间戳 0），算出来是「1970 年加几分钟」（12-19 iPhone 字幕诊断里看到的）。
  */
+const MIN_PLAUSIBLE_DATE = Date.UTC(2000, 0, 1);
+
 export function playbackDateMillis(audio: HTMLAudioElement, hls: Hls | null): number | null {
   if (hls != null) {
     const date = hls.playingDate;
-    return date == null || Number.isNaN(date.getTime()) ? null : date.getTime();
+    return date == null || Number.isNaN(date.getTime()) || date.getTime() < MIN_PLAUSIBLE_DATE ? null : date.getTime();
   }
   const start = (audio as HTMLAudioElement & { getStartDate?: () => Date }).getStartDate?.();
-  if (start == null || Number.isNaN(start.getTime()) || !Number.isFinite(audio.currentTime)) {
+  if (start == null || Number.isNaN(start.getTime()) || start.getTime() < MIN_PLAUSIBLE_DATE || !Number.isFinite(audio.currentTime)) {
     return null;
   }
   return start.getTime() + audio.currentTime * 1000;
