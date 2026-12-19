@@ -14,6 +14,8 @@ DerivedData/
 # tsc -b 从 webApp/vite.config.ts 生成的（源文件是 .ts；仓库里没有 .js 时 Vite 直接用 .ts）
 webApp/vite.config.js
 webApp/vite.config.d.ts
+# 字幕音乐检测的 MediaPipe WASM（每版约 13 MB），dev / build 前由 scripts/copy-mediapipe.mjs 从 node_modules 拷过来
+webApp/public/subtitles/mediapipe/
 # 日志、崩溃转储
 *.log
 *.hprof
@@ -45,6 +47,9 @@ signing.properties
 # Cloudflare Worker 本地的密钥和状态
 .dev.vars
 .wrangler/
+# 字幕样张：API key 和下载的广播音频、转写结果
+subtitle-lab/keys.env
+subtitle-lab/out/
 
 # Android Studio 签名打包的输出：安装包放到 GitHub Release，不进仓库
 androidApp/release/

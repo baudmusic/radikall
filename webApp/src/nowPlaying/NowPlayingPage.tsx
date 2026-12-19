@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { broadcastDayKeyAt, groupByBroadcastDay, parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } from "../broadcastDay";
 import { useClock, useElementHeight, useMediaQuery } from "../hooks";
 import { localizeText, t } from "../i18n";
@@ -66,6 +66,8 @@ export interface NowPlayingPageProps {
   onReturnToLive: () => void;
   /** ☆ 收藏这个台 / 这档节目（第五轮）。没传时不显示。 */
   favorites?: PlayerFavorites | null;
+  /** 字幕（beta，回听时）：放在舞台卡片下面。 */
+  subtitlePanel?: ReactNode;
   /** 新版导览正在讲进度条：进度条上演示往回拖。 */
   tourDemo?: boolean;
   /** 用户自己拖了进度条 / 点了歌旁的 ▶：导览里这一条不用再教。 */
@@ -98,6 +100,7 @@ export function NowPlayingPage({
   onReplay,
   onReturnToLive,
   favorites = null,
+  subtitlePanel = null,
   tourDemo = false,
   onTourDone,
 }: NowPlayingPageProps) {
@@ -407,6 +410,7 @@ export function NowPlayingPage({
             {/* 方案 C：左边卡片 + 简介（一起滚动），右边日志占满、地区横排在最底下。 */}
             <div className="player-left">
               {hero}
+              {subtitlePanel}
               {about}
             </div>
             <div className="player-right">
@@ -435,6 +439,7 @@ export function NowPlayingPage({
               {areasAside}
             </div>
             <div className="player-main">
+              {subtitlePanel}
               {about}
               {log}
             </div>
@@ -443,6 +448,7 @@ export function NowPlayingPage({
           <>
             {hero}
             <div className="player-main">
+              {subtitlePanel}
               {about}
               {log}
             </div>

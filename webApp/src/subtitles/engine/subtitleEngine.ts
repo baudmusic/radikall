@@ -1,0 +1,703 @@
+/**
+ * 回听字幕引擎（v1，spec 第 0、4、6 节）。只在用户打开字幕时才 import 这个模块（单独一个 chunk，PWA 不预缓存）。
+ *
+ * 一轮循环处理播放位置往后的一个窗口（第一窗 24 s，之后 60 s）：
+ *   拉分片 → ADTS 换成 m4a → decodeAudioData（16 kHz）→ 找停顿切 8–15 s 的段 → YAMNet 判断唱歌 / 纯音乐（跳过）
+ *   → 其余的段并发送 Qwen3-ASR → 按顺序：非日语丢弃、硬切处去重、分句、按字数估时间 → 进翻译队列（约 40 s 一批）。
+ * 只提前处理到播放位置往后 5 分钟；暂停、页面隐藏时停下，回来再补。拖动到没处理过的地方，从新位置开一段新的。
+ */
+import { api } from "../../api/client";
+import type { ProgramEntry, TimefreeSessionResponse } from "../../types";
+import { muxAdts, muxM4a, type AacFrame } from "./aac";
+import { decodeMono16k, findPauses, frameLoudness, planPauseChunks, type DecodeResult } from "./audio";
+import { Diagnostics } from "./diagnostics";
+import { ApiError, streamChat, transcribe } from "./siliconflow";
+import { HALLUCINATIONS, cleanFillers, cutNormalized, nonJapanese, norm, seamMatchLen, splitSentences } from "./text";
+import { TimefreeSource, mapLimit } from "./timefree";
+import { Glossary, MAX_NEW_TERMS, absorbGlossaryNotes, buildPrompt, parseTranslations } from "./translator";
+import { providerLabel, type Provider } from "../providers";
+import { recordAsr, recordChat } from "../usage";
+import { YamnetClient, scoreRange, trimMusicEdges, type ChunkMusicScore, type YamnetWindow } from "./yamnet";
+
+import { LEAD_MAX_MS, LEAD_MIN_MS, leadFor, ListenTracker } from "./lead";
+
+export { checkEndpoint, checkKey } from "./siliconflow";
+export { runSelfTest } from "./selfTest";
+export { yamnetCached, YAMNET_DOWNLOAD_BYTES } from "./yamnet";
+
+const FIRST_WINDOW_MS = 24_000;
+const WINDOW_MS = 60_000;
+/** 音乐识别模型还在下载时只提前这么多（这段时间的段不经过音乐识别就送转写）。 */
+const LEAD_WHILE_MODEL_LOADING_MS = 45_000;
+const BATCH_MS = 40_000;
+const ASR_CONCURRENCY = 3;
+
+export interface EngineOptions {
+  /** 转写、翻译各用哪家（默认都是硅基流动国内站；见 ../providers.ts）。 */
+  asr: Provider;
+  mt: Provider;
+  program: ProgramEntry;
+  stationName: string;
+  preferredAreaId: string;
+  /** 播放器正在播的那一刻（毫秒，PROGRAM-DATE-TIME）。 */
+  getPosition: () => number | null;
+  /** 播放器的回听会话（同一档时沿用，省一次认证）。 */
+  getPlayerSession?: () => TimefreeSessionResponse | null;
+}
+
+export interface Cue {
+  id: number;
+  start: number;
+  end: number;
+  /** Qwen3-ASR 的原始结果（去重后），翻译用它。 */
+  jaRaw: string;
+  /** 显示用：清理口头语、按术语表更正过。 */
+  ja: string;
+  zh: string | null;
+  zhState: "pending" | "streaming" | "done" | "error";
+  /** 翻译请求失败过几次（失败 2 次就不再试，只显示日文）。 */
+  zhTries: number;
+  chunkId: number;
+}
+
+export interface ChunkView {
+  id: number;
+  start: number;
+  end: number;
+  ownStart: number;
+  ownEnd: number;
+  /** 两头修剪后真正送 ASR、字幕时间也按它分的范围（没剪时等于 start–end / ownStart–ownEnd）。 */
+  sendStart: number;
+  sendEnd: number;
+  speechStart: number;
+  speechEnd: number;
+  forcedStart: boolean;
+  state: "queued" | "asr" | "speech" | "music" | "empty" | "error";
+  reason?: "yamnet" | "non-japanese";
+  music: ChunkMusicScore | null;
+  rawText?: string;
+  dupText?: string;
+  asrMs?: number;
+}
+
+export type EnginePhase = "starting" | "model" | "working" | "ahead" | "paused" | "done" | "error";
+
+export interface EngineStatus {
+  phase: EnginePhase;
+  /** 下载模型的进度（0–1），phase = model 时有。 */
+  progress?: number;
+  /** 已经处理到播放位置往后多少毫秒。 */
+  aheadMs?: number;
+  /** phase = error 时：key 无效 / 余额不足 / 网络 / 其他。 */
+  error?: "key" | "balance" | "network" | "other";
+  detail?: string;
+}
+
+interface Run {
+  start: number;
+  end: number;
+  forcedEnd: boolean;
+  fresh: boolean;
+  /** 这一段最后几段说话的转写（保留部分），硬切处去重用。 */
+  lastText: string;
+}
+
+export interface CueLookup {
+  cue: Cue | null;
+  previous: Cue | null;
+  /** 播放位置落在被跳过的音乐段里。 */
+  music: ChunkView | null;
+  /** 播放位置已经处理过（不管有没有字幕）。 */
+  covered: boolean;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export class SubtitleEngine {
+  readonly diag = new Diagnostics();
+  readonly glossary: Glossary;
+  status: EngineStatus = { phase: "starting" };
+  cues: Cue[] = [];
+  chunks: ChunkView[] = [];
+  version = 0;
+
+  private readonly source: TimefreeSource;
+  private readonly yamnet: YamnetClient;
+  private readonly abort = new AbortController();
+  private readonly listeners = new Set<() => void>();
+  private runs: Run[] = [];
+  private stopped = false;
+  private playing = true;
+  /** 正在进行的翻译请求数（最多 2，见 pumpTranslation）。 */
+  private inflight = 0;
+  private windowBusy = false;
+  private errorStreak = 0;
+  /** 连续听了多久，决定提前处理多远（lead.ts）。 */
+  private listening = new ListenTracker();
+  private nextCueId = 1;
+  private nextChunkId = 1;
+  private wakeUp: (() => void) | null = null;
+  private notifyScheduled = false;
+  private memoryTimer: number | null = null;
+  private hiddenAt: number | null = null;
+  /** 页面到后台 / 回到前台都记一笔：报告里才分得清提前量被重置是因为拖动，还是锁屏（含 iPhone 自动锁屏）或切 App。 */
+  private readonly onVisibility = () => {
+    if (document.visibilityState === "hidden") {
+      this.hiddenAt ??= performance.now();
+      this.diag.event("page", `到后台（锁屏或切到别的 App）${this.playing ? "，播放中" : ""}`);
+    } else if (this.hiddenAt != null) {
+      this.diag.event("page", `回到前台，离开 ${Math.round((performance.now() - this.hiddenAt) / 1000)} s`);
+      this.hiddenAt = null;
+    }
+    this.wake();
+  };
+
+  constructor(private readonly options: EngineOptions) {
+    this.diag.customAsr = options.asr.custom;
+    this.diag.customMt = options.mt.custom;
+    this.source = new TimefreeSource(options.program, options.preferredAreaId, this.diag, options.getPlayerSession);
+    this.glossary = Glossary.fromProgram(options.program, options.stationName, []);
+    this.yamnet = new YamnetClient((progress) => {
+      if (this.status.phase === "model" || this.status.phase === "starting") {
+        this.setStatus({ phase: "model", progress: progress.received / progress.total });
+      }
+    });
+  }
+
+  start(): void {
+    document.addEventListener("visibilitychange", this.onVisibility);
+    this.memoryTimer = window.setInterval(() => this.diag.sampleMemory(), 10_000);
+    const t0 = performance.now();
+    this.diag.event("start", `${this.options.program.stationId} ${this.options.program.startAt}「${this.options.program.title}」`);
+    this.yamnet.load().then(
+      (info) => {
+        this.diag.yamnetInfo = info;
+        this.diag.yamnetLoadMs = performance.now() - t0;
+        this.diag.wasmHeapBytes = info.heapBytes;
+        this.diag.event("yamnet", `加载完成 ${Math.round(this.diag.yamnetLoadMs)} ms`);
+        if (this.status.phase === "model") this.setStatus({ phase: "working" });
+        this.wake();
+      },
+      (error: Error) => {
+        this.diag.yamnetError = error.message;
+        this.diag.event("yamnet", `加载失败：${error.message}`);
+        if (this.status.phase === "model") this.setStatus({ phase: "working" });
+        this.wake();
+      },
+    );
+    void this.seedGlossaryWithSongs();
+    void this.loop();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    this.abort.abort();
+    this.yamnet.dispose();
+    document.removeEventListener("visibilitychange", this.onVisibility);
+    if (this.memoryTimer != null) window.clearInterval(this.memoryTimer);
+    this.wake();
+  }
+
+  setPlaying(playing: boolean): void {
+    if (playing !== this.playing) this.diag.event("player", playing ? "继续播放" : "暂停");
+    this.playing = playing;
+    this.wake();
+  }
+
+  /** 引擎外面的事（比如屏幕常亮）也记进诊断报告的事件里。 */
+  note(kind: string, text: string): void {
+    this.diag.event(kind, text);
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** 播放位置上该显示什么。 */
+  lookup(position: number): CueLookup {
+    let current: Cue | null = null;
+    let previous: Cue | null = null;
+    for (let i = 0; i < this.cues.length; i++) {
+      const cue = this.cues[i];
+      if (cue.start > position) break;
+      if (position < cue.end) {
+        current = cue;
+        previous = this.cues[i - 1] ?? null;
+      } else {
+        previous = cue;
+      }
+    }
+    // 「上一句」只留最近的：拖动以后不要把半小时前那句显示出来。
+    if (previous != null && position - previous.end > 15_000) previous = null;
+    const chunk = this.chunks.find((c) => position >= c.ownStart && position < c.ownEnd) ?? null;
+    const covered = this.runs.some((run) => position >= run.start && position < run.end);
+    // 被两头剪掉的那一截也是歌：没字幕时显示「♪」。
+    const inTrimmedMusic = chunk?.state === "speech" && (position < chunk.speechStart || position >= chunk.speechEnd);
+    return { cue: current, previous, music: chunk?.state === "music" || inTrimmedMusic ? chunk : null, covered };
+  }
+
+  report(): string {
+    return this.diag.report({
+      asr: providerLabel(this.options.asr),
+      mt: providerLabel(this.options.mt),
+      program: `${this.options.program.stationId} ${this.options.program.startAt}–${this.options.program.endAt}「${this.options.program.title}」`,
+      glossary: this.glossary.entries.map((e) => `${e.ja}${e.reading ? `(${e.reading})` : ""}[${e.note}]`).join("、"),
+      // 只被提过一次、还没收进术语表的新名字（再出现一次才收）。
+      glossaryCandidates: [...this.glossary.candidates.values()].map((c) => c.entry.ja).join("、") || "无",
+    });
+  }
+
+  // ───────────── 内部 ─────────────
+
+  private notify(): void {
+    this.version++;
+    if (this.notifyScheduled) return;
+    this.notifyScheduled = true;
+    requestAnimationFrame(() => {
+      this.notifyScheduled = false;
+      for (const listener of this.listeners) listener();
+    });
+  }
+
+  private setStatus(status: EngineStatus): void {
+    const same = this.status.phase === status.phase && this.status.error === status.error
+      && Math.round((this.status.progress ?? 0) * 100) === Math.round((status.progress ?? 0) * 100)
+      && Math.round((this.status.aheadMs ?? 0) / 10_000) === Math.round((status.aheadMs ?? 0) / 10_000);
+    this.status = status;
+    if (!same) this.notify();
+  }
+
+  private wake(): void {
+    const wake = this.wakeUp;
+    this.wakeUp = null;
+    wake?.();
+  }
+
+  private idle(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const timer = window.setTimeout(() => {
+        this.wakeUp = null;
+        resolve();
+      }, ms);
+      this.wakeUp = () => {
+        window.clearTimeout(timer);
+        resolve();
+      };
+    });
+  }
+
+  private async seedGlossaryWithSongs(): Promise<void> {
+    try {
+      const { program } = this.options;
+      const response = await api.getSongs(program.stationId, program.startAt, program.endAt);
+      const songs = response.songs ?? [];
+      let added = 0;
+      for (const song of songs.slice(0, 30)) {
+        if (song.artist && this.glossary.add({ ja: song.artist, note: "歌手" })) added++;
+        if (song.title && this.glossary.add({ ja: song.title, note: "曲名" })) added++;
+      }
+      this.diag.event("glossary", `出演者 ${this.glossary.entries.filter((e) => e.note === "出演者").length} 个，ON AIR 曲 +${added}`);
+    } catch (error) {
+      this.diag.event("glossary", `取 ON AIR 曲失败：${(error as Error).message}`);
+    }
+  }
+
+  private runFor(position: number): Run {
+    let run = this.runs.find((r) => position >= r.start - 1500 && position <= r.end + 3000);
+    if (run == null) {
+      // 拖到了没处理过的地方：从这里开一段新的（第一窗短一些，字幕出得快）。
+      run = { start: position, end: position, forcedEnd: false, fresh: true, lastText: "" };
+      this.runs.push(run);
+      this.runs.sort((a, b) => a.start - b.start);
+      this.diag.startJump(position);
+      this.diag.event("run", `从 ${new Date(position).toLocaleTimeString("ja-JP", { timeZone: "Asia/Tokyo" })} 开始处理`);
+    }
+    return run;
+  }
+
+  private async loop(): Promise<void> {
+    while (!this.stopped) {
+      if (!this.playing || document.visibilityState === "hidden") {
+        this.listening.pause();
+        if (this.status.phase !== "error") this.setStatus({ phase: "paused" });
+        await this.idle(5_000);
+        continue;
+      }
+      const position = this.position();
+      if (position == null) {
+        await this.idle(500);
+        continue;
+      }
+      const listened = this.listening.observe(position);
+      const reset = this.listening.reset;
+      if (reset != null) {
+        const jump = `${reset.deltaMs >= 0 ? "往后" : "往前"} ${Math.round(Math.abs(reset.deltaMs) / 1000)} s`;
+        const stopped = reset.stoppedMs > 0 ? `，之前暂停或在后台约 ${Math.round(reset.stoppedMs / 1000)} s` : "";
+        this.diag.event("lead", `换位置（比预期${jump}${stopped}），提前量回到 ${(LEAD_MIN_MS / 60_000).toFixed(1)} 分钟`);
+      }
+      const run = this.runFor(position);
+      const done = run.end >= this.source.programEnd - 300;
+      const modelPending = !this.yamnet.isReady && this.diag.yamnetError == null;
+      const grown = leadFor(listened);
+      const lead = modelPending ? Math.min(LEAD_WHILE_MODEL_LOADING_MS, grown) : grown;
+      this.diag.lead = { now: lead, min: LEAD_MIN_MS, max: LEAD_MAX_MS, done };
+      if (done) {
+        this.setStatus({ phase: "done" });
+        this.pumpTranslation();
+        await this.idle(2_000);
+        continue;
+      }
+      if (run.end - position > lead) {
+        if (this.status.phase !== "model") this.setStatus({ phase: "ahead", aheadMs: run.end - position });
+        this.pumpTranslation();
+        await this.idle(1_000);
+        continue;
+      }
+      if (this.status.phase !== "model" && this.status.phase !== "error") {
+        this.setStatus({ phase: "working", aheadMs: Math.max(0, run.end - position) });
+      }
+      try {
+        await this.processWindow(run);
+        this.errorStreak = 0;
+      } catch (error) {
+        if (this.stopped) return;
+        this.errorStreak++;
+        const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+        this.diag.event("error", message);
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          this.setStatus({ phase: "error", error: "key", detail: message });
+          return;
+        }
+        if (error instanceof ApiError && error.status === 402) {
+          this.setStatus({ phase: "error", error: "balance", detail: message });
+          return;
+        }
+        if (this.errorStreak >= 3) {
+          this.setStatus({ phase: "error", error: error instanceof ApiError && error.kind === "network" ? "network" : "other", detail: message });
+        }
+        await this.idle(Math.min(30_000, 2_000 * this.errorStreak));
+        if (this.status.phase === "error") this.setStatus({ phase: "working" });
+      }
+    }
+  }
+
+  private async decode(frames: readonly AacFrame[], config: Parameters<typeof muxM4a>[0]): Promise<DecodeResult> {
+    try {
+      return await decodeMono16k(muxM4a(config, frames));
+    } catch (error) {
+      this.diag.decodeErrors.push(`m4a：${(error as Error)?.message ?? error}`);
+      // m4a 解不开时试试裸 ADTS（诊断里能看出是哪种失败）。
+      const result = await decodeMono16k(muxAdts(config, frames));
+      return { ...result, path: `${result.path}（ADTS 兜底）` };
+    }
+  }
+
+  private async processWindow(run: Run): Promise<void> {
+    this.windowBusy = true;
+    try {
+      const signal = this.abort.signal;
+      const overlapMs = run.forcedEnd ? 1500 : 0;
+      const fetchStart = run.end - overlapMs;
+      const next = this.runs.find((r) => r !== run && r.start > run.end);
+      const limit = Math.min(next?.start ?? Infinity, this.source.programEnd);
+      const windowEnd = Math.min(run.end + (run.fresh ? FIRST_WINDOW_MS : WINDOW_MS), limit);
+      const atLimit = windowEnd >= limit - 50;
+
+      const range = await this.source.fetchRange(fetchStart, windowEnd, signal);
+      if (range == null) {
+        // 正在播的节目追到直播点附近了，等一会儿再拉。
+        await this.idle(5_000);
+        return;
+      }
+      const origin = range.frames[0].t;
+      const reachedLimit = atLimit && range.endMs >= windowEnd - 200;
+      const decoded = await this.decode(range.frames, range.config);
+      const durationSec = Math.min(decoded.pcm.length / 16000, (range.endMs - origin) / 1000);
+      this.diag.decodes.push({ path: decoded.path, ms: decoded.ms, audioSec: durationSec });
+
+      const pauses = findPauses(frameLoudness(decoded.pcm));
+      let planned = planPauseChunks(durationSec, pauses, { firstStart: Math.max(0, (run.end - origin) / 1000), firstForced: run.forcedEnd });
+      if (!reachedLimit) {
+        if (planned.length <= 1) {
+          // 窗口太短切不出段（追到直播点）：等更多音频。
+          await this.idle(5_000);
+          return;
+        }
+        planned = planned.slice(0, -1); // 最后一段的结尾是窗口边界，不是停顿，留给下一窗。
+      }
+
+      let windows: YamnetWindow[] | null = null;
+      if (this.yamnet.isReady) {
+        try {
+          const result = await this.yamnet.classify(decoded.pcm);
+          windows = result.windows;
+          this.diag.yamnetClassify.push({ audioSec: durationSec, ms: result.ms });
+          if (result.heapBytes != null) this.diag.wasmHeapBytes = result.heapBytes;
+        } catch (error) {
+          this.diag.event("yamnet", `分类失败：${(error as Error).message}`);
+        }
+      }
+
+      const abs = (sec: number) => origin + sec * 1000;
+      const views: ChunkView[] = planned.map((p) => {
+        const music = windows != null ? scoreRange(windows, p.ownStart, p.ownEnd) : null;
+        const view: ChunkView = {
+          id: this.nextChunkId++,
+          start: abs(p.start),
+          end: abs(p.end),
+          ownStart: abs(p.ownStart),
+          ownEnd: abs(p.ownEnd),
+          sendStart: abs(p.start),
+          sendEnd: abs(p.end),
+          speechStart: abs(p.ownStart),
+          speechEnd: abs(p.ownEnd),
+          forcedStart: p.forcedStart,
+          state: "queued",
+          music,
+        };
+        if (music?.isMusic) {
+          view.state = "music";
+          view.reason = "yamnet";
+          this.diag.music.yamnet++;
+        } else if (windows != null) {
+          // 两头修剪：DJ 压着前奏说完、歌就开始了的段，只送说话那一截（歌词不会被转出来）。
+          const kept = trimMusicEdges(windows, p.ownStart, p.ownEnd);
+          if (kept == null) {
+            view.state = "music";
+            view.reason = "yamnet";
+            this.diag.music.yamnet++;
+          } else if (kept[0] > p.ownStart || kept[1] < p.ownEnd) {
+            view.speechStart = abs(kept[0]);
+            view.speechEnd = abs(kept[1]);
+            if (kept[0] > p.ownStart) view.sendStart = view.speechStart;
+            if (kept[1] < p.ownEnd) view.sendEnd = view.speechEnd;
+            this.diag.music.trimmedSec += (p.ownEnd - p.ownStart) - (kept[1] - kept[0]);
+          }
+        }
+        return view;
+      });
+      this.chunks.push(...views);
+      this.chunks.sort((a, b) => a.start - b.start);
+      this.notify();
+
+      // 说话段并发送转写。
+      const asr = this.options.asr;
+      await mapLimit(views.filter((v) => v.state === "queued"), ASR_CONCURRENCY, async (view) => {
+        view.state = "asr";
+        const frames = range.frames.filter((f) => f.t >= view.sendStart - 1 && f.t < view.sendEnd);
+        const m4a = muxM4a(range.config, frames);
+        try {
+          const result = await transcribe(asr, m4a, signal);
+          view.rawText = result.text;
+          view.asrMs = result.ms;
+          this.diag.asr.push({ ms: result.ms, bytes: m4a.length, audioSec: (view.sendEnd - view.sendStart) / 1000 });
+          recordAsr(asr.custom, (view.sendEnd - view.sendStart) / 1000);
+        } catch (error) {
+          if (signal.aborted) throw error;
+          view.state = "error";
+          this.diag.asrErrors.push((error as Error).message);
+          if (error instanceof ApiError && [401, 402, 403].includes(error.status)) throw error;
+        }
+      });
+
+      // 按顺序收尾：非日语丢弃、硬切处去重、分句、估时间。
+      for (const view of views) {
+        if (view.state === "music" || view.state === "error") {
+          run.lastText = "";
+          continue;
+        }
+        let text = view.rawText ?? "";
+        if (nonJapanese(text).flag) {
+          view.state = "music";
+          view.reason = "non-japanese";
+          this.diag.music.nonJapanese++;
+          run.lastText = "";
+          continue;
+        }
+        // 开头被剪过就没有和上一段重叠的那截了，不用去重。
+        if (view.forcedStart && view.sendStart === view.start && run.lastText !== "") {
+          const k = seamMatchLen(run.lastText.slice(-80), text);
+          if (k > 0) {
+            const cut = cutNormalized(text, k);
+            view.dupText = text.slice(0, cut);
+            text = text.slice(cut);
+          }
+        }
+        const sentences = splitSentences(text).filter((s) => !HALLUCINATIONS.test(s));
+        if (sentences.length === 0) {
+          view.state = "empty";
+          continue;
+        }
+        view.state = "speech";
+        this.diag.music.speech++;
+        if (view.music == null) this.diag.music.unscreened++;
+        run.lastText = (run.lastText + text).slice(-160);
+        this.addCues(view, sentences);
+      }
+
+      const last = planned[planned.length - 1] as (typeof planned)[number] | undefined;
+      if (last != null) {
+        run.end = abs(last.ownEnd);
+        run.forcedEnd = last.forcedEnd;
+      } else {
+        // 离下一段或节目结尾只剩不到 0.3 s，切不出段（只有到了边界才会这样）：当作处理到了边界。
+        // 以前这里直接取最后一个，空数组时报 "undefined is not an object (evaluating '_.ownEnd')"，
+        // 这一段卡住不往后走，也不和后面那段合并（12-19 iPhone 诊断）。
+        run.end = Math.max(run.end, windowEnd);
+        run.forcedEnd = false;
+      }
+      run.fresh = false;
+      if (reachedLimit && next != null && run.end >= next.start - 50) {
+        // 追上了后面一段已经处理过的范围：合并成一段。
+        run.end = Math.max(run.end, next.end);
+        run.forcedEnd = next.forcedEnd;
+        run.lastText = next.lastText;
+        this.runs = this.runs.filter((r) => r !== next);
+      }
+      this.notify();
+      this.pumpTranslation();
+    } finally {
+      this.windowBusy = false;
+    }
+  }
+
+  /** 一段的句子按字数比例分到这段说话的时间范围里（Qwen3-ASR 没有时间戳；两头剪过的段只分到剩下的那一截）。 */
+  private addCues(view: ChunkView, sentences: string[]): void {
+    const weights = sentences.map((s) => Math.max(1, norm(s).length));
+    const total = weights.reduce((a, b) => a + b, 0);
+    const span = view.speechEnd - view.speechStart;
+    let t = view.speechStart;
+    const added: Cue[] = [];
+    sentences.forEach((sentence, i) => {
+      const end = i === sentences.length - 1 ? view.speechEnd : t + (span * weights[i]) / total;
+      const ja = this.glossary.applyCorrections(cleanFillers(sentence));
+      if (ja !== "") {
+        added.push({ id: this.nextCueId++, start: t, end, jaRaw: sentence, ja, zh: null, zhState: "pending", zhTries: 0, chunkId: view.id });
+      }
+      t = end;
+    });
+    if (added.length === 0) return;
+    this.cues.push(...added);
+    this.cues.sort((a, b) => a.start - b.start);
+    this.diag.markFirst("ja");
+    for (const cue of added) this.diag.noteCue("ja", cue.start);
+  }
+
+  /** 播放位置；离这档节目太远（播放器刚换源时可能给出 1970 年之类的值）就当还不知道。 */
+  private position(): number | null {
+    const position = this.options.getPosition();
+    if (position == null || !Number.isFinite(position)) return null;
+    const margin = 10 * 60_000;
+    return position >= this.source.programStart - margin && position <= this.source.programEnd + margin ? position : null;
+  }
+
+  private contextBefore(start: number): { ja: string; zh: string }[] {
+    const done = this.cues.filter((c) => c.end <= start + 1 && c.zhState === "done" && c.zh != null);
+    return done.slice(-6).map((c) => ({ ja: c.jaRaw, zh: c.zh ?? "" }));
+  }
+
+  /**
+   * 翻译队列，两条通道：平时一次一批（约 40 s，不急时攒够再发）；正在翻一批不急的时候，
+   * 播放位置附近又出现没翻的句子（刚拖动过、或者刚开字幕），另开一个请求先翻它们，不排队。
+   */
+  private pumpTranslation(): void {
+    while (!this.stopped && this.inflight < 2) {
+      const position = this.position() ?? 0;
+      const pending = this.cues.filter((c) => c.zhState === "pending" && c.end >= position - 5_000);
+      if (pending.length === 0) return;
+      const first = pending[0];
+      const span = pending[pending.length - 1].end - first.start;
+      const urgent = first.start - position < 30_000;
+      if (this.inflight > 0 && !urgent) return;
+      const moreComing = this.windowBusy || this.status.phase === "working";
+      if (!urgent && span < BATCH_MS && moreComing) return;
+      const batch: Cue[] = [];
+      for (const cue of pending) {
+        if (batch.length >= 24 || cue.start - first.start >= BATCH_MS) break;
+        batch.push(cue);
+      }
+      this.inflight++;
+      // translateBatch 一开始就同步把这批标成 streaming，下一轮不会重复取到。
+      void this.translateBatch(batch).finally(() => {
+        this.inflight--;
+        this.pumpTranslation();
+      });
+    }
+  }
+
+  private async translateBatch(batch: Cue[]): Promise<void> {
+    for (const cue of batch) cue.zhState = "streaming";
+    const { program, stationName, mt } = this.options;
+    const prompt = buildPrompt(stationName, program, this.glossary, this.contextBefore(batch[0].start), batch.map((c) => ({ ja: c.jaRaw })));
+    const sourceChars = batch.reduce((n, c) => n + c.jaRaw.length, 0);
+    const position = this.position() ?? batch[0].start;
+    const t0 = performance.now();
+    let firstLineMs: number | null = null;
+    this.diag.event("translate", `发出 ${batch.length} 行（${sourceChars} 字），第一句在播放位置${batch[0].start >= position ? "后" : "前"} ${Math.abs(Math.round((batch[0].start - position) / 1000))} s`);
+    const apply = (content: string, complete: boolean) => {
+      let changed = false;
+      for (const [n, zh] of parseTranslations(content, batch.length, complete)) {
+        const cue = batch[n - 1];
+        if (cue.zh !== zh) {
+          if (cue.zh == null) this.diag.noteCue("zh", cue.start);
+          cue.zh = zh;
+          changed = true;
+        }
+      }
+      if (changed) {
+        firstLineMs ??= performance.now() - t0;
+        this.diag.markFirst("zh");
+        this.notify();
+      }
+    };
+    try {
+      const result = await streamChat(mt, prompt, Math.min(2000, 400 + 2 * sourceChars), (content) => apply(content, false), this.abort.signal);
+      recordChat(mt.custom, result.usage);
+      apply(result.content, true);
+      for (const cue of batch) cue.zhState = cue.zh != null ? "done" : "error";
+      this.diag.event("translate", `完成：首字 ${Math.round(result.ttftMs ?? -1)} ms，第一行 ${Math.round(firstLineMs ?? -1)} ms，全部 ${Math.round(result.totalMs)} ms`);
+      const notes = absorbGlossaryNotes(result.content, this.glossary, batch.map((c) => c.jaRaw).join("\n"));
+      if (notes.added.length > 0) this.diag.glossaryNotes.push(`新增 ${notes.added.join("、")}`);
+      if (notes.corrected.length > 0) {
+        this.diag.glossaryNotes.push(`更正 ${notes.corrected.join("、")}`);
+        for (const cue of this.cues) cue.ja = this.glossary.applyCorrections(cleanFillers(cue.jaRaw));
+      }
+      if (notes.ignoredCorrections.length > 0) this.diag.glossaryNotes.push(`更正没改日文（只统一译法）${notes.ignoredCorrections.join("、")}`);
+      if (notes.full.length > 0) this.diag.glossaryNotes.push(`满 ${MAX_NEW_TERMS} 个，没收 ${notes.full.join("、")}`);
+      this.diag.translations.push({
+        ttftMs: result.ttftMs,
+        totalMs: result.totalMs,
+        lines: batch.length,
+        promptTokens: result.usage?.prompt_tokens,
+        completionTokens: result.usage?.completion_tokens,
+        cacheHitTokens: result.usage?.prompt_cache_hit_tokens,
+      });
+    } catch (error) {
+      if (this.stopped) return;
+      this.diag.translateErrors.push((error as Error).message);
+      for (const cue of batch) {
+        if (cue.zh != null) {
+          cue.zhState = "done";
+        } else {
+          cue.zhTries++;
+          cue.zhState = cue.zhTries >= 2 ? "error" : "pending";
+        }
+      }
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        this.setStatus({ phase: "error", error: "key", detail: error.message });
+      } else if (error instanceof ApiError && error.status === 402) {
+        this.setStatus({ phase: "error", error: "balance", detail: error.message });
+      } else {
+        await sleep(1_500);
+      }
+    }
+    this.notify();
+  }
+}
+
+export function createSubtitleEngine(options: EngineOptions): SubtitleEngine {
+  const engine = new SubtitleEngine(options);
+  engine.start();
+  return engine;
+}

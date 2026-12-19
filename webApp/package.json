@@ -4,8 +4,8 @@
   "version": "1.0.2",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
+    "dev": "node ./scripts/copy-mediapipe.mjs && vite",
+    "build": "node ./scripts/copy-mediapipe.mjs && tsc -b && vite build",
     "preview": "vite preview --host 0.0.0.0",
     "generate:worker-data": "node ./scripts/generate-worker-data.mjs",
     "typecheck:worker": "tsc -p tsconfig.worker.json",
@@ -14,6 +14,7 @@
     "deploy:cloudflare": "wrangler deploy --config ../wrangler.jsonc"
   },
   "dependencies": {
+    "@mediapipe/tasks-audio": "1.1.1",
     "hls.js": "^1.5.18",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

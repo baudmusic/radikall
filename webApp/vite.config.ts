@@ -36,6 +36,8 @@ export default defineConfig({
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         globPatterns: ["**/*.{js,css,html,svg,png,webmanifest}"],
+        // 字幕（beta）的代码、音乐检测的 WASM 和模型：只在用户打开字幕时才下载（存进 Cache Storage），不预缓存。
+        globIgnores: ["subtitles/**", "**/subtitleEngine-*.js", "**/yamnet.worker-*.js"],
         skipWaiting: true,
         // 开播提醒的系统通知：点通知回到页面并开始播放那个台（public/sw-notify.js）。
         importScripts: ["sw-notify.js"],
@@ -63,6 +65,10 @@ export default defineConfig({
       }
     })
   ],
+  // 音乐检测的 Web Worker 里会动态 import MediaPipe 的 WASM 加载器，要用 ES 模块格式。
+  worker: {
+    format: "es",
+  },
   server: {
     host: "0.0.0.0",
     port: 5173,

@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import type Hls from "hls.js";
 import { api } from "./api/client";
@@ -38,6 +38,13 @@ import { tourCopy } from "./tour/tourCopy";
 import { SearchHint, TourTipLayer, WelcomeTour } from "./tour/TourViews";
 import { useTour } from "./tour/useTour";
 import { StationSection } from "./StationSection";
+import { subtitleCopy, subtitleDisclaimer } from "./subtitles/copy";
+import { updateSubtitleSettings, useSubtitleSettings } from "./subtitles/settings";
+import { SubtitlePanel } from "./subtitles/SubtitlePanel";
+import { customReady, resolveProviders } from "./subtitles/providers";
+import { SubtitleAdvanced, SubtitleKeyField, SubtitleModels, SubtitleSpending, SubtitleTestField, useYamnetCached } from "./subtitles/SubtitleSettings";
+import { useSubtitleEngine } from "./subtitles/useSubtitleEngine";
+import { YAMNET_DOWNLOAD_BYTES } from "./subtitles/yamnetAssets";
 import {
   ALL_AREAS_ID,
   areaLabel,
@@ -159,10 +166,12 @@ export default function App() {
   const lcopy = libraryCopy(language);
   const libraryState = useLibrary();
   const extra = settingsCopy(language);
+  const scopy = subtitleCopy(language);
   const settingsSections = [
     { id: "settings-language", title: extra.languageSectionTitle },
     { id: "settings-region", title: extra.regionSectionTitle },
     { id: "settings-appearance", title: extra.appearanceSectionTitle },
+    { id: "settings-subtitles", title: subtitleCopy(language).sectionTitle },
     { id: "settings-general", title: extra.generalSectionTitle },
     { id: "settings-about", title: extra.aboutTitle },
   ];
@@ -303,6 +312,29 @@ export default function App() {
     }, 1000);
     return () => window.clearInterval(timerId);
   }, [replayPlaying]);
+
+  // 字幕（beta）：打开了、正在回听、转写和翻译都有可用的服务（硅基流动 key 或高级里的自定义）时才加载字幕引擎（见 subtitles/useSubtitleEngine.ts）。
+  // 播放位置精确到帧：直接读播放器的 PROGRAM-DATE-TIME；还在缓冲时退回最后记下的位置。
+  const subtitleSettings = useSubtitleSettings();
+  const getPlaybackPosition = useCallback((): number | null => {
+    const audio = audioRef.current;
+    const position = audio == null ? null : playbackDateMillis(audio, hlsRef.current);
+    return position ?? (replayRef.current != null ? replayPositionRef.current : null);
+  }, []);
+  const subtitleProviders = useMemo(() => resolveProviders(subtitleSettings), [subtitleSettings]);
+  const subtitlesReady = subtitleProviders.asr != null && subtitleProviders.mt != null;
+  const subtitleState = useSubtitleEngine({
+    active: subtitleSettings.enabled && playback.replay != null,
+    asr: subtitleProviders.asr,
+    mt: subtitleProviders.mt,
+    program: playback.replay?.program ?? null,
+    stationName: playback.currentStation?.name ?? "",
+    preferredAreaId: playback.resolvedAreaId,
+    isPlaying: playback.isPlaying,
+    getPosition: getPlaybackPosition,
+    getPlayerSession: () => replaySessionRef.current,
+  });
+  const yamnetCached = useYamnetCached(overlay === "settings");
 
   useEffect(() => {
     currentAreaRef.current = selectedAreaId;
@@ -1818,6 +1850,45 @@ export default function App() {
                   </SettingsRow>
                 </SettingsSectionCard>
 
+                <SettingsSectionCard id="settings-subtitles" title={scopy.sectionTitle} description={scopy.sectionDescription}>
+                  <SettingsRow title={scopy.switchTitle} subtitle={subtitlesReady ? scopy.switchSubtitle : scopy.needKey}>
+                    <SettingsSwitch
+                      label={scopy.switchTitle}
+                      checked={subtitleSettings.enabled}
+                      onChange={(checked) => {
+                        if (checked && !subtitlesReady) {
+                          return;
+                        }
+                        updateSubtitleSettings({ enabled: checked });
+                      }}
+                    />
+                  </SettingsRow>
+                  <SettingsRow title={scopy.keyTitle} subtitle={scopy.keySubtitle} stack>
+                    <SubtitleKeyField language={language} />
+                  </SettingsRow>
+                  <SettingsRow title={scopy.testTitle} subtitle={scopy.testSubtitle} stack>
+                    <SubtitleTestField language={language} />
+                  </SettingsRow>
+                  <SettingsRow title={scopy.spendTitle} subtitle={scopy.spendSubtitle} stack>
+                    <SubtitleSpending language={language} />
+                  </SettingsRow>
+                  <SettingsRow title={scopy.modelsTitle} subtitle={scopy.modelsSubtitle} stack>
+                    <SubtitleModels language={language} />
+                  </SettingsRow>
+                  <SettingsRow
+                    title={scopy.advancedTitle}
+                    subtitle={customReady(subtitleSettings.customAsr) || customReady(subtitleSettings.customMt)
+                      ? scopy.advancedInUse([customReady(subtitleSettings.customAsr) ? scopy.asrGroup : "", customReady(subtitleSettings.customMt) ? scopy.mtGroup : ""].filter(Boolean).join(" / "))
+                      : scopy.advancedSubtitle}
+                    stack
+                  >
+                    <SubtitleAdvanced language={language} />
+                  </SettingsRow>
+                  <SettingsRow title={scopy.modelTitle} subtitle={scopy.modelSubtitle(Math.round(YAMNET_DOWNLOAD_BYTES / 1e6))}>
+                    <span className="subtitle-model-state">{yamnetCached ? scopy.modelCached : scopy.modelNotCached}</span>
+                  </SettingsRow>
+                </SettingsSectionCard>
+
                 <SettingsSectionCard id="settings-general" title={extra.generalSectionTitle} description={extra.generalSectionDescription}>
                   <SettingsRow title={extra.clearCacheTitle}>
                     <button type="button" className="settings-button" onClick={() => void clearLocalCaches()}>
@@ -1854,6 +1925,9 @@ export default function App() {
                   </SettingsAboutBlock>
                   <SettingsAboutBlock title={extra.aboutDisclaimerLabel} body={extra.aboutDisclaimerBody} accent="blue">
                     <p className="settings-about-note">{extra.aboutFontNotice}</p>
+                  </SettingsAboutBlock>
+                  <SettingsAboutBlock title={subtitleDisclaimer(language).title} body={subtitleDisclaimer(language).body} accent="blue">
+                    <p className="settings-about-note">{subtitleDisclaimer(language).note}</p>
                   </SettingsAboutBlock>
                 </SettingsSectionCard>
               </div>
@@ -1910,6 +1984,9 @@ export default function App() {
                 }
               }}
               favorites={playerFavorites}
+              subtitlePanel={detailIsCurrent && playback.replay != null && subtitleSettings.enabled ? (
+                <SubtitlePanel language={language} state={subtitleState} getPosition={getPlaybackPosition} isPlaying={playback.isPlaying} />
+              ) : null}
               tourDemo={tour.active?.id === "scrub"}
               onTourDone={tour.done}
             />

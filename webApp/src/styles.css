@@ -7890,3 +7890,480 @@ button.schedule-row:hover .schedule-play {
     display: none;
   }
 }
+
+/*
+ * 字幕（beta，回听时）：放在舞台卡片下面、简介上面。没有色块，和简介、日志一样用细线分隔。
+ * 日文小字在上、中文大字在下；前一句留在上面、淡一点。高度留够两行，换句时不跳。
+ */
+.subtitle-panel {
+  padding-bottom: 18px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.subtitle-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.subtitle-beta {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid var(--accent);
+  border-radius: 9px;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+  vertical-align: 2px;
+}
+
+.subtitle-status {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.subtitle-status.error {
+  color: var(--accent);
+}
+
+.subtitle-actions {
+  display: flex;
+  gap: 14px;
+}
+
+.subtitle-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.subtitle-link:hover,
+.subtitle-link[aria-expanded="true"] {
+  color: var(--info);
+}
+
+.subtitle-stage {
+  min-height: 104px;
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.subtitle-previous {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+}
+
+.subtitle-current {
+  display: grid;
+  gap: 4px;
+}
+
+.subtitle-ja {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.subtitle-zh {
+  margin: 0;
+  color: var(--ink);
+  font-size: 19px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.subtitle-music,
+.subtitle-waiting {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.subtitle-diag {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--line-strong);
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.subtitle-diag p {
+  margin: 0;
+}
+
+.subtitle-diag-error {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+.subtitle-diag-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin-top: 10px;
+}
+
+.subtitle-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.subtitle-report {
+  width: 100%;
+  min-height: 160px;
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: 11px/1.5 ui-monospace, Menlo, Consolas, monospace;
+}
+
+/* 设置页：key 输入框（细边框，和其他输入框一样没有底色）。 */
+.subtitle-key {
+  width: min(100%, 420px);
+  display: grid;
+  gap: 8px;
+}
+
+.subtitle-key-row {
+  display: flex;
+  gap: 10px;
+}
+
+.subtitle-key-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  transition: border-color 240ms var(--ease);
+}
+
+.subtitle-key-input:hover,
+.subtitle-key-input:focus {
+  border-color: var(--info);
+  outline: none;
+}
+
+.subtitle-key-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.subtitle-key-foot .ok {
+  color: var(--info);
+}
+
+.subtitle-key-foot .bad {
+  color: var(--accent);
+}
+
+.subtitle-key-foot .ok,
+.subtitle-key-foot .bad {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.subtitle-key-foot small {
+  color: var(--ink-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.subtitle-key-reveal {
+  flex: none;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--info);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.subtitle-key-foot a {
+  flex: none;
+  color: var(--info);
+}
+
+.subtitle-model-state {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+@media (min-width: 761px) {
+  .subtitle-key {
+    width: 360px;
+  }
+}
+
+/* 设置页「测试」：结果两行，小字标签（耗时）在上、内容在下；失败时整块用朱色。 */
+.subtitle-test {
+  width: min(100%, 420px);
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+
+.subtitle-test-result {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.subtitle-test-result p {
+  margin: 0;
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.subtitle-test-result small,
+.subtitle-test-detail {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.subtitle-test-result.bad span {
+  color: var(--accent);
+}
+
+/* 「高级：自定义」：默认收起，展开时高度平滑过渡（grid 0fr → 1fr）；两组细线分隔，没有色块。 */
+.subtitle-advanced {
+  width: min(100%, 420px);
+  display: grid;
+  justify-items: start;
+}
+
+.subtitle-advanced-toggle {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--info);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.subtitle-advanced-body {
+  width: 100%;
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 320ms var(--ease), opacity 240ms var(--ease);
+}
+
+.subtitle-advanced-body[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.subtitle-advanced-inner {
+  min-height: 0;
+  overflow: hidden;
+  display: grid;
+  gap: 4px;
+}
+
+.subtitle-endpoint {
+  margin: 12px 0 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.subtitle-endpoint legend {
+  float: left;
+  width: 100%;
+  margin-bottom: 4px;
+  padding: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.subtitle-endpoint-state {
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.subtitle-endpoint-state.on {
+  color: var(--info);
+}
+
+.subtitle-endpoint label {
+  margin-top: 4px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.subtitle-endpoint-hint,
+.subtitle-advanced-note {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.subtitle-advanced-note {
+  margin-top: 12px;
+}
+
+.subtitle-endpoint-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.subtitle-endpoint-actions .ok {
+  color: var(--info);
+}
+
+.subtitle-endpoint-actions .bad {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 761px) {
+  .subtitle-test,
+  .subtitle-advanced {
+    width: 360px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .subtitle-advanced-body {
+    transition: none;
+  }
+}
+
+/* 「花了多少」：本月金额大一点，累计和明细小字；「用到的模型」：标签一列、模型名等宽字一列。 */
+.subtitle-spend {
+  width: min(100%, 420px);
+  display: grid;
+  gap: 4px;
+}
+
+.subtitle-spend-main {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.subtitle-spend-main strong {
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.subtitle-spend-main span,
+.subtitle-spend small {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.subtitle-spend-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+.subtitle-spend-actions a {
+  color: var(--info);
+}
+
+.subtitle-models {
+  width: min(100%, 420px);
+  margin: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.subtitle-models div {
+  display: grid;
+  grid-template-columns: 5.5em minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+}
+
+.subtitle-models dt {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.subtitle-models dd {
+  margin: 0;
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.subtitle-models code {
+  color: var(--ink);
+  font: 13px/1.5 ui-monospace, Menlo, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.subtitle-models dd span {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+@media (min-width: 761px) {
+  .subtitle-spend,
+  .subtitle-models {
+    width: 360px;
+  }
+}
