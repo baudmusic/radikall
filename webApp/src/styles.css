@@ -274,7 +274,13 @@ a {
  * 右边细边框搜索框（手机上是放大镜，点了在下面展开）和齿轮。没有色块，悬停只改颜色。
  * 页面铺满到屏幕最顶上（viewport-fit=cover），顶部要让出状态栏 / 刘海；没有刘海时这个值是 0。
  */
+/*
+ * 顶栏（和它的地区菜单）要压在下面的电台卡片上面。手机上顶栏和内容都是 .tab-view，淡入动画留下的 transform
+ * 让两者各自成一层、同一高度，后面的内容层会盖住地区菜单，所以这里明确把顶栏这一层抬高。
+ */
 .home-header {
+  position: relative;
+  z-index: 5;
   padding-top: env(safe-area-inset-top);
 }
 
