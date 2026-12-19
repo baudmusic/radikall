@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>YAMNet 音乐检测（浏览器内）</title>
+<style>
+  body { margin: 32px; font: 14px/1.6 "PingFang SC", "Microsoft YaHei UI", sans-serif; background: #fffffb; color: #1c1c1c; }
+  pre { white-space: pre-wrap; color: #656765; }
+</style>
+</head>
+<body>
+<h1 style="font-size:17px">YAMNet 音乐检测（MediaPipe Audio Classifier，在浏览器里跑）</h1>
+<pre id="log"></pre>
+<script type="module">
+// 在浏览器里对每个片段做 YAMNet 分类（每 0.975 s 一个窗口），结果 POST 给本地 serve.mjs 存盘。
+// 原型里是在上传 ASR 之前对每段跑一遍，唱歌段不送 ASR。
+// mp=1.1.1：固定 MediaPipe 版本（12-19 起原型用 1.1.1），结果存成 yamnet-<片段>-mp111.json，和默认（最新版）的对照。
+const mp = new URLSearchParams(location.search).get("mp");
+const pkg = mp ? `@mediapipe/tasks-audio@${mp}` : "@mediapipe/tasks-audio";
+const { AudioClassifier, FilesetResolver } = await import(`https://cdn.jsdelivr.net/npm/${pkg}/+esm`);
+
+const log = (s) => (document.getElementById("log").textContent += s + "\n");
+const SPEECH = ["Speech", "Child speech, kid speaking", "Conversation", "Narration, monologue", "Shout", "Yell", "Laughter"];
+const SING = ["Singing", "Choir", "Male singing", "Female singing", "Child singing", "Synthetic singing", "Rapping", "Humming", "Vocal music", "A capella"];
+const params = new URLSearchParams(location.search);
+const clips = (params.get("clips") ?? "A-talk,B-bgm,C-song,D-multi,E-songs").split(",");
+// dir=label：标注用的 30 分钟长片段（out/label/）。
+const dir = params.get("dir") ?? "clips";
+
+const t0 = performance.now();
+const fileset = await FilesetResolver.forAudioTasks(`https://cdn.jsdelivr.net/npm/${pkg}/wasm`);
+const classifier = await AudioClassifier.createFromOptions(fileset, {
+  baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite" },
+  maxResults: -1,
+});
+const loadMs = Math.round(performance.now() - t0);
+log(`模型加载 ${loadMs} ms`);
+
+const summary = [];
+for (const name of clips) {
+  const buf = await (await fetch(`${dir}/${name}.m4a`)).arrayBuffer();
+  const ctx = new OfflineAudioContext(1, 16000, 16000);
+  const audio = await ctx.decodeAudioData(buf); // 解码并重采样到 16 kHz
+  const data = audio.getChannelData(0);
+  const c0 = performance.now();
+  const results = classifier.classify(data, 16000);
+  const ms = Math.round(performance.now() - c0);
+  const windows = results.map((r) => {
+    const scores = Object.fromEntries(r.classifications[0].categories.map((c) => [c.categoryName, c.score]));
+    const pick = (names) => Math.max(0, ...names.map((n) => scores[n] ?? 0));
+    const top = r.classifications[0].categories.slice(0, 5).map((c) => [c.categoryName, +c.score.toFixed(3)]);
+    return { t: r.timestampMs / 1000, speech: +pick(SPEECH).toFixed(3), singing: +pick(SING).toFixed(3), music: +(scores.Music ?? 0).toFixed(3), top };
+  });
+  const payload = { name, seconds: audio.duration, windows: windows.length, classifyMs: ms, loadMs, results: windows };
+  await fetch(`save?name=yamnet-${name}${mp ? `-mp${mp.replaceAll(".", "")}` : ""}`, { method: "POST", body: JSON.stringify(payload) });
+  summary.push(`${name}: ${audio.duration.toFixed(0)} s 音频，${windows.length} 个窗口，分类 ${ms} ms`);
+  log(summary.at(-1));
+}
+window.yamnetDone = summary;
+log("完成");
+</script>
+</body>
+</html>

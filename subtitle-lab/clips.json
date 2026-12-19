@@ -1,0 +1,54 @@
+[
+  {
+    "name": "A-talk",
+    "label": "纯聊天",
+    "raw": "rawA-talk",
+    "station": "TBS",
+    "ft": "20261215010000",
+    "cropStart": 0,
+    "cropDur": 150,
+    "why": "伊集院光一个人的开场闲聊，没有 BGM（停顿处底噪 −45 dB 左右）。中段他边做深蹲边说话。"
+  },
+  {
+    "name": "B-bgm",
+    "label": "说话垫 BGM",
+    "raw": "rawF-bgm",
+    "station": "FMJ",
+    "ft": "20261214100000",
+    "cropStart": 0,
+    "cropDur": 150,
+    "why": "STEP ONE 两位 DJ 采访嘉宾絢香，三人对谈，全程垫 BGM（停顿处底噪 −27 dB 左右）；后段插了一小段音乐。嘉宾名不在番組表里。"
+  },
+  {
+    "name": "C-song",
+    "label": "歌曲前后衔接",
+    "raw": "rawC-song",
+    "station": "FMJ",
+    "ft": "20261214060000",
+    "cropStart": 100,
+    "cropDur": 150,
+    "why": "广告 → 播客广告 → 台标 → SUPERFLY「愛をこめて花束を」（日语歌词）。J-WAVE 早间节目是广告、台标直接接歌，没有 DJ 串场。"
+  },
+  {
+    "name": "D-multi",
+    "label": "多人抢话",
+    "raw": "rawD-multi",
+    "station": "LFR",
+    "ft": "20261215030000",
+    "cropStart": 0,
+    "cropDur": 150,
+    "why": "モナキ两人 + 嘉宾 HG 等，嘉宾在登场音乐上大喊着进场，之后多人你一句我一句的面试小品。"
+  },
+  {
+    "name": "E-songs",
+    "label": "英文歌连播（只测音乐检测）",
+    "raw": "rawE-song",
+    "station": "FMJ",
+    "ft": "20261214060000",
+    "cropStart": 0,
+    "cropDur": 300,
+    "musicOnly": true,
+    "onlyAsr": ["sf-qwen3asr-s", "groq-v3-s-ctx"],
+    "why": "开头约 47 秒是古典乐赞助旁白和律所广告（说话），之后是藤井風的三首英文歌连播，中间没有 DJ。只用来测音乐检测，不翻译。"
+  }
+]

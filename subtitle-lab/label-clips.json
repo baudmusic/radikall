@@ -1,0 +1,30 @@
+[
+  {
+    "name": "L1-802-tacty",
+    "title": "on-air with TACTY IN THE MORNING（FM802）",
+    "station": "802",
+    "area": "JP27",
+    "ft": "20261216080000",
+    "to": "20261216090000",
+    "start": "20261216080000",
+    "seconds": 1800
+  },
+  {
+    "name": "L2-fmj-hot100",
+    "title": "SAISON CARD TOKIO HOT 100 PART4（J-WAVE）",
+    "station": "FMJ",
+    "ft": "20261213160000",
+    "to": "20261213170000",
+    "start": "20261213160000",
+    "seconds": 1800
+  },
+  {
+    "name": "L3-fmt-momoclo",
+    "title": "ももいろクローバーZのハッピー・クローバー！TOP10（TOKYO FM）",
+    "station": "FMT",
+    "ft": "20261213160000",
+    "to": "20261213165500",
+    "start": "20261213160000",
+    "seconds": 1800
+  }
+]

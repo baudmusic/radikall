@@ -1,0 +1,8 @@
+{
+  "_说明": "音乐检测的人工标注（秒，相对片段开头）。没有逐秒听，依据：各模型转写的时间戳（v3 无 prompt 的歌词从 65.2 s 开始）、SenseVoice 的 🎼 标签、底噪和 4 kHz 以上能量。speech=只有说话，speech+music=说话垫音乐（要保留），music=纯音乐，singing=唱歌。后两类是该丢弃的。",
+  "A-talk": [[0, 150, "speech"]],
+  "B-bgm": [[0, 150, "speech+music"]],
+  "C-song": [[0, 43, "speech+music"], [43, 52, "speech+music"], [52, 65, "music"], [65, 150, "singing"]],
+  "D-multi": [[0, 56, "speech+music"], [56, 150, "speech"]],
+  "E-songs": [[0, 47, "speech+music"], [47, 300, "singing"]]
+}

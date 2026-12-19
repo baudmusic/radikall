@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>音乐标注 · Radikall 字幕</title>
+<style>
+  :root { --ink: #1c1c1c; --ink2: #656765; --line: #1c1c1c22; --red: #d0104c; --blue: #005caf; --page: #fffffb; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 28px 36px 60px; font: 14px/1.6 "PingFang SC", "Microsoft YaHei UI", sans-serif; background: var(--page); color: var(--ink); }
+  h1 { margin: 0 0 4px; font-size: 20px; }
+  .sub { color: var(--ink2); margin: 0 0 18px; }
+  .tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+  .tabs button { border: 1px solid var(--line); background: none; border-radius: 18px; padding: 6px 14px; font: inherit; cursor: pointer; color: var(--ink); }
+  .tabs button[aria-pressed="true"] { border-color: var(--red); color: var(--red); }
+  .tabs .done { color: var(--blue); margin-left: 6px; }
+  .player { display: flex; align-items: center; gap: 18px; margin: 6px 0 14px; }
+  .play { width: 56px; height: 56px; border-radius: 50%; border: 0; background: var(--red); color: #fff; font-size: 20px; cursor: pointer; }
+  .time { font: 600 22px/1 ui-monospace, Menlo, Consolas, monospace; }
+  .rate { color: var(--ink2); }
+  .state { display: flex; gap: 10px; margin-left: auto; }
+  .pill { border: 1px solid var(--line); border-radius: 14px; padding: 2px 12px; color: var(--ink2); }
+  .pill.on.song { border-color: var(--red); color: #fff; background: var(--red); }
+  .pill.on.talk { border-color: var(--blue); color: #fff; background: var(--blue); }
+  .timeline { position: relative; height: 64px; border-top: 1px solid var(--ink); border-bottom: 1px solid var(--line); cursor: pointer; user-select: none; }
+  .seg { position: absolute; top: 10px; height: 26px; }
+  .seg.song { background: #d0104c40; border-left: 2px solid var(--red); border-right: 2px solid var(--red); }
+  .seg.talk { top: 40px; height: 14px; background: #005caf60; }
+  .seg.open { opacity: 0.55; }
+  .onair { position: absolute; top: 0; width: 1px; height: 100%; background: var(--ink2); opacity: 0.45; }
+  .onair span { position: absolute; top: -18px; left: 3px; font-size: 11px; white-space: nowrap; color: var(--ink2); max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+  .head { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); }
+  .scale { display: flex; justify-content: space-between; color: var(--ink2); font-size: 11px; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(260px, 360px); gap: 36px; margin-top: 30px; }
+  .keys { border-top: 1px solid var(--ink); padding-top: 10px; }
+  .keys table { border-collapse: collapse; width: 100%; }
+  .keys td { padding: 5px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  kbd { display: inline-block; min-width: 26px; padding: 1px 7px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; font: 12px ui-monospace, Menlo, Consolas, monospace; text-align: center; }
+  .list { border-top: 1px solid var(--ink); padding-top: 10px; max-height: 360px; overflow: auto; }
+  .row { display: flex; gap: 10px; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--line); }
+  .row .k { width: 44px; font-size: 12px; }
+  .row .k.song { color: var(--red); }
+  .row .k.talk { color: var(--blue); }
+  .row .t { font-family: ui-monospace, Menlo, Consolas, monospace; cursor: pointer; }
+  .row button { margin-left: auto; border: 0; background: none; color: var(--ink2); cursor: pointer; font-size: 16px; }
+  .songs { margin-top: 18px; color: var(--ink2); font-size: 12px; }
+  .songs div { cursor: pointer; }
+  .songs div:hover { color: var(--blue); }
+  .save { color: var(--ink2); font-size: 12px; margin-top: 8px; min-height: 20px; }
+  .finish { margin-top: 14px; border: 1px solid var(--blue); color: var(--blue); background: none; border-radius: 18px; padding: 6px 16px; font: inherit; cursor: pointer; }
+  .note { color: var(--ink2); font-size: 12px; }
+  .problem { margin: 0 0 18px; padding: 14px 18px; border: 1px solid var(--red); border-radius: 10px; color: var(--red); font-size: 15px; line-height: 1.7; }
+  .problem[hidden] { display: none; }
+</style>
+</head>
+<body>
+<h1>音乐标注</h1>
+<p class="sub">用来重新定 YAMNet（音乐识别）的阈值。点播放，听到歌开始、结束各按一下 <kbd>S</kbd>；歌里 DJ 开口说话（压前奏、间奏、尾奏）的那几秒，开始、结束各按一下 <kbd>D</kbd>。每按一下都自动保存。</p>
+<div class="problem" id="problem" hidden></div>
+<div class="tabs" id="tabs"></div>
+
+<div class="player">
+  <button class="play" id="play" title="空格">▶</button>
+  <div>
+    <div class="time" id="time">0:00</div>
+    <div class="rate" id="rate">1×</div>
+  </div>
+  <div class="state">
+    <span class="pill song" id="songState">歌：没在标</span>
+    <span class="pill talk" id="talkState">DJ 说话：没在标</span>
+  </div>
+</div>
+<div class="timeline" id="timeline"></div>
+<div class="scale" id="scale"></div>
+<div class="save" id="save"></div>
+
+<div class="grid">
+  <div>
+    <div class="keys">
+      <table>
+        <tr><td><kbd>空格</kbd></td><td>播放 / 暂停</td></tr>
+        <tr><td><kbd>S</kbd></td><td>歌开始 / 歌结束（从前奏第一声到尾奏结束；jingle、几秒的片头曲不用标）</td></tr>
+        <tr><td><kbd>D</kbd></td><td>歌里 DJ 开口说话开始 / 结束（只在歌里标；平时垫着背景音乐说话不用标）</td></tr>
+        <tr><td><kbd>Z</kbd></td><td>撤销上一下</td></tr>
+        <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>后退 / 前进 5 秒（按住 Shift 是 30 秒）</td></tr>
+        <tr><td><kbd>N</kbd></td><td>跳到下一首（ON AIR 曲表）前 20 秒。曲表只精确到分钟，所以跳到前面一点</td></tr>
+        <tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td>速度 1× / 1.5× / 2×（找歌的起止用 1×，中间可以快进）</td></tr>
+      </table>
+      <p class="note">按键时间会自动往前减 0.3 秒（反应时间，倍速时按倍数放大）。标错了点右边列表里的 × 删掉，或者按 <kbd>Z</kbd>。点时间轴可以跳过去。</p>
+    </div>
+    <div class="songs" id="songs"></div>
+  </div>
+  <div>
+    <div class="list" id="list"></div>
+    <button class="finish" id="finish">这段标完了</button>
+  </div>
+</div>
+
+<audio id="audio" preload="auto"></audio>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const audio = $("audio");
+const REACTION = 0.3;
+let clips = [];
+let clip = null;
+let label = null; // { songs: [[a,b]], talkover: [[a,b]], openSong, openTalk, done }
+let history = [];
+
+const round2 = ([a, b]) => [Math.round(a * 100) / 100, Math.round(b * 100) / 100];
+const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const fmtPrecise = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+
+function showProblem(html) {
+  $("problem").innerHTML = html;
+  $("problem").hidden = false;
+}
+
+async function loadList() {
+  // 直接双击打开 label.html（file://）时取不到片段，也存不了标注：要通过标注服务器打开。
+  if (location.protocol === "file:") {
+    showProblem("这样打开取不到片段。请关掉这个页面，双击 <b>subtitle-lab</b> 文件夹里的 <b>label.cmd</b>：它会开一个服务器窗口，再自动打开这个页面（地址是 http://localhost:8765/label.html）。");
+    return;
+  }
+  try {
+    clips = await (await fetch("label-list", { cache: "no-store" })).json();
+  } catch (error) {
+    showProblem(`连不上标注服务器（${error.message}）。请双击 subtitle-lab 文件夹里的 <b>label.cmd</b> 重新打开，标注时别关那个黑色的服务器窗口。`);
+    return;
+  }
+  if (clips.length === 0) {
+    showProblem("没有找到片段：out/label/ 里还没有音频。在 subtitle-lab 里运行 <code>node fetch-label-clips.mjs</code> 下载。");
+    return;
+  }
+  renderTabs();
+  const first = clips.find((c) => !c.label?.done) ?? clips[0];
+  if (first) await openClip(first.name);
+}
+
+function renderTabs() {
+  $("tabs").innerHTML = "";
+  for (const c of clips) {
+    const b = document.createElement("button");
+    b.setAttribute("aria-pressed", String(clip?.name === c.name));
+    const n = c.label?.songs?.length ?? 0;
+    b.innerHTML = `${c.title} <span class="note">${n} 首已标</span>${c.label?.done ? '<span class="done">✓</span>' : ""}`;
+    b.onclick = () => openClip(c.name);
+    $("tabs").append(b);
+  }
+}
+
+async function openClip(name) {
+  if (clip) await save();
+  clip = clips.find((c) => c.name === name);
+  const saved = clip.label ?? {};
+  label = {
+    songs: saved.songs ?? [],
+    talkover: saved.talkover ?? [],
+    openSong: saved.openSong ?? null,
+    openTalk: saved.openTalk ?? null,
+    done: saved.done ?? false,
+  };
+  history = [];
+  audio.src = `label/${name}.m4a`;
+  audio.playbackRate = 1;
+  audio.currentTime = saved.lastPosition ?? 0;
+  renderTabs();
+  renderSongs();
+  render();
+}
+
+function markTime() {
+  return Math.max(0, audio.currentTime - REACTION * audio.playbackRate);
+}
+
+function toggle(kind) {
+  const t = markTime();
+  history.push(JSON.stringify(label));
+  if (kind === "song") {
+    if (label.openSong == null) label.openSong = t;
+    else {
+      label.songs.push([Math.min(label.openSong, t), Math.max(label.openSong, t)]);
+      label.songs.sort((a, b) => a[0] - b[0]);
+      label.openSong = null;
+    }
+  } else {
+    if (label.openTalk == null) label.openTalk = t;
+    else {
+      label.talkover.push([Math.min(label.openTalk, t), Math.max(label.openTalk, t)]);
+      label.talkover.sort((a, b) => a[0] - b[0]);
+      label.openTalk = null;
+    }
+  }
+  render();
+  save();
+}
+
+function undo() {
+  const last = history.pop();
+  if (last) {
+    label = JSON.parse(last);
+    render();
+    save();
+  }
+}
+
+let saveTimer = null;
+async function save() {
+  if (!clip || !label) return;
+  const body = {
+    clip: clip.name, title: clip.title, station: clip.station, start: clip.start,
+    firstSegmentDate: clip.firstSegmentDate, duration: clip.duration,
+    songs: label.songs.map(round2), talkover: label.talkover.map(round2), openSong: label.openSong, openTalk: label.openTalk,
+    done: label.done, lastPosition: audio.currentTime, reactionCompensationSec: REACTION,
+    updatedAt: new Date().toISOString(),
+  };
+  clip.label = body;
+  try {
+    const res = await fetch(`save-label?name=${encodeURIComponent(clip.name)}`, { method: "POST", body: JSON.stringify(body, null, 2) });
+    $("save").textContent = res.ok ? `已保存 ${new Date().toLocaleTimeString()}（music-labels/${clip.name}.json）` : `保存失败：HTTP ${res.status}`;
+  } catch (error) {
+    $("save").textContent = `保存失败：${error.message}（标注服务器还开着吗？）`;
+  }
+}
+
+function render() {
+  const d = clip.duration || audio.duration || 1;
+  const tl = $("timeline");
+  tl.innerHTML = "";
+  const add = (cls, a, b, title = "") => {
+    const el = document.createElement("div");
+    el.className = `seg ${cls}`;
+    el.style.left = `${(a / d) * 100}%`;
+    el.style.width = `${Math.max(0.15, ((b - a) / d) * 100)}%`;
+    el.title = title;
+    tl.append(el);
+  };
+  let lastLabeled = -Infinity;
+  for (const s of clip.songs ?? []) {
+    const m = document.createElement("div");
+    m.className = "onair";
+    const x = Math.max(0, s.t) / d;
+    m.style.left = `${x * 100}%`;
+    // 挨得太近的只画竖线（悬停看曲名），不然字叠在一起。
+    if (x - lastLabeled >= 0.1) {
+      m.innerHTML = `<span>${s.title ?? ""}</span>`;
+      lastLabeled = x;
+    }
+    m.title = `${fmt(Math.max(0, s.t))} ${s.title} / ${s.artist}`;
+    tl.append(m);
+  }
+  for (const [a, b] of label.songs) add("song", a, b, `歌 ${fmtPrecise(a)}–${fmtPrecise(b)}`);
+  for (const [a, b] of label.talkover) add("talk", a, b, `DJ 说话 ${fmtPrecise(a)}–${fmtPrecise(b)}`);
+  if (label.openSong != null) add("song open", label.openSong, Math.max(label.openSong + 0.5, audio.currentTime));
+  if (label.openTalk != null) add("talk open", label.openTalk, Math.max(label.openTalk + 0.5, audio.currentTime));
+  const head = document.createElement("div");
+  head.className = "head";
+  head.style.left = `${(audio.currentTime / d) * 100}%`;
+  tl.append(head);
+
+  $("scale").innerHTML = Array.from({ length: 7 }, (_, i) => `<span>${fmt((d * i) / 6)}</span>`).join("");
+  $("songState").textContent = label.openSong != null ? `歌：${fmtPrecise(label.openSong)} 开始，再按 S 结束` : "歌：没在标";
+  $("songState").classList.toggle("on", label.openSong != null);
+  $("talkState").textContent = label.openTalk != null ? `DJ 说话：${fmtPrecise(label.openTalk)} 开始，再按 D 结束` : "DJ 说话：没在标";
+  $("talkState").classList.toggle("on", label.openTalk != null);
+
+  const rows = [
+    ...label.songs.map((r, i) => ({ k: "song", r, i })),
+    ...label.talkover.map((r, i) => ({ k: "talk", r, i })),
+  ].sort((a, b) => a.r[0] - b.r[0]);
+  $("list").innerHTML = rows.length ? "" : '<p class="note">还没有标注。</p>';
+  for (const { k, r, i } of rows) {
+    const row = document.createElement("div");
+    row.className = "row";
+    row.innerHTML = `<span class="k ${k}">${k === "song" ? "歌" : "DJ 说话"}</span><span class="t">${fmtPrecise(r[0])} – ${fmtPrecise(r[1])}</span><button title="删除">×</button>`;
+    row.querySelector(".t").onclick = () => { audio.currentTime = Math.max(0, r[0] - 3); };
+    row.querySelector("button").onclick = () => {
+      history.push(JSON.stringify(label));
+      (k === "song" ? label.songs : label.talkover).splice(i, 1);
+      render();
+      save();
+    };
+    $("list").append(row);
+  }
+  $("finish").textContent = label.done ? "已标完 ✓（点一下改回未完成）" : "这段标完了";
+}
+
+function renderSongs() {
+  $("songs").innerHTML = "<div class='note'>ON AIR 曲表（点一下跳到前 20 秒）：</div>";
+  for (const s of clip.songs ?? []) {
+    const el = document.createElement("div");
+    el.textContent = `${fmt(Math.max(0, s.t))}　${s.title} / ${s.artist}`;
+    el.onclick = () => { audio.currentTime = Math.max(0, s.t - 20); };
+    $("songs").append(el);
+  }
+}
+
+function tick() {
+  $("time").textContent = `${fmtPrecise(audio.currentTime)} / ${fmt(clip?.duration ?? 0)}`;
+  $("play").textContent = audio.paused ? "▶" : "❚❚";
+  if (clip) render();
+}
+audio.addEventListener("timeupdate", tick);
+audio.addEventListener("play", tick);
+audio.addEventListener("pause", () => { tick(); save(); });
+setInterval(() => { if (!audio.paused) save(); }, 15000);
+
+$("play").onclick = () => {
+  if (!clip) return;
+  audio.paused ? audio.play() : audio.pause();
+};
+$("timeline").onclick = (event) => {
+  const rect = event.currentTarget.getBoundingClientRect();
+  audio.currentTime = ((event.clientX - rect.left) / rect.width) * (clip.duration || audio.duration);
+};
+$("finish").onclick = () => {
+  label.done = !label.done;
+  if (label.done && label.openSong != null) label.songs.push([label.openSong, clip.duration]), (label.openSong = null);
+  if (label.done && label.openTalk != null) label.talkover.push([label.openTalk, clip.duration]), (label.openTalk = null);
+  render();
+  save().then(renderTabs);
+};
+
+document.addEventListener("keydown", (event) => {
+  if (event.target instanceof HTMLInputElement || !clip) return;
+  const key = event.key.toLowerCase();
+  if (key === " ") { event.preventDefault(); audio.paused ? audio.play() : audio.pause(); }
+  else if (key === "s") toggle("song");
+  else if (key === "d") toggle("talk");
+  else if (key === "z") undo();
+  else if (key === "arrowleft") { event.preventDefault(); audio.currentTime = Math.max(0, audio.currentTime - (event.shiftKey ? 30 : 5)); }
+  else if (key === "arrowright") { event.preventDefault(); audio.currentTime = Math.min(audio.duration, audio.currentTime + (event.shiftKey ? 30 : 5)); }
+  else if (key === "n") {
+    const next = (clip.songs ?? []).find((s) => s.t - 20 > audio.currentTime + 1);
+    if (next) audio.currentTime = Math.max(0, next.t - 20);
+  } else if (key === "1" || key === "2" || key === "3") {
+    audio.playbackRate = { 1: 1, 2: 1.5, 3: 2 }[key];
+    $("rate").textContent = `${audio.playbackRate}×`;
+  } else return;
+  tick();
+});
+
+loadList();
+</script>
+</body>
+</html>
