@@ -53,7 +53,13 @@ fun RadikallAppRoot(
 }
 
 object RadikallAppLifecycle {
+    fun onAppEnteredForeground() {
+        RadikoAppGraph.subtitleController.setVisible(true)
+    }
+
     fun onAppEnteredBackground() {
+        // 锁屏、切到别的 App 时看不到字幕，不转写（声音照放），回来再补。
+        RadikoAppGraph.subtitleController.setVisible(false)
         val settings = RadikoAppGraph.settingsRepository.state.value
         if (!settings.backgroundPlaybackEnabled) {
             RadikoAppGraph.playerViewModel.stop()

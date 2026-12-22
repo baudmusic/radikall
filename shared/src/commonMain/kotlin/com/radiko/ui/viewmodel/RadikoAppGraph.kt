@@ -15,6 +15,10 @@ import com.radiko.program.NowOnAirRepository
 import com.radiko.program.ProgramRepository
 import com.radiko.settings.SettingsRepository
 import com.radiko.stream.StreamUrlResolver
+import com.radiko.subtitles.SubtitleController
+import com.radiko.subtitles.SubtitleSettingsRepository
+import com.radiko.subtitles.SubtitleUsageRepository
+import com.radiko.subtitles.timefreeMaster
 import com.radiko.update.AppUpdateChecker
 import com.radiko.update.platformUpdateTarget
 
@@ -77,14 +81,38 @@ object RadikoAppGraph {
     val tourRepository: com.radiko.tour.TourRepository by lazy { com.radiko.tour.TourRepository() }
     val tourController: com.radiko.tour.TourController by lazy { com.radiko.tour.TourController(tourRepository) }
 
+    /** 字幕（Beta）：设置、花了多少、引擎。 */
+    val subtitleSettings: SubtitleSettingsRepository by lazy { SubtitleSettingsRepository() }
+    val subtitleUsage: SubtitleUsageRepository by lazy { SubtitleUsageRepository() }
+    val subtitleController: SubtitleController by lazy {
+        val player = playerViewModel.state
+        SubtitleController(
+            playerState = player,
+            settings = subtitleSettings,
+            usage = subtitleUsage,
+            http = httpClient,
+            programs = programRepository,
+            master = { station ->
+                timefreeMaster(
+                    station = station,
+                    tokens = tokenManager,
+                    urls = streamUrlResolver,
+                    program = { (player.value.mode as? PlaybackMode.Timefree)?.program },
+                    preferredAreaId = { player.value.run { playbackAreaId ?: currentAreaId } },
+                )
+            },
+        )
+    }
+
     private val backgroundScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     private var backgroundStarted = false
 
-    /** App 打开时调一次：开始记收听记录，把开播提醒排进系统。 */
+    /** App 打开时调一次：开始记收听记录，盯着要不要开字幕，把开播提醒排进系统。 */
     fun startBackgroundWork() {
         if (backgroundStarted) return
         backgroundStarted = true
         ListeningRecorder(libraryRepository).start(backgroundScope, playerViewModel.state)
+        subtitleController.start()
         runCatching { PlatformReminderScheduler.sync(libraryRepository.state.value.reminders) }
     }
 }

@@ -138,6 +138,11 @@ fun main() = application {
             window.isVisible = isWindowVisible
         }
 
+        // 收进托盘、最小化时看不到字幕，不转写，回来再补。
+        LaunchedEffect(isWindowVisible, windowState.isMinimized) {
+            RadikoAppGraph.subtitleController.setVisible(isWindowVisible && !windowState.isMinimized)
+        }
+
         LaunchedEffect(bringToFrontTrigger) {
             if (bringToFrontTrigger == 0) return@LaunchedEffect
             window.isVisible = true

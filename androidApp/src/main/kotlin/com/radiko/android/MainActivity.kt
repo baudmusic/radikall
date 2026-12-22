@@ -45,8 +45,10 @@ class MainActivity : ComponentActivity() {
 
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_STOP) {
-                        RadikallAppLifecycle.onAppEnteredBackground()
+                    when (event) {
+                        Lifecycle.Event.ON_START -> RadikallAppLifecycle.onAppEnteredForeground()
+                        Lifecycle.Event.ON_STOP -> RadikallAppLifecycle.onAppEnteredBackground()
+                        else -> Unit
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)

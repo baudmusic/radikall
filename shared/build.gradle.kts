@@ -61,6 +61,8 @@ kotlin {
                 implementation(libs.androidx.media3.exoplayer)
                 implementation(libs.androidx.media3.exoplayer.hls)
                 implementation(libs.androidx.media3.session)
+                // 字幕：解 AAC-LC（纯 Java，桌面和安卓同一个，音乐识别的结果才一样）。
+                implementation(libs.jaad)
                 implementation(libs.kotlinx.coroutines.android)
                 implementation(libs.ktor.client.okhttp)
             }
@@ -68,6 +70,7 @@ kotlin {
 
         val desktopMain by getting {
             dependencies {
+                implementation(libs.jaad)
                 implementation(libs.kotlinx.coroutines.swing)
                 implementation(libs.ktor.client.cio)
                 implementation(libs.ktor.server.cio)
@@ -80,6 +83,7 @@ kotlin {
             dependencies {
                 implementation(kotlin("test"))
                 implementation(libs.kotlinx.coroutines.test)
+                implementation(libs.ktor.client.mock)
             }
         }
 

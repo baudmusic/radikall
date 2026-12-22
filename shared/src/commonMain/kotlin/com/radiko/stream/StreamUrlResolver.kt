@@ -58,7 +58,7 @@ class StreamUrlResolver(
      * @param ft 节目开始时间，东京时间 yyyyMMddHHmmss
      * @param to 节目结束时间，同上
      * @param seek 从哪个时刻开始播，同上；为 null 时从 [ft] 开始
-     * @param windowSeconds 窗口长度（参数 `l`）。实测只接受 15 和 300；用 15，播放器才会从窗口开头（也就是 [seek]）开始放。
+     * @param windowSeconds 窗口长度（参数 `l`），15–300 都行。播放器用 15，才会从窗口开头（也就是 [seek]）开始放；字幕一次要几十秒。
      */
     suspend fun buildTimefreeStreamUrl(
         stationId: String,

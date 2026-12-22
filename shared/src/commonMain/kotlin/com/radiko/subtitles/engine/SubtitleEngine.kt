@@ -1,0 +1,639 @@
+package com.radiko.subtitles.engine
+
+import com.radiko.program.tokyoCompactTimestamp
+import com.radiko.station.OnAirSong
+import com.radiko.station.ProgramEntry
+import com.radiko.subtitles.Provider
+import com.radiko.subtitles.SubtitleUsageRepository
+import com.radiko.subtitles.fixed
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.time.TimeSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.datetime.Instant
+
+/** 一句字幕。时间是真实播出时刻（毫秒）。 */
+internal data class Cue(
+    val id: Int,
+    val start: Long,
+    val end: Long,
+    /** 转写的原始结果（去重后），翻译用它。 */
+    val jaRaw: String,
+    /** 显示用：清理口头语、按术语表更正过。 */
+    val ja: String,
+    val zh: String? = null,
+    val zhState: ZhState = ZhState.Pending,
+    /** 翻译请求失败过几次（服务拒绝 2 次就不再试，只显示日文；断网、限流不算在内，一直试到播过去）。 */
+    val zhTries: Int = 0,
+)
+
+internal enum class ZhState { Pending, Streaming, Done, Failed }
+
+/** 切出来的一段：说话、音乐，或者转写服务不收。[speechStart]..[speechEnd] 是两头修剪后剩下的说话部分。 */
+internal class ChunkSpan(val start: Long, val end: Long, val speechStart: Long, val speechEnd: Long, val kind: ChunkKind)
+
+internal enum class ChunkKind { Speech, Music, Failed }
+
+/** key 无效 / 余额不足 / 限流 / 服务拒绝（模型名填错之类，重试也没用）/ 网络 / 其他。 */
+internal enum class ProblemKind { Key, Balance, Limit, Rejected, Network, Other }
+
+internal data class SubtitleProblem(val kind: ProblemKind, val detail: String)
+
+internal sealed interface EngineStatus {
+    data object Starting : EngineStatus
+    data object Working : EngineStatus
+
+    /** 已经处理到播放位置往后多少秒。 */
+    data class Ahead(val seconds: Int) : EngineStatus
+    data object Paused : EngineStatus
+    data object Done : EngineStatus
+    data class Failed(val problem: SubtitleProblem) : EngineStatus
+}
+
+/** 某个播放位置上该显示什么。 */
+internal class CueLookup(
+    val cue: Cue?,
+    val previous: Cue?,
+    /** 播放位置落在被跳过的音乐里。 */
+    val music: Boolean,
+    /** 播放位置已经处理过（不管有没有字幕）。 */
+    val covered: Boolean,
+    /** 播放位置这一段转写服务不收，没有字幕。 */
+    val failed: Boolean,
+)
+
+/** 引擎某一刻的全部结果，不可变，界面随便在哪个线程读。 */
+internal class SubtitleSnapshot(
+    val status: EngineStatus = EngineStatus.Starting,
+    /** 翻译出了问题、字幕只剩日文时有。 */
+    val translateProblem: SubtitleProblem? = null,
+    private val cues: List<Cue> = emptyList(),
+    private val chunks: List<ChunkSpan> = emptyList(),
+    private val covered: List<LongRange> = emptyList(),
+) {
+    fun lookup(position: Long): CueLookup {
+        val next = cues.binarySearch { if (it.start <= position) -1 else 1 }.let { -it - 1 }
+        val last = cues.getOrNull(next - 1)
+        val current = last?.takeIf { position < it.end }
+        // 「上一句」只留最近的：拖动以后不要把半小时前那句显示出来。
+        val previous = (if (current != null) cues.getOrNull(next - 2) else last)?.takeIf { position - it.end <= 15_000 }
+        val chunk = chunks.firstOrNull { position >= it.start && position < it.end }
+        // 被两头剪掉的那一截也是歌：没字幕时显示「♪」。
+        val trimmed = chunk?.kind == ChunkKind.Speech && (position < chunk.speechStart || position >= chunk.speechEnd)
+        return CueLookup(
+            cue = current,
+            previous = previous,
+            music = chunk?.kind == ChunkKind.Music || trimmed,
+            covered = covered.any { position in it },
+            failed = chunk?.kind == ChunkKind.Failed,
+        )
+    }
+}
+
+internal fun problemOf(error: Throwable): SubtitleProblem {
+    val detail = error.message ?: error::class.simpleName.orEmpty()
+    if (error !is ApiError) return SubtitleProblem(ProblemKind.Other, detail)
+    val kind = when {
+        error.network -> ProblemKind.Network
+        error.status == 401 || error.status == 403 -> ProblemKind.Key
+        error.status == 402 -> ProblemKind.Balance
+        error.status == 429 -> ProblemKind.Limit
+        error.status in 400..499 -> ProblemKind.Rejected
+        else -> ProblemKind.Other
+    }
+    return SubtitleProblem(kind, detail)
+}
+
+/** 过一会再试可能就好了的。 */
+private val ProblemKind.isTransient: Boolean
+    get() = this == ProblemKind.Network || this == ProblemKind.Limit || this == ProblemKind.Other
+
+internal class EngineOptions(
+    /** 转写、翻译各用哪家（默认都是硅基流动国内站）。 */
+    val asr: Provider,
+    val mt: Provider,
+    val program: ProgramEntry,
+    val stationName: String,
+    /** 播放器正在播的真实播出时刻；还不知道时为 null。 */
+    val position: () -> Instant?,
+    val loadModel: suspend () -> Yamnet,
+    val fetchSongs: suspend () -> List<OnAirSong>,
+)
+
+/**
+ * 回听字幕引擎（v1，spec 第 0、4、6 节），和 Web 端 engine/subtitleEngine.ts 是同一套流程。
+ *
+ * 一轮循环处理播放位置往后的一个窗口（第一窗 24 s，之后 60 s）：
+ *   拉分片 → 解码成 16 kHz → 找停顿切 8–15 s 的段 → 音乐识别（唱歌、纯音乐跳过）
+ *   → 其余的段换成 m4a 并发送转写 → 按顺序：非日语丢弃、硬切处去重、分句、按字数估时间 → 进翻译队列（约 40 s 一批）。
+ * 只提前处理到播放位置往后 1.5–5 分钟；暂停、App 看不见时停下，回来再补。拖动到没处理过的地方，从新位置开一段新的。
+ *
+ * 所有状态只在 [scope] 的单线程调度器上改；解码和音乐识别放到后台线程；结果用 [snapshot] 交给界面。
+ * 字幕只在内存里，停掉就没了，不存盘（用户 12-22 定的）。
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class SubtitleEngine(
+    private val options: EngineOptions,
+    private val api: SubtitleApi,
+    private val source: TimefreeSource,
+    private val usage: SubtitleUsageRepository,
+    private val diag: SubtitleDiagnostics,
+) {
+    /** 连着处理过的一段。[lastText] 是最后几段说话的转写，硬切处去重用。 */
+    private class Run(val start: Double) {
+        var end = start
+        var forcedEnd = false
+        var fresh = true
+        var lastText = ""
+    }
+
+    /** 切出来还没收尾的一段（时间都是毫秒）。 */
+    private class Work(val plan: PlannedChunk, val music: Boolean, val sendStart: Double, val sendEnd: Double, val speechStart: Double, val speechEnd: Double, val origin: Double) {
+        val ownStart = origin + plan.ownStart * 1000
+        val ownEnd = origin + plan.ownEnd * 1000
+
+        /** 开头被剪过就没有和上一段重叠的那截了，不用去重。 */
+        val overlapsPrevious = plan.forcedStart && sendStart == origin + plan.start * 1000
+        var text = ""
+        var rejected = false
+        var failure: ApiError? = null
+
+        fun span(kind: ChunkKind) = ChunkSpan(ownStart.toLong(), ownEnd.toLong(), speechStart.toLong(), speechEnd.toLong(), kind)
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+    private val clock = TimeSource.Monotonic.markNow()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    private val _snapshot = MutableStateFlow(SubtitleSnapshot())
+    val snapshot: StateFlow<SubtitleSnapshot> = _snapshot.asStateFlow()
+
+    private val glossary = Glossary.fromProgram(options.program)
+    private val listening = ListenTracker()
+    private val runs = mutableListOf<Run>()
+    private var cues = listOf<Cue>()
+    private var chunks = listOf<ChunkSpan>()
+    private var status: EngineStatus = EngineStatus.Starting
+    private var translateProblem: SubtitleProblem? = null
+    private var model: Yamnet? = null
+    private var active = true
+    private var nextCueId = 1
+
+    /** 正在进行的翻译请求数（最多 2，见 [pumpTranslation]）。 */
+    private var inflight = 0
+    private var windowBusy = false
+    private var errorStreak = 0
+
+    /** 连着被转写服务拒绝了几段。 */
+    private var rejectedInRow = 0
+    private var translateFailures = 0
+    private var translateRetryAt = 0L
+
+    private fun now(): Long = clock.elapsedNow().inWholeMilliseconds
+
+    fun start() {
+        scope.launch {
+            diag.event("start", "${options.program.stationId} ${options.program.startAt}")
+            launch { addSongsToGlossary() }
+            loadModel()
+            loop()
+        }
+    }
+
+    fun stop() = scope.cancel()
+
+    /** 正在播放、而且 App 看得见时才干活；否则停下，恢复时接着补。 */
+    fun setActive(playing: Boolean, visible: Boolean) {
+        scope.launch {
+            val next = playing && visible
+            if (next != active) diag.event("player", if (next) "继续" else if (!playing) "暂停" else "App 在后台或窗口收起")
+            active = next
+            wake.trySend(Unit)
+        }
+    }
+
+    /** 引擎外面的事（比如屏幕常亮）也记进诊断报告的事件里。 */
+    fun note(kind: String, text: String) {
+        scope.launch { diag.event(kind, text) }
+    }
+
+    suspend fun report(): String = withContext(scope.coroutineContext) { diag.report(glossary) }
+
+    suspend fun summary(): List<String> = withContext(scope.coroutineContext) { diag.summary() }
+
+    // ───────────── 主循环 ─────────────
+
+    private fun publish() {
+        _snapshot.value = SubtitleSnapshot(
+            status = status,
+            translateProblem = translateProblem,
+            cues = cues,
+            chunks = chunks,
+            covered = runs.map { it.start.toLong() until it.end.toLong() },
+        )
+    }
+
+    private fun setStatus(next: EngineStatus) {
+        if (next == status) return
+        status = next
+        publish()
+    }
+
+    private suspend fun idle(ms: Long) {
+        withTimeoutOrNull(ms) { wake.receive() }
+    }
+
+    private suspend fun loadModel() {
+        val started = now()
+        try {
+            model = options.loadModel()
+            diag.modelLoadMs = now() - started
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            // 没有音乐识别也能用，只是歌也会送去转写。
+            diag.modelError = error.message ?: error::class.simpleName
+        }
+    }
+
+    private suspend fun addSongsToGlossary() {
+        val songs = options.fetchSongs()
+        var added = 0
+        songs.take(30).forEach { song ->
+            if (song.artist.isNotBlank() && glossary.add(GlossaryEntry(song.artist, TermKind.Artist))) added++
+            if (song.title.isNotBlank() && glossary.add(GlossaryEntry(song.title, TermKind.Song))) added++
+        }
+        diag.event("glossary", "出演者 ${glossary.entries.count { it.kind == TermKind.Performer }} 个，ON AIR 曲 +$added")
+    }
+
+    /** 播放位置（毫秒）；离这档节目太远（播放器刚换会话时可能给出奇怪的值）就当还不知道。 */
+    private fun position(): Long? = options.position()?.toEpochMilliseconds()
+        ?.takeIf { it in source.programStart - POSITION_MARGIN_MS..source.programEnd + POSITION_MARGIN_MS }
+
+    private fun runFor(position: Long): Run =
+        runs.firstOrNull { position >= it.start - 1500 && position <= it.end + 3000 }
+            // 拖到了没处理过的地方：从这里开一段新的（第一窗短一些，字幕出得快）。
+            ?: Run(position.toDouble()).also { run ->
+                runs += run
+                runs.sortBy { it.start }
+                diag.startJump(position)
+                diag.event("run", "从 ${clock(position)} 开始处理")
+            }
+
+    private suspend fun loop() {
+        while (true) {
+            if (!active) {
+                listening.pause()
+                if (status !is EngineStatus.Failed) setStatus(EngineStatus.Paused)
+                idle(5_000)
+                continue
+            }
+            val position = position()
+            if (position == null) {
+                idle(500)
+                continue
+            }
+            val listened = listening.observe(position, now())
+            listening.reset?.let { reset ->
+                val stopped = if (reset.stoppedMs > 0) "，之前停了约 ${reset.stoppedMs / 1000} s" else ""
+                diag.event("lead", "换位置（比预期${if (reset.deltaMs >= 0) "往后" else "往前"} ${abs(reset.deltaMs) / 1000} s$stopped），提前量重新算")
+            }
+            val run = runFor(position)
+            val done = run.end >= source.programEnd - 300
+            val lead = leadFor(listened)
+            diag.lead = lead to done
+            val ahead = run.end - position
+            if (done || ahead > lead) {
+                setStatus(if (done) EngineStatus.Done else EngineStatus.Ahead((ahead / 10_000).roundToInt() * 10))
+                pumpTranslation()
+                idle(if (done) 2_000 else 1_000)
+                continue
+            }
+            if (status !is EngineStatus.Failed) setStatus(EngineStatus.Working)
+            try {
+                processWindow(run)
+                errorStreak = 0
+                if (status is EngineStatus.Failed) setStatus(EngineStatus.Working)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                errorStreak++
+                val problem = problemOf(error)
+                diag.event("error", problem.detail)
+                if (!problem.kind.isTransient) {
+                    // 重试也没用的（key、余额、模型名填错）：停下来。改了设置会重新建引擎。
+                    setStatus(EngineStatus.Failed(problem))
+                    return
+                }
+                // 第一次多半是抖了一下，提前量还够，不吓人；连着两次再提示。
+                if (errorStreak >= 2) setStatus(EngineStatus.Failed(problem))
+                idle(min(30_000L, 2_000L * errorStreak))
+            }
+        }
+    }
+
+    private suspend fun processWindow(run: Run) {
+        windowBusy = true
+        try {
+            val fetchStart = run.end - if (run.forcedEnd) 1500 else 0
+            val next = runs.firstOrNull { it !== run && it.start > run.end }
+            val limit = min(next?.start ?: Double.POSITIVE_INFINITY, source.programEnd.toDouble())
+            val windowEnd = min(run.end + if (run.fresh) FIRST_WINDOW_MS else WINDOW_MS, limit)
+
+            val range = source.fetchRange(fetchStart, windowEnd)
+            if (range == null) {
+                // 正在播的节目追到直播点附近了，等一会儿再拉。
+                idle(5_000)
+                return
+            }
+            val origin = range.frames.first().t
+            val reachedLimit = windowEnd >= limit - 50 && range.endMs >= windowEnd - 200
+            val pcm = decode(range)
+            val duration = min(pcm.size / PCM_RATE.toDouble(), (range.endMs - origin) / 1000)
+
+            val pauses = withContext(Dispatchers.Default) { findPauses(frameLoudness(pcm)) }
+            var planned = planPauseChunks(duration, pauses, firstStart = max(0.0, (run.end - origin) / 1000), firstForced = run.forcedEnd)
+            if (!reachedLimit) {
+                if (planned.size <= 1) {
+                    // 窗口太短切不出段（追到直播点）：等更多音频。
+                    idle(5_000)
+                    return
+                }
+                // 最后一段的结尾是窗口边界，不是停顿，留给下一窗。
+                planned = planned.dropLast(1)
+            }
+
+            val works = screenMusic(planned, classify(pcm, duration), origin)
+            transcribe(works.filterNot { it.music }, range)
+
+            // 有一段没转成（断网、限流、服务出错）：从那一段起整个退回去，过一会从那里重来，不留空档。
+            // 它后面已经转好的也不要了（最多多转几十秒，约 1 分钱），免得和重来的重复。
+            val failedAt = works.indexOfFirst { it.failure != null }
+            val finished = if (failedAt >= 0) works.take(failedAt) else works
+            finish(run, finished)
+
+            val last = finished.lastOrNull()
+            if (last != null) {
+                run.end = last.ownEnd
+                run.forcedEnd = last.plan.forcedEnd
+            } else if (failedAt < 0) {
+                // 离下一段或节目结尾只剩不到 0.3 s，切不出段（只有到了边界才会这样）：当作处理到了边界。
+                run.end = max(run.end, windowEnd)
+                run.forcedEnd = false
+            }
+            if (last != null || failedAt < 0) run.fresh = false
+            if (reachedLimit && next != null && run.end >= next.start - 50) {
+                // 追上了后面一段已经处理过的范围：合并成一段。
+                run.end = max(run.end, next.end)
+                run.forcedEnd = next.forcedEnd
+                run.lastText = next.lastText
+                runs -= next
+            }
+            publish()
+            pumpTranslation()
+            if (failedAt >= 0) throw works[failedAt].failure!!
+        } finally {
+            windowBusy = false
+        }
+    }
+
+    private suspend fun decode(range: RangeAudio): FloatArray {
+        val started = now()
+        val pcm = withContext(Dispatchers.Default) { resampleTo16k(decodeAac(range.config, range.frames)) }
+        diag.decodes += pcm.size / PCM_RATE.toDouble() to now() - started
+        return pcm
+    }
+
+    private suspend fun classify(pcm: FloatArray, duration: Double): List<YamnetWindow>? {
+        val yamnet = model ?: return null
+        val started = now()
+        return try {
+            yamnet.classify(pcm).also { diag.classify += duration to now() - started }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            diag.event("yamnet", "分类失败：${error.message}")
+            null
+        }
+    }
+
+    /** 每段是不是音乐；说话的段两头要不要剪（DJ 压着前奏说完、歌就开始了的段，只送说话那一截）。 */
+    private fun screenMusic(planned: List<PlannedChunk>, windows: List<YamnetWindow>?, origin: Double): List<Work> = planned.map { plan ->
+        fun at(sec: Double) = origin + sec * 1000
+        val kept = when {
+            windows == null -> plan.ownStart to plan.ownEnd
+            isMusic(windows, plan.ownStart, plan.ownEnd) -> null
+            else -> trimMusicEdges(windows, plan.ownStart, plan.ownEnd)
+        }
+        if (kept == null) {
+            diag.musicSkipped++
+            return@map Work(plan, music = true, at(plan.start), at(plan.end), at(plan.ownStart), at(plan.ownEnd), origin)
+        }
+        if (windows == null) diag.unscreened++
+        diag.trimmedSec += (plan.ownEnd - plan.ownStart) - (kept.second - kept.first)
+        Work(
+            plan = plan,
+            music = false,
+            sendStart = at(if (kept.first > plan.ownStart) kept.first else plan.start),
+            sendEnd = at(if (kept.second < plan.ownEnd) kept.second else plan.end),
+            speechStart = at(kept.first),
+            speechEnd = at(kept.second),
+            origin = origin,
+        )
+    }
+
+    private suspend fun transcribe(works: List<Work>, range: RangeAudio) {
+        mapLimit(works, ASR_CONCURRENCY) { work ->
+            val m4a = muxM4a(range.config, range.frames.filter { it.t >= work.sendStart - 1 && it.t < work.sendEnd })
+            val seconds = (work.sendEnd - work.sendStart) / 1000
+            try {
+                val result = api.transcribe(options.asr, m4a)
+                work.text = result.text
+                rejectedInRow = 0
+                diag.asrDone += SubtitleDiagnostics.Asr(result.ms, m4a.size, seconds)
+                usage.recordAsr(options.asr.custom, seconds)
+            } catch (error: ApiError) {
+                diag.asrErrors += error.message.orEmpty()
+                val refused = problemOf(error).kind == ProblemKind.Rejected
+                if (refused) rejectedInRow++
+                // 服务不收这一段：单独一段就跳过；模型不存在（404）或者连着几段都不收，是设置不对。
+                if (refused && error.status != 404 && rejectedInRow < MAX_REJECTED) work.rejected = true else work.failure = error
+            }
+        }
+    }
+
+    /** 按顺序收尾：非日语丢弃、硬切处去重、分句、估时间。 */
+    private fun finish(run: Run, works: List<Work>) {
+        val spans = mutableListOf<ChunkSpan>()
+        for (work in works) {
+            if (work.music || work.rejected) {
+                spans += work.span(if (work.music) ChunkKind.Music else ChunkKind.Failed)
+                run.lastText = ""
+                continue
+            }
+            var text = work.text
+            if (isNonJapanese(text)) {
+                spans += work.span(ChunkKind.Music)
+                diag.nonJapanese++
+                run.lastText = ""
+                continue
+            }
+            spans += work.span(ChunkKind.Speech)
+            if (work.overlapsPrevious && run.lastText.isNotEmpty()) {
+                val repeated = seamMatchLen(run.lastText.takeLast(80), text)
+                if (repeated > 0) text = text.substring(cutNormalized(text, repeated))
+            }
+            val sentences = splitSentences(text).filterNot { HALLUCINATIONS.containsMatchIn(it) }
+            if (sentences.isEmpty()) continue
+            diag.speech++
+            run.lastText = (run.lastText + text).takeLast(160)
+            addCues(work, sentences)
+        }
+        chunks = (chunks + spans).sortedBy { it.start }
+    }
+
+    /** 一段的句子按字数比例分到这段说话的时间范围里（Qwen3-ASR 没有时间戳；两头剪过的段只分到剩下的那一截）。 */
+    private fun addCues(work: Work, sentences: List<String>) {
+        val weights = sentences.map { max(1, norm(it).length) }
+        val total = weights.sum()
+        val span = work.speechEnd - work.speechStart
+        var from = work.speechStart
+        val added = mutableListOf<Cue>()
+        sentences.forEachIndexed { i, sentence ->
+            val to = if (i == sentences.lastIndex) work.speechEnd else from + span * weights[i] / total
+            val ja = glossary.applyCorrections(cleanFillers(sentence))
+            if (ja.isNotEmpty()) added += Cue(id = nextCueId++, start = from.toLong(), end = to.toLong(), jaRaw = sentence, ja = ja)
+            from = to
+        }
+        if (added.isEmpty()) return
+        cues = (cues + added).sortedBy { it.start }
+        added.forEach { diag.noteCue(chinese = false, it.start) }
+    }
+
+    // ───────────── 翻译 ─────────────
+
+    /**
+     * 翻译队列，两条通道：平时一次一批（约 40 s，不急时攒够再发）；正在翻一批不急的时候，
+     * 播放位置附近又出现没翻的句子（刚拖动过、或者刚开字幕），另开一个请求先翻它们，不排队。
+     */
+    private fun pumpTranslation() {
+        if (now() < translateRetryAt) return
+        while (inflight < 2) {
+            val position = position() ?: 0
+            val pending = cues.filter { it.zhState == ZhState.Pending && it.end >= position - 5_000 }
+            val first = pending.firstOrNull() ?: return
+            val urgent = first.start - position < 30_000
+            if (inflight > 0 && !urgent) return
+            val moreComing = windowBusy || status == EngineStatus.Working
+            if (!urgent && pending.last().end - first.start < BATCH_MS && moreComing) return
+            val batch = pending.take(24).takeWhile { it.start - first.start < BATCH_MS }
+            // 先标成「翻译中」，下一轮不会重复取到。
+            updateCues(batch.map { it.id }) { it.copy(zhState = ZhState.Streaming) }
+            inflight++
+            scope.launch {
+                try {
+                    translate(batch)
+                } finally {
+                    inflight--
+                }
+                pumpTranslation()
+            }
+        }
+    }
+
+    private fun updateCues(ids: List<Int>, change: (Cue) -> Cue) {
+        cues = cues.map { if (it.id in ids) change(it) else it }
+    }
+
+    private suspend fun translate(batch: List<Cue>) {
+        val ids = batch.map { it.id }
+        val lines = batch.map { it.jaRaw }
+        val context = cues.filter { it.end <= batch.first().start + 1 && it.zhState == ZhState.Done && it.zh != null }
+            .takeLast(6)
+            .map { ContextLine(it.jaRaw, it.zh.orEmpty()) }
+        val prompt = buildPrompt(options.stationName, options.program.title, glossary, context, lines)
+        val chars = lines.sumOf { it.length }
+        diag.event(SubtitleDiagnostics.TRANSLATE, "发出 ${batch.size} 行（$chars 字），第一句离播放位置 ${((batch.first().start - (position() ?: batch.first().start)) / 1000.0).fixed(0)} s")
+
+        var shown = emptyMap<Int, String>()
+        fun apply(content: String, complete: Boolean) {
+            val parsed = parseTranslations(content, batch.size, complete)
+            if (parsed == shown) return
+            parsed.keys.filter { it !in shown }.forEach { diag.noteCue(chinese = true, batch[it - 1].start) }
+            shown = parsed
+            updateCues(ids) { cue -> parsed[ids.indexOf(cue.id) + 1]?.let { cue.copy(zh = it) } ?: cue }
+            publish()
+        }
+        try {
+            val result = api.chat(options.mt, prompt, min(2000, 400 + 2 * chars)) { apply(it, complete = false) }
+            usage.recordChat(options.mt.custom, result.usage)
+            translateFailures = 0
+            translateProblem = null
+            apply(result.content, complete = true)
+            updateCues(ids) { it.copy(zhState = if (it.zh != null) ZhState.Done else ZhState.Failed) }
+            diag.event(SubtitleDiagnostics.TRANSLATE, "完成：首字 ${result.firstTextMs ?: -1} ms，全部 ${result.totalMs} ms")
+            diag.translations += SubtitleDiagnostics.Translation(batch.size, result.firstTextMs, result.totalMs, result.usage)
+            learnTerms(result.content, lines)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            val problem = problemOf(error)
+            diag.translateErrors += problem.detail
+            val retry = problem.kind.isTransient
+            updateCues(ids) { cue ->
+                when {
+                    cue.zh != null -> cue.copy(zhState = ZhState.Done)
+                    retry || cue.zhTries < 1 -> cue.copy(zhTries = cue.zhTries + 1, zhState = ZhState.Pending)
+                    else -> cue.copy(zhTries = cue.zhTries + 1, zhState = ZhState.Failed)
+                }
+            }
+            // 越失败隔得越久再试（1.5 s → 最多 30 s）；转写照常往前走，先显示日文。
+            translateFailures++
+            translateRetryAt = now() + min(30_000.0, 1_500 * 2.0.pow(translateFailures - 1)).toLong()
+            if (!retry || translateFailures >= 2) translateProblem = problem
+        }
+        publish()
+    }
+
+    private fun learnTerms(content: String, lines: List<String>) {
+        val notes = absorbGlossaryNotes(content, glossary, lines.joinToString("\n"))
+        fun log(what: String, items: List<String>) {
+            if (items.isNotEmpty()) diag.glossaryNotes += "$what ${items.joinToString("、")}"
+        }
+        log("新增", notes.added)
+        log("更正", notes.corrected)
+        log("更正没改日文（只统一译法）", notes.ignoredCorrections)
+        log("满 $MAX_NEW_TERMS 个，没收", notes.full)
+        if (notes.corrected.isNotEmpty()) cues = cues.map { it.copy(ja = glossary.applyCorrections(cleanFillers(it.jaRaw))) }
+    }
+
+    private companion object {
+        const val FIRST_WINDOW_MS = 24_000
+        const val WINDOW_MS = 60_000
+        const val BATCH_MS = 40_000
+        const val ASR_CONCURRENCY = 3
+
+        /** 连着这么多段被转写服务拒绝（4xx），就当是设置不对，停下来提示。 */
+        const val MAX_REJECTED = 3
+        const val POSITION_MARGIN_MS = 10 * 60_000L
+    }
+}
+
+/** 播出时刻 HH:mm:ss（东京时间），诊断里用。 */
+internal fun clock(epochMillis: Long): String =
+    tokyoCompactTimestamp(Instant.fromEpochMilliseconds(epochMillis)).let { "${it.substring(8, 10)}:${it.substring(10, 12)}:${it.substring(12, 14)}" }

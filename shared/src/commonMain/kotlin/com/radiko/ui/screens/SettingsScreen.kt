@@ -96,6 +96,9 @@ import com.radiko.settings.AudioFocusBehavior
 import com.radiko.settings.CloseButtonMode
 import com.radiko.settings.StartupAreaMode
 import com.radiko.station.StationRegistry
+import com.radiko.subtitles.subtitleDisclaimer
+import com.radiko.subtitles.subtitleStrings
+import com.radiko.subtitles.subtitlesSupported
 import com.radiko.ui.theme.NipponColors
 import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.viewmodel.RadikoAppGraph
@@ -109,7 +112,7 @@ private data class DropdownOption<T>(
 )
 
 /** 设置的各节，按这个顺序排；左边目录也是这个顺序。 */
-private enum class SettingsSectionId { Language, Region, Playback, Timer, Network, Appearance, Desktop, General, About }
+private enum class SettingsSectionId { Language, Region, Playback, Timer, Network, Appearance, Subtitles, Desktop, General, About }
 
 /** 右边内容一栏最宽多少；左边目录多宽；目录每项多高（红点按这个高度滑）。 */
 private val SettingsContentMaxWidth = 760.dp
@@ -173,6 +176,7 @@ fun SettingsScreen(
     }
 
     val isDesktop = PlatformEnvironment.platformType == PlatformType.DESKTOP
+    val subtitleCopy = subtitleStrings()
     val sections = buildList {
         add(SettingsSectionId.Language to strings.languageSectionTitle)
         add(SettingsSectionId.Region to strings.regionSectionTitle)
@@ -180,6 +184,7 @@ fun SettingsScreen(
         add(SettingsSectionId.Timer to strings.timerSectionTitle)
         if (!isDesktop) add(SettingsSectionId.Network to strings.networkSectionTitle)
         add(SettingsSectionId.Appearance to strings.appearanceSectionTitle)
+        if (subtitlesSupported) add(SettingsSectionId.Subtitles to subtitleCopy.sectionTitle)
         if (isDesktop) add(SettingsSectionId.Desktop to strings.desktopSectionTitle)
         add(SettingsSectionId.General to strings.generalSectionTitle)
         add(SettingsSectionId.About to strings.aboutTitle)
@@ -506,6 +511,12 @@ private fun SettingsSectionBlock(
             )
         }
 
+        SettingsSectionId.Subtitles -> {
+            val copy = subtitleStrings()
+            val subtitles by remember { RadikoAppGraph.subtitleSettings }.state.collectAsState()
+            SettingsSection(title, copy.sectionDescription) { SettingsPanel(subtitleSettingsRows(copy, subtitles)) }
+        }
+
         SettingsSectionId.Desktop -> SettingsSection(title, strings.desktopSectionDescription) {
             SettingsPanel(
                 listOf {
@@ -538,7 +549,7 @@ private fun SettingsSectionBlock(
 
         SettingsSectionId.About -> SettingsSection(title, "") {
             SettingsPanel(
-                listOf(
+                listOfNotNull<@Composable () -> Unit>(
                     {
                         // 最上面是开发者的个人标志（五个方块，跟着正文颜色走）和版本号。
                         Row(
@@ -596,6 +607,12 @@ private fun SettingsSectionBlock(
                             labelColor = palette.info,
                             footnote = strings.aboutFontNotice,
                         )
+                    },
+                    if (!subtitlesSupported) null else {
+                        {
+                            val disclaimer = subtitleDisclaimer(settingsState.language)
+                            AboutBlock(label = disclaimer.title, body = disclaimer.body, labelColor = palette.info, footnote = disclaimer.note)
+                        }
                     },
                 ),
             )
@@ -732,7 +749,7 @@ private fun SettingsPanel(rows: List<@Composable () -> Unit>) {
  * [stacked]：手机上放不下的控件换到说明下面一行（分段按钮占满一行）。[hint]：说明前面放一个瑠璃色的 ⓘ。
  */
 @Composable
-private fun SettingsRow(
+internal fun SettingsRow(
     title: String,
     subtitle: String = "",
     stacked: Boolean = false,
@@ -873,7 +890,7 @@ private fun SegmentCell(label: String, selected: Boolean, compact: Boolean, onCl
  * 开关：关 = 细边框空心 + 小圆点；开 = 瑠璃实心 + 白圆点。圆点用弹簧滑过去，到位时只回弹一点点；按住时圆点先缩一下。
  */
 @Composable
-private fun SettingsSwitch(
+internal fun SettingsSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     label: String,
@@ -929,7 +946,7 @@ private fun SettingsSwitch(
 
 /** 细边框胶囊小按钮（如「清除」）：悬停细框和字渐变成瑠璃。 */
 @Composable
-private fun SettingsButton(text: String, onClick: () -> Unit) {
+internal fun SettingsButton(text: String, onClick: () -> Unit) {
     val palette = radikoPalette()
     val interactionSource = remember { MutableInteractionSource() }
     val hovered by interactionSource.collectIsHoveredAsState()

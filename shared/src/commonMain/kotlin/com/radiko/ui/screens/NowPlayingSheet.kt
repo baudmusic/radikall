@@ -30,6 +30,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import com.radiko.subtitles.subtitlesSupported
+import com.radiko.ui.viewmodel.RadikoAppGraph
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -206,6 +209,8 @@ fun NowPlayingSheet(
             { logProgram -> parseTokyoCompactTimestamp(logProgram.startAt)?.let { replayActions.playFrom(logProgram, it) } }
         }
         val onBackToLive = actions?.backToLive
+        val subtitleSettings by remember { RadikoAppGraph.subtitleSettings }.state.collectAsState()
+        val showSubtitles = subtitlesSupported && replay && subtitleSettings.enabled
         val scrollState = rememberScrollState()
         LaunchedEffect(scrollToTopRequest) {
             if (scrollToTopRequest > 0) scrollState.scrollTo(0)
@@ -356,6 +361,7 @@ fun NowPlayingSheet(
                                             .verticalScroll(heroScroll),
                                     ) {
                                         heroCard()
+                                        if (showSubtitles) SubtitlePanel(playerState.isPlaying, Modifier.padding(top = 24.dp))
                                         AboutProgram(program = program, pending = aboutPending, wide = true, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
                                     }
                                     Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -389,6 +395,7 @@ fun NowPlayingSheet(
                                         // 展开全文后简介最多占这一栏的 45%，在自己里面滚动，日志一直留在下面。
                                         val aboutMaxHeight = maxHeight * 0.45f
                                         Column(modifier = Modifier.fillMaxSize()) {
+                                            if (showSubtitles) SubtitlePanel(playerState.isPlaying, Modifier.padding(bottom = 18.dp))
                                             AboutProgram(
                                                 program = program,
                                                 wide = true,
@@ -457,6 +464,7 @@ fun NowPlayingSheet(
                             )
                             heroBody(Modifier.padding(horizontal = 20.dp))
                         }
+                        if (showSubtitles) SubtitlePanel(playerState.isPlaying, Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp))
                         AboutProgram(program = program, pending = aboutPending, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp))
                         HorizontalDivider(
                             thickness = 1.dp,
