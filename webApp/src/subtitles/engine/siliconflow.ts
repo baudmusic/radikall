@@ -37,14 +37,25 @@ async function request(url: string, init: RequestInit): Promise<Response> {
   }
 }
 
-/** 429 / 5xx 按 retry-after 等，最多 tries 次。 */
+/** 限流让等的时间超过这么久就不在这里干等，把 429 交给调用方（界面上能提示，过一会再试）。 */
+const MAX_RETRY_AFTER_S = 20;
+
+/** 连不上（断网、切到后台被系统掐断）、429、5xx 都重试，按 retry-after 等，最多 tries 次。 */
 async function withRetry(url: string, init: () => RequestInit, tries = 3): Promise<Response> {
   for (let attempt = 1; ; attempt++) {
-    const response = await request(url, init());
+    let response: Response;
+    try {
+      response = await request(url, init());
+    } catch (error) {
+      if (!(error instanceof ApiError) || attempt >= tries) throw error;
+      await sleep(1000 * attempt);
+      continue;
+    }
     if (response.ok || attempt >= tries || !(response.status === 429 || response.status >= 500)) {
       return response;
     }
     const retryAfter = Number(response.headers.get("retry-after"));
+    if (retryAfter > MAX_RETRY_AFTER_S) return response;
     await response.arrayBuffer().catch(() => undefined);
     await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 + 250 : 1000 * attempt);
   }

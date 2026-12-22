@@ -322,7 +322,7 @@ function EndpointFields({ language, which }: { language: LanguageCode; which: "a
         autoCapitalize="none"
         autoCorrect="off"
         spellCheck={false}
-        placeholder={which === "asr" ? "whisper-large-v3-turbo" : "llama-3.3-70b-versatile"}
+        placeholder={which === "asr" ? "whisper-large-v3-turbo" : "qwen/qwen3.8-27b"}
         value={draft.model}
         onChange={(event) => edit({ model: event.target.value })}
         onBlur={() => save(draft)}

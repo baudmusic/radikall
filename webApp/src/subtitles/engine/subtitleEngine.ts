@@ -15,6 +15,7 @@ import { ApiError, streamChat, transcribe } from "./siliconflow";
 import { HALLUCINATIONS, cleanFillers, cutNormalized, nonJapanese, norm, seamMatchLen, splitSentences } from "./text";
 import { TimefreeSource, mapLimit } from "./timefree";
 import { Glossary, MAX_NEW_TERMS, absorbGlossaryNotes, buildPrompt, parseTranslations } from "./translator";
+import { directRouteBlocked } from "../../audioRoute";
 import { providerLabel, type Provider } from "../providers";
 import { recordAsr, recordChat } from "../usage";
 import { YamnetClient, scoreRange, trimMusicEdges, type ChunkMusicScore, type YamnetWindow } from "./yamnet";
@@ -55,7 +56,7 @@ export interface Cue {
   ja: string;
   zh: string | null;
   zhState: "pending" | "streaming" | "done" | "error";
-  /** 翻译请求失败过几次（失败 2 次就不再试，只显示日文）。 */
+  /** 翻译请求失败过几次（服务拒绝 2 次就不再试，只显示日文；断网、限流不算在内，一直试到播过去）。 */
   zhTries: number;
   chunkId: number;
 }
@@ -88,10 +89,28 @@ export interface EngineStatus {
   progress?: number;
   /** 已经处理到播放位置往后多少毫秒。 */
   aheadMs?: number;
-  /** phase = error 时：key 无效 / 余额不足 / 网络 / 其他。 */
-  error?: "key" | "balance" | "network" | "other";
+  /** phase = error 时有。 */
+  error?: ProblemKind;
   detail?: string;
 }
+
+/** key 无效 / 余额不足 / 限流 / 服务拒绝（模型名填错之类，重试也没用）/ 网络 / 其他。 */
+export type ProblemKind = "key" | "balance" | "limit" | "rejected" | "network" | "other";
+
+function problemKind(error: unknown): ProblemKind {
+  if (!(error instanceof ApiError)) return "other";
+  if (error.kind === "network") return "network";
+  if (error.status === 401 || error.status === 403) return "key";
+  if (error.status === 402) return "balance";
+  if (error.status === 429) return "limit";
+  return error.status >= 400 && error.status < 500 ? "rejected" : "other";
+}
+
+/** 过一会再试可能就好了的。 */
+const isTransient = (kind: ProblemKind) => kind === "network" || kind === "limit" || kind === "other";
+
+/** 连着这么多段被转写服务拒绝（4xx），就当是设置不对，停下来提示。 */
+const MAX_REJECTED = 3;
 
 interface Run {
   start: number;
@@ -109,6 +128,8 @@ export interface CueLookup {
   music: ChunkView | null;
   /** 播放位置已经处理过（不管有没有字幕）。 */
   covered: boolean;
+  /** 播放位置这一段转写服务不收，没有字幕。 */
+  failed: boolean;
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -132,6 +153,13 @@ export class SubtitleEngine {
   private inflight = 0;
   private windowBusy = false;
   private errorStreak = 0;
+  /** 连着被转写服务拒绝了几段。 */
+  private rejected = 0;
+  /** 翻译连着失败了几批，和下次什么时候再试（performance.now()）。 */
+  private mtFailures = 0;
+  private mtRetryAt = 0;
+  /** 翻译出了问题、字幕只剩日文时有，播放页上提示。 */
+  translateProblem: { kind: ProblemKind; detail: string } | null = null;
   /** 连续听了多久，决定提前处理多远（lead.ts）。 */
   private listening = new ListenTracker();
   private nextCueId = 1;
@@ -234,11 +262,13 @@ export class SubtitleEngine {
     const covered = this.runs.some((run) => position >= run.start && position < run.end);
     // 被两头剪掉的那一截也是歌：没字幕时显示「♪」。
     const inTrimmedMusic = chunk?.state === "speech" && (position < chunk.speechStart || position >= chunk.speechEnd);
-    return { cue: current, previous, music: chunk?.state === "music" || inTrimmedMusic ? chunk : null, covered };
+    return { cue: current, previous, music: chunk?.state === "music" || inTrimmedMusic ? chunk : null, covered, failed: chunk?.state === "error" };
   }
 
   report(): string {
     return this.diag.report({
+      // 播放器起播时直连不通会记下来（audioRoute.ts）；字幕自己拉分片时换路另有 route 事件。
+      audioRoute: directRouteBlocked() ? "经 Worker（起播时直连不通）" : "直连 radiko",
       asr: providerLabel(this.options.asr),
       mt: providerLabel(this.options.mt),
       program: `${this.options.program.stationId} ${this.options.program.startAt}–${this.options.program.endAt}「${this.options.program.title}」`,
@@ -365,17 +395,14 @@ export class SubtitleEngine {
         this.errorStreak++;
         const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
         this.diag.event("error", message);
-        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-          this.setStatus({ phase: "error", error: "key", detail: message });
+        const kind = problemKind(error);
+        if (!isTransient(kind)) {
+          // 重试也没用的（key、余额、模型名填错）：停下来。改了设置会重新建引擎。
+          this.setStatus({ phase: "error", error: kind, detail: message });
           return;
         }
-        if (error instanceof ApiError && error.status === 402) {
-          this.setStatus({ phase: "error", error: "balance", detail: message });
-          return;
-        }
-        if (this.errorStreak >= 3) {
-          this.setStatus({ phase: "error", error: error instanceof ApiError && error.kind === "network" ? "network" : "other", detail: message });
-        }
+        // 第一次多半是抖了一下，提前量还够，不吓人；连着两次再提示。
+        if (this.errorStreak >= 2) this.setStatus({ phase: "error", error: kind, detail: message });
         await this.idle(Math.min(30_000, 2_000 * this.errorStreak));
         if (this.status.phase === "error") this.setStatus({ phase: "working" });
       }
@@ -483,6 +510,7 @@ export class SubtitleEngine {
 
       // 说话段并发送转写。
       const asr = this.options.asr;
+      const failures = new Map<ChunkView, unknown>();
       await mapLimit(views.filter((v) => v.state === "queued"), ASR_CONCURRENCY, async (view) => {
         view.state = "asr";
         const frames = range.frames.filter((f) => f.t >= view.sendStart - 1 && f.t < view.sendEnd);
@@ -491,15 +519,31 @@ export class SubtitleEngine {
           const result = await transcribe(asr, m4a, signal);
           view.rawText = result.text;
           view.asrMs = result.ms;
+          this.rejected = 0;
           this.diag.asr.push({ ms: result.ms, bytes: m4a.length, audioSec: (view.sendEnd - view.sendStart) / 1000 });
           recordAsr(asr.custom, (view.sendEnd - view.sendStart) / 1000);
         } catch (error) {
           if (signal.aborted) throw error;
           view.state = "error";
           this.diag.asrErrors.push((error as Error).message);
-          if (error instanceof ApiError && [401, 402, 403].includes(error.status)) throw error;
+          const kind = problemKind(error);
+          if (kind === "rejected") {
+            // 服务不收这一段：单独一段就跳过；模型不存在（404）或者连着几段都不收，是设置不对。
+            this.rejected++;
+            if ((error as ApiError).status !== 404 && this.rejected < MAX_REJECTED) return;
+          }
+          failures.set(view, error);
         }
       });
+
+      // 有一段没转成（断网、限流、服务出错）：从那一段起整个退回去，过一会从那里重来，不留空档。
+      // 它后面已经转好的也不要了（最多多转几十秒，约 1 分钱），免得和重来的重复。
+      const firstFailed = views.findIndex((view) => failures.has(view));
+      if (firstFailed >= 0) {
+        const dropped = new Set(views.splice(firstFailed));
+        this.chunks = this.chunks.filter((chunk) => !dropped.has(chunk));
+        planned = planned.slice(0, firstFailed);
+      }
 
       // 按顺序收尾：非日语丢弃、硬切处去重、分句、估时间。
       for (const view of views) {
@@ -540,14 +584,14 @@ export class SubtitleEngine {
       if (last != null) {
         run.end = abs(last.ownEnd);
         run.forcedEnd = last.forcedEnd;
-      } else {
+      } else if (firstFailed < 0) {
         // 离下一段或节目结尾只剩不到 0.3 s，切不出段（只有到了边界才会这样）：当作处理到了边界。
         // 以前这里直接取最后一个，空数组时报 "undefined is not an object (evaluating '_.ownEnd')"，
         // 这一段卡住不往后走，也不和后面那段合并（12-19 iPhone 诊断）。
         run.end = Math.max(run.end, windowEnd);
         run.forcedEnd = false;
       }
-      run.fresh = false;
+      if (last != null || firstFailed < 0) run.fresh = false;
       if (reachedLimit && next != null && run.end >= next.start - 50) {
         // 追上了后面一段已经处理过的范围：合并成一段。
         run.end = Math.max(run.end, next.end);
@@ -557,6 +601,7 @@ export class SubtitleEngine {
       }
       this.notify();
       this.pumpTranslation();
+      if (firstFailed >= 0) throw [...failures.values()][0];
     } finally {
       this.windowBusy = false;
     }
@@ -602,6 +647,7 @@ export class SubtitleEngine {
    * 播放位置附近又出现没翻的句子（刚拖动过、或者刚开字幕），另开一个请求先翻它们，不排队。
    */
   private pumpTranslation(): void {
+    if (performance.now() < this.mtRetryAt) return;
     while (!this.stopped && this.inflight < 2) {
       const position = this.position() ?? 0;
       const pending = this.cues.filter((c) => c.zhState === "pending" && c.end >= position - 5_000);
@@ -654,6 +700,8 @@ export class SubtitleEngine {
     try {
       const result = await streamChat(mt, prompt, Math.min(2000, 400 + 2 * sourceChars), (content) => apply(content, false), this.abort.signal);
       recordChat(mt.custom, result.usage);
+      this.mtFailures = 0;
+      this.translateProblem = null;
       apply(result.content, true);
       for (const cue of batch) cue.zhState = cue.zh != null ? "done" : "error";
       this.diag.event("translate", `完成：首字 ${Math.round(result.ttftMs ?? -1)} ms，第一行 ${Math.round(firstLineMs ?? -1)} ms，全部 ${Math.round(result.totalMs)} ms`);
@@ -676,21 +724,20 @@ export class SubtitleEngine {
     } catch (error) {
       if (this.stopped) return;
       this.diag.translateErrors.push((error as Error).message);
+      const kind = problemKind(error);
+      const retry = isTransient(kind);
       for (const cue of batch) {
         if (cue.zh != null) {
           cue.zhState = "done";
         } else {
           cue.zhTries++;
-          cue.zhState = cue.zhTries >= 2 ? "error" : "pending";
+          cue.zhState = retry || cue.zhTries < 2 ? "pending" : "error";
         }
       }
-      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-        this.setStatus({ phase: "error", error: "key", detail: error.message });
-      } else if (error instanceof ApiError && error.status === 402) {
-        this.setStatus({ phase: "error", error: "balance", detail: error.message });
-      } else {
-        await sleep(1_500);
-      }
+      // 越失败隔得越久再试（1.5 s → 最多 30 s）；转写照常往前走，先显示日文。
+      this.mtFailures++;
+      this.mtRetryAt = performance.now() + Math.min(30_000, 1_500 * 2 ** (this.mtFailures - 1));
+      if (!retry || this.mtFailures >= 2) this.translateProblem = { kind, detail: (error as Error).message };
     }
     this.notify();
   }

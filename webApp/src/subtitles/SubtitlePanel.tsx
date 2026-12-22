@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { LanguageCode } from "../types";
 import { subtitleCopy } from "./copy";
-import type { CueLookup, EngineStatus, SubtitleEngine } from "./engine/subtitleEngine";
+import type { CueLookup, EngineStatus, ProblemKind, SubtitleEngine } from "./engine/subtitleEngine";
 import { subtitlesReady } from "./providers";
 import { updateSubtitleSettings, useSubtitleSettings } from "./settings";
 import { useScreenWake } from "./useScreenWake";
@@ -59,6 +59,8 @@ export function SubtitlePanel({
 
   const statusText = !subtitlesReady(settings) ? copy.needKey : describeStatus(copy, state, engine?.status ?? null);
   const errorPhase = engine?.status.phase === "error";
+  // 转写正常、只是翻译出了问题：状态那一行改说这个，字幕先显示日文。
+  const translateProblem = errorPhase ? null : engine?.translateProblem ?? null;
 
   async function copyReport() {
     if (engine == null) return;
@@ -79,7 +81,9 @@ export function SubtitlePanel({
           {copy.panelTitle}
           <span className="subtitle-beta">{copy.beta}</span>
         </h2>
-        <span className={`subtitle-status ${errorPhase ? "error" : ""}`}>{statusText}</span>
+        <span className={`subtitle-status ${errorPhase || translateProblem != null ? "error" : ""}`}>
+          {translateProblem != null ? copy.translateProblem(describeProblem(copy, translateProblem.kind, translateProblem.detail)) : statusText}
+        </span>
         <div className="subtitle-actions">
           <button type="button" className="subtitle-link" aria-expanded={diagOpen} onClick={() => setDiagOpen((open) => !open)}>
             {copy.diagnostics}
@@ -103,12 +107,15 @@ export function SubtitlePanel({
           <p className="subtitle-music appear">{copy.music}</p>
         ) : engine != null && lookup != null && !lookup.covered && !errorPhase ? (
           <p className="subtitle-waiting">{copy.waiting}</p>
+        ) : lookup?.failed ? (
+          <p className="subtitle-waiting">{copy.chunkFailed}</p>
         ) : null}
       </div>
 
       {diagOpen ? (
         <div className="subtitle-diag">
           {engine != null ? engine.diag.summary().map((line) => <p key={line}>{line}</p>) : <p>{statusText}</p>}
+          {translateProblem != null ? <p className="subtitle-diag-error">{translateProblem.detail}</p> : null}
           {engine?.status.detail ? <p className="subtitle-diag-error">{engine.status.detail}</p> : null}
           <div className="subtitle-diag-actions">
             <button type="button" className="settings-button" onClick={() => void copyReport()} disabled={engine == null}>
@@ -148,10 +155,15 @@ function describeStatus(copy: ReturnType<typeof subtitleCopy>, state: SubtitleEn
     case "done":
       return copy.status.done;
     case "error":
-      return copy.errors[status.error ?? "other"];
+      return describeProblem(copy, status.error ?? "other", status.detail);
     default:
       return "";
   }
+}
+
+/** 服务拒绝时把它的原话也带上（多半写着是模型名不对还是别的），其他几种一句话就说清了。 */
+function describeProblem(copy: ReturnType<typeof subtitleCopy>, kind: ProblemKind, detail?: string): string {
+  return kind === "rejected" && detail ? `${copy.errors.rejected}（${detail.replace(/^\w*Error: /, "")}）` : copy.errors[kind];
 }
 
 function formatAhead(ms: number): string {
