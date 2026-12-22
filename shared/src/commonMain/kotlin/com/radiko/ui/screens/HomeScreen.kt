@@ -58,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -412,6 +413,7 @@ fun HomeScreen(
         animationSpec = if (nowPlayingState.isVisible) RadikoMotion.sheetOpen() else RadikoMotion.sheetClose(),
         label = "home_behind",
     )
+    val homeCovered = remember { derivedStateOf { behind.value >= 1f } }
     val page = radikoPalette().page
     val behindColor = if (page.luminance() < 0.5f) Color.Black else radikoPalette().ink
 
@@ -420,7 +422,7 @@ fun HomeScreen(
         color = MaterialTheme.colorScheme.background,
     ) {
         var rootOffset by remember { mutableStateOf(Offset.Zero) }
-        CompositionLocalProvider(LocalTour provides tour) {
+        CompositionLocalProvider(LocalTour provides tour, LocalHomeCovered provides homeCovered) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()

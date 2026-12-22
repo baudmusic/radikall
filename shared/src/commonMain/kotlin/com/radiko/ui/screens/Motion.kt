@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -88,6 +89,12 @@ object RadikoMotion {
     fun <T> sheetOpen(): FiniteAnimationSpec<T> = tween(durationMillis = 460, easing = EaseSlide)
     fun <T> sheetClose(): FiniteAnimationSpec<T> = tween(durationMillis = 380, easing = EaseSlide)
 }
+
+/**
+ * 主页是不是整个被播放页盖住了。盖住时底下一直循环的小动画（音柱、播放条的滚动字）要停：
+ * 看不见也照样每帧重画，手机上开着播放页就一直占大半个核（12-22 小米 14 Ultra 上开着字幕 85%，停掉以后 32%）。
+ */
+internal val LocalHomeCovered = staticCompositionLocalOf<State<Boolean>> { mutableStateOf(false) }
 
 /** 没有悬停的平台（手机）：用触摸动效，不用悬停动效。 */
 internal val touchMotion: Boolean

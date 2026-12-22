@@ -24,13 +24,15 @@ fun ScrollingText(
     color: Color,
     fontWeight: FontWeight? = null,
 ) {
+    val covered = LocalHomeCovered.current.value
     Text(
         text = text,
         modifier = modifier
             .fillMaxWidth()
             .clipToBounds()
             .basicMarquee(
-                iterations = Int.MAX_VALUE,
+                // 被播放页盖住时不滚。
+                iterations = if (covered) 0 else Int.MAX_VALUE,
                 animationMode = MarqueeAnimationMode.Immediately,
                 initialDelayMillis = 2000,
                 repeatDelayMillis = 1500,

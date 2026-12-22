@@ -36,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -438,10 +439,11 @@ private fun LoadingLines() {
     }
 }
 
-/** 当前台的小音柱：正在出声时跳动，暂停时静止。 */
+/** 当前台的小音柱：正在出声时跳动，暂停时、被播放页盖住时静止。 */
 @Composable
 private fun EqualizerIcon(playing: Boolean, color: Color) {
-    val heights = if (playing) {
+    // 高度在画的时候才读，跳动只重画，不重组。
+    val heights = if (playing && !LocalHomeCovered.current.value) {
         val transition = rememberInfiniteTransition(label = "station_eq")
         listOf(0, 300, 600).map { delayMillis ->
             transition.animateFloat(
@@ -453,16 +455,16 @@ private fun EqualizerIcon(playing: Boolean, color: Color) {
                     initialStartOffset = StartOffset(delayMillis),
                 ),
                 label = "station_eq_$delayMillis",
-            ).value
+            )
         }
     } else {
-        listOf(0.6f, 1f, 0.4f)
+        remember { listOf(0.6f, 1f, 0.4f).map { mutableFloatStateOf(it) } }
     }
     Canvas(modifier = Modifier.size(width = 9.dp, height = 10.dp)) {
         val barWidth = 2.dp.toPx()
         val gap = 1.5.dp.toPx()
         heights.forEachIndexed { index, fraction ->
-            val barHeight = size.height * fraction
+            val barHeight = size.height * fraction.value
             drawRoundRect(
                 color = color,
                 topLeft = Offset(index * (barWidth + gap), size.height - barHeight),
