@@ -2,6 +2,7 @@ package com.radiko.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -36,8 +37,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -51,6 +54,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
@@ -69,6 +75,7 @@ import com.radiko.program.broadcastClock
 import com.radiko.program.broadcastDayKey
 import com.radiko.program.groupByBroadcastDay
 import com.radiko.program.oldestReplayableDay
+import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.program.progressAt
 import com.radiko.program.statusAt
 import com.radiko.station.ProgramEntry
@@ -262,6 +269,9 @@ private fun ProgramDetailBody(
     val palette = radikoPalette()
     val about = remember(program) { programAboutText(program) }
     val statusLine = detailStatusLine(program, status, now, todayKey, strings)
+    // 简介先显示几行，放不下时能展开（和播放页的「关于本节目」一样）。
+    var expanded by remember(program.stationId, program.startAt) { mutableStateOf(false) }
+    var overflows by remember(about) { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxWidth()) {
         ProgramCover(imageUrl = program.imageUrl, station = station, panelColor = palette.page)
         if (showHeading) {
@@ -304,18 +314,26 @@ private fun ProgramDetailBody(
                 text = about,
                 style = playerTextStyle(14, lineHeight = 1.75f),
                 color = if (showHeading) palette.ink2 else palette.ink,
-                maxLines = descriptionLines,
+                maxLines = if (expanded) Int.MAX_VALUE else descriptionLines,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = if (showHeading) 12.dp else 6.dp),
+                onTextLayout = { layout -> if (!expanded) overflows = layout.hasVisualOverflow },
+                modifier = Modifier
+                    .padding(top = if (showHeading) 12.dp else 6.dp)
+                    .animateContentSize(animationSpec = tween(durationMillis = 320, easing = RadikoMotion.Ease)),
             )
         }
-        program.url?.takeIf { it.isNotBlank() }?.let { url ->
-            TextAction(
-                text = strings.programWebsite,
-                icon = PlayerIcons.ExternalLink,
-                height = 40.dp,
-                onClick = { openUrl(url) },
-            )
+        Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+            if (overflows || expanded) {
+                TextAction(text = if (expanded) strings.collapse else strings.readMore, height = 40.dp, onClick = { expanded = !expanded })
+            }
+            program.url?.takeIf { it.isNotBlank() }?.let { url ->
+                TextAction(
+                    text = strings.programWebsite,
+                    icon = PlayerIcons.ExternalLink,
+                    height = 40.dp,
+                    onClick = { openUrl(url) },
+                )
+            }
         }
     }
 }
@@ -522,15 +540,21 @@ private fun DateStrip(
 }
 
 @Composable
-private fun DayPartHeader(part: DayPart) {
+private fun dayPartLabel(part: DayPart): String {
     val strings = appStrings()
-    val palette = radikoPalette()
-    val name = when (part) {
+    return when (part) {
         DayPart.Morning -> strings.dayPartMorning
         DayPart.Daytime -> strings.dayPartDaytime
         DayPart.Evening -> strings.dayPartEvening
         DayPart.LateNight -> strings.dayPartLateNight
     }
+}
+
+@Composable
+private fun DayPartHeader(part: DayPart) {
+    val strings = appStrings()
+    val palette = radikoPalette()
+    val name = dayPartLabel(part)
     val range = buildString {
         append("${part.startHour.toString().padStart(2, '0')}:00 – ${part.endHour}:00")
         if (part == DayPart.LateNight) append(" · ${strings.lateNightNote}")
@@ -751,7 +775,16 @@ private fun WeekSchedule(
         val windowDays = scheduleDays.drop(windowStart).take(columns)
         val onAirProgram = byDay[todayKey]?.firstOrNull { it.statusAt(now) == ProgramStatus.OnAir }
         var selected by remember(onAirProgram?.stationId) { mutableStateOf(onAirProgram) }
-        var jumpRequest by remember { mutableIntStateOf(0) }
+        // 纵轴按全部日子算，列宽按详情面板开着时算：翻页、关掉详情时格子都不会上下跳。
+        val columnWidth = ((maxWidth - 48.dp - DetailPaneWidth - DetailPaneGap - TimeAxisWidth) / columns).value
+        val scale = remember(byDay, columnWidth) { buildHourScale(byDay, columnWidth) }
+        // 「现在」放在可见区域靠上的地方，前面还能看到一个小时。
+        val nowMinute = parseTokyoCompactTimestamp("${todayKey}050000")?.let { (now - it).inWholeMinutes.toInt() } ?: 0
+        var jump by remember { mutableStateOf(GridJump((nowMinute - 60).coerceAtLeast(0), smooth = false, seq = 0)) }
+        fun scrollTo(minute: Int) {
+            jump = GridJump(minute.coerceAtLeast(0), smooth = true, seq = jump.seq + 1)
+        }
+        var part by remember { mutableStateOf(DayPart.Morning) }
 
         Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
             ScheduleHeader(
@@ -760,10 +793,11 @@ private fun WeekSchedule(
                 onJumpToNow = {
                     windowStart = defaultStart
                     selected = onAirProgram
-                    jumpRequest++
+                    scrollTo(nowMinute - 60)
                 },
                 modifier = Modifier.padding(start = 16.dp, end = if (LocalWindowChrome.current != null) 8.dp else 24.dp, top = 10.dp, bottom = 10.dp),
                 middle = {
+                    if (windowDays.isNotEmpty()) DayPartTabs(current = part, onSelect = { scrollTo(it.startMinute) })
                     WeekPager(
                         windowDays = windowDays,
                         // 「过去 7 天和今天」只在八列都放得下、停在默认位置时写。
@@ -799,7 +833,10 @@ private fun WeekSchedule(
                             todayKey = todayKey,
                             now = now,
                             selected = selected,
-                            jumpRequest = jumpRequest,
+                            scale = scale,
+                            columnWidth = columnWidth,
+                            jump = jump,
+                            onPartChange = { part = it },
                             onClickProgram = { program, status ->
                                 programClick(status, program, onOpenReplay, onOpenOnAir, onShowDetail = { selected = program })?.invoke()
                             },
@@ -848,10 +885,47 @@ private fun WeekSchedule(
                             station = null,
                             descriptionLines = 5,
                             showHeading = true,
-                            modifier = Modifier.padding(top = 6.dp),
+                            // 简介展开以后在面板里滚动。
+                            modifier = Modifier.padding(top = 6.dp).weight(1f, fill = false).verticalScroll(rememberScrollState()),
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 早上 / 白天 / 晚上 / 深夜：点了滚到那一段，现在看到的那一段下面有一条韓紅花。 */
+@Composable
+private fun DayPartTabs(current: DayPart, onSelect: (DayPart) -> Unit) {
+    val palette = radikoPalette()
+    Row(modifier = Modifier.padding(end = 6.dp)) {
+        DayPart.entries.forEach { part ->
+            val selected = part == current
+            val interaction = remember { MutableInteractionSource() }
+            val ink = animatedHoverTint(interaction, rest = if (selected) palette.ink else palette.ink2, hover = if (selected) palette.ink else palette.accent)
+            val underline by animateFloatAsState(if (selected) 1f else 0f, RadikoMotion.slide(), label = "day_part_underline")
+            Box(
+                modifier = Modifier
+                    .height(36.dp)
+                    .hoverIfSupported(interaction)
+                    .clickable(interactionSource = interaction, indication = null, role = Role.Tab) { onSelect(part) }
+                    .semantics { this.selected = selected }
+                    .drawBehind {
+                        val inset = 10.dp.toPx()
+                        val width = (size.width - inset * 2) * underline.coerceIn(0f, 1f)
+                        if (width > 0f) {
+                            drawRect(
+                                color = palette.accent,
+                                topLeft = Offset((size.width - width) / 2f, size.height - 6.dp.toPx()),
+                                size = Size(width, 2.dp.toPx()),
+                            )
+                        }
+                    }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(dayPartLabel(part), style = playerTextStyle(13, if (selected) FontWeight.SemiBold else FontWeight.Normal), color = ink)
             }
         }
     }
