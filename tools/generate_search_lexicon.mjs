@@ -57,6 +57,8 @@ for (const [simplified, traditionals] of simplifiedToTraditional) {
 for (const [traditional, [japanese]] of traditionalToShinjitai) {
   if (japanese !== traditional && japanese.length === 1 && !toJapanese.has(traditional)) toJapanese.set(traditional, japanese);
 }
+// OpenCC 只到繁体的「鐮」，日文写作「鎌」：镰仓 → 鎌倉。
+for (const variant of "镰鐮") toJapanese.set(variant, "鎌");
 const from = [...toJapanese.keys()].join("");
 const to = [...toJapanese.values()].join("");
 
