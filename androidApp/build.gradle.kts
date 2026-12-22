@@ -61,6 +61,20 @@ android {
         }
     }
 
+    // 手机上测试用：装在正式版旁边（不同的包名），不用卸载正式版。
+    // preview 和正式版一样不可调试、会被系统编译优化，只是用调试密钥签名——看动效流不流畅要用它，调试版会卡。
+    buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".debug"
+        }
+        create("preview") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".debug"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
+    }
+
     buildFeatures {
         compose = true
     }
