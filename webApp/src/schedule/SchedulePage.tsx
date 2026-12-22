@@ -5,9 +5,13 @@ import { playerCopy } from "../nowPlaying/copy";
 import { ChevronIcon, PlayIcon } from "../nowPlaying/icons";
 import { monthDay } from "../nowPlaying/time";
 import type { LanguageCode, ProgramEntry, StationSummary } from "../types";
+import { buildHourScale, DAY_PARTS } from "./hourScale";
+import type { DayPartKey } from "./hourScale";
 import { ProgramDetail } from "./ProgramDetail";
+import { broadcastDayStartMillis } from "./scheduleItems";
 import { ScheduleList } from "./ScheduleList";
 import { WeekGrid } from "./WeekGrid";
+import type { GridJump } from "./WeekGrid";
 
 /** 一屏最多显示几天：默认是过去 7 天加今天。 */
 const WEEK_COLUMNS = 8;
@@ -15,6 +19,10 @@ const WEEK_COLUMNS = 8;
 const MIN_DAY_COLUMN = 104;
 /** 页面左右留白、详情面板（一直留着位置，开关时列数不跳）、时间轴。 */
 const RESERVED_WIDTH = 48 + 300 + 24 + 56;
+/** 内容最宽这么多（和 styles.css 的 .schedule-desktop 一致），再宽的窗口两边留白。 */
+const MAX_CONTENT_WIDTH = 1600;
+/** 「现在」放在可见区域靠上的地方，前面还能看到这么多分钟。 */
+const NOW_LEAD_MINUTES = 60;
 
 /**
  * 完整节目表：按 radiko 播出日（05:00 换日），往前 7 天到之后几天。
@@ -57,6 +65,13 @@ export function SchedulePage({
   const [windowStart, setWindowStart] = useState(defaultWindowStart);
   const [selected, setSelected] = useState<ProgramEntry | null>(null);
   const [jumpSignal, setJumpSignal] = useState(0);
+  // 纵轴按全部日子算，列宽按详情面板开着时算：翻页、关掉详情时格子都不会上下跳。
+  const columnWidth = Math.max(MIN_DAY_COLUMN * 0.9, (Math.min(pageWidth || MAX_CONTENT_WIDTH, MAX_CONTENT_WIDTH) - RESERVED_WIDTH) / columns);
+  const scale = useMemo(() => buildHourScale(days, columnWidth), [days, columnWidth]);
+  const nowMinute = () => Math.max(0, (Date.now() - broadcastDayStartMillis(todayKey)) / 60_000 - NOW_LEAD_MINUTES);
+  const [gridJump, setGridJump] = useState<GridJump>(() => ({ minute: nowMinute(), smooth: false, seq: 0 }));
+  const [part, setPart] = useState<DayPartKey>("morning");
+  const scrollGrid = (minute: number, smooth: boolean) => setGridJump((value) => ({ minute, smooth, seq: value.seq + 1 }));
 
   // 窗口宽度变了、能放的列数变了，回到默认窗口（最右边是今天）。
   useEffect(() => {
@@ -70,6 +85,7 @@ export function SchedulePage({
     setWindowStart(defaultWindowStart);
     setSelected(programs.find((program) => programStatusAt(program, Date.now()) === "on-air") ?? null);
     setJumpSignal((value) => value + 1);
+    scrollGrid(nowMinute(), false);
     // 只看节目表本身，时钟走动不重置。
   }, [programs]);
 
@@ -78,6 +94,7 @@ export function SchedulePage({
     setWindowStart(defaultWindowStart);
     setSelected(programs.find((program) => programStatusAt(program, nowMillis) === "on-air") ?? null);
     setJumpSignal((value) => value + 1);
+    scrollGrid(nowMinute(), true);
   }
 
   const windowDays = days.slice(windowStart, windowStart + columns);
@@ -102,6 +119,21 @@ export function SchedulePage({
             {areaLabel ? ` · ${areaLabel}` : ""}
           </div>
         </div>
+        {wide && windowDays.length > 0 ? (
+          <div className="week-parts" role="group" aria-label={copy.dayParts}>
+            {DAY_PARTS.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                className={part === item.key ? "current" : ""}
+                aria-current={part === item.key ? "true" : undefined}
+                onClick={() => scrollGrid(item.minute, true)}
+              >
+                {copy[item.key]}
+              </button>
+            ))}
+          </div>
+        ) : null}
         {wide && windowDays.length > 0 ? (
           <div className="week-nav">
             <button
@@ -146,10 +178,13 @@ export function SchedulePage({
               copy={copy}
               language={language}
               days={windowDays}
+              scale={scale}
+              columnWidth={columnWidth}
               todayKey={todayKey}
               nowMillis={nowMillis}
               selectedStartAt={selected?.startAt ?? null}
-              jumpSignal={jumpSignal}
+              jump={gridJump}
+              onPartChange={setPart}
               onSelect={setSelected}
               onOpenLive={onOpenLive}
               onReplay={onReplay}

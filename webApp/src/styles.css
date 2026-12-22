@@ -3725,7 +3725,66 @@ button.schedule-row {
   -webkit-line-clamp: 5;
 }
 
-/* 桌面周视图：每分钟 1px，一个播出日（05:00–29:00）高 1440px。 */
+.program-detail .program-detail-text.expanded {
+  display: block;
+}
+
+.program-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 20px;
+}
+
+/* 桌面周视图：一个播出日（05:00–29:00）从上到下，每个小时的高度看这个小时有多挤（schedule/hourScale.ts）。 */
+/* 早上 / 白天 / 晚上 / 深夜：点了滚到那一段，现在看到的那一段下面有一条韓紅花。 */
+.week-parts {
+  display: flex;
+  gap: 2px;
+  margin-right: 10px;
+}
+
+.week-parts button {
+  position: relative;
+  height: 36px;
+  padding: 0 9px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.week-parts button::after {
+  content: "";
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  bottom: 4px;
+  height: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transform: scaleX(0);
+  transition:
+    transform 420ms var(--ease-slide),
+    opacity 240ms var(--ease);
+}
+
+.week-parts button:hover {
+  color: var(--accent);
+}
+
+.week-parts button.current {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.week-parts button.current::after {
+  opacity: 1;
+  transform: none;
+}
+
 .week-nav {
   display: flex;
   align-items: center;
@@ -3759,7 +3818,8 @@ button.schedule-row {
   display: flex;
   align-items: flex-start;
   gap: 24px;
-  max-width: 1240px;
+  /* 和 SchedulePage.tsx 的 MAX_CONTENT_WIDTH 一致。 */
+  max-width: 1600px;
   margin: 0 auto;
   padding: 16px 24px 0;
 }
@@ -3773,6 +3833,9 @@ button.schedule-row {
   position: sticky;
   top: 16px;
   flex: 0 0 300px;
+  /* 简介展开以后在面板里滚动。 */
+  max-height: calc(100vh - 110px);
+  overflow-y: auto;
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -3865,14 +3928,33 @@ button.schedule-row {
 }
 
 .week-body {
-  height: clamp(420px, calc(100vh - 230px), 1440px);
+  height: max(420px, calc(100vh - 230px));
   margin-top: 10px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
 .week-canvas {
+  position: relative;
   display: grid;
+}
+
+.week-lines {
+  position: absolute;
+  inset: 0 0 0 56px;
+  pointer-events: none;
+}
+
+.week-lines i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--line);
+}
+
+.week-lines .half {
+  background: color-mix(in srgb, var(--line) 50%, transparent);
 }
 
 .week-hours {
@@ -3895,21 +3977,9 @@ button.schedule-row {
   font-weight: 600;
 }
 
-/* 每分钟 2px：整点一条线，半点一条更淡的线，短节目多的时候好对时间。 */
 .week-column {
   position: relative;
   border-left: 1px solid var(--line);
-  background-image:
-    repeating-linear-gradient(to bottom, var(--line) 0, var(--line) 1px, transparent 1px, transparent 120px),
-    repeating-linear-gradient(
-      to bottom,
-      transparent 0,
-      transparent 60px,
-      color-mix(in srgb, var(--line) 50%, transparent) 60px,
-      color-mix(in srgb, var(--line) 50%, transparent) 61px,
-      transparent 61px,
-      transparent 120px
-    );
 }
 
 .week-block {
@@ -3938,13 +4008,25 @@ button.week-block:hover {
   border-color: var(--info);
 }
 
-.week-block.tiny {
+.week-block.line {
   display: flex;
   align-items: center;
   padding: 0 6px;
 }
 
-/* 太矮放不下字的方块：只画色块，鼠标悬停看标题。 */
+.week-block.compact {
+  padding: 2px 7px;
+}
+
+/* 按钮默认把内容垂直居中；这里从上往下排，开始时间贴着它的那条线。 */
+.week-block.full,
+.week-block.compact {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+
+/* 太矮放不下字的方块：只画窄条，鼠标悬停看标题。 */
 .week-block.bare {
   padding: 0;
 }
@@ -3978,9 +4060,17 @@ button.week-block:hover {
   border-color: var(--accent);
 }
 
-.week-block.tiny.on-air,
-.week-block.tiny.selected {
+.week-block.line.on-air,
+.week-block.line.selected {
   padding: 0 5px;
+}
+
+.week-block.compact.on-air {
+  padding: 1px 6px;
+}
+
+.week-block.bare.on-air {
+  padding: 0;
 }
 
 .week-block-play {
@@ -3997,7 +4087,8 @@ button.week-block:hover {
 }
 
 .week-block.not-replayable .week-block-time,
-.week-block.not-replayable .week-block-line span {
+.week-block.not-replayable .week-block-line span,
+.week-block.not-replayable .week-block-compact span {
   color: var(--ink-3);
 }
 
@@ -4023,8 +4114,64 @@ button.week-block:hover {
   line-height: 13px;
 }
 
-.week-block-line span {
+.week-block-line span,
+.week-block-compact span {
   color: var(--ink-2);
+  font-weight: 400;
+}
+
+/* 时间和标题排在一起：20–40 分钟的节目，省掉单独一行时间，标题能多显示一行。 */
+.week-block-compact {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 15px;
+  overflow-wrap: anywhere;
+}
+
+.week-block-compact span {
+  font-size: 11px;
+}
+
+.week-block-line span svg,
+.week-block-compact span svg {
+  margin-left: 3px;
+  vertical-align: 0.5px;
+}
+
+/* 悬停提示：方块里没显示全的标题、主持人和时段。 */
+.week-tip {
+  position: fixed;
+  z-index: 80;
+  padding: 10px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--page);
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+  box-shadow: var(--shadow-soft);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  animation: appear 160ms var(--ease) both;
+}
+
+.week-tip strong {
+  display: block;
+  margin-top: 2px;
+  font-weight: 600;
+}
+
+.week-tip-when,
+.week-tip-performer {
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.week-tip-performer {
+  margin-top: 2px;
 }
 
 .week-now-line {
@@ -4406,6 +4553,7 @@ button.schedule-row:hover .schedule-play {
   .schedule-expansion,
   .log-song,
   .appear,
+  .week-tip,
   .station-card[data-enter],
   .station-eq,
   .player-bar,

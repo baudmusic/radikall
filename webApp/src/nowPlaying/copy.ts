@@ -54,6 +54,8 @@ export interface PlayerCopy {
   backToPlayer: string;
   jumpToNow: string;
   dates: string;
+  /** 节目表顶上「早上 / 白天 / 晚上 / 深夜」那一组按钮的名字（读屏用）。 */
+  dayParts: string;
   morning: string;
   daytime: string;
   evening: string;
@@ -123,6 +125,7 @@ const zhCn: PlayerCopy = {
   backToPlayer: "返回播放页",
   jumpToNow: "回到现在",
   dates: "日期",
+  dayParts: "跳到时段",
   morning: "早上",
   daytime: "白天",
   evening: "晚上",
@@ -191,6 +194,7 @@ const zhTw: PlayerCopy = {
   backToPlayer: "返回播放頁",
   jumpToNow: "回到現在",
   dates: "日期",
+  dayParts: "跳到時段",
   morning: "早上",
   daytime: "白天",
   evening: "晚上",
@@ -259,6 +263,7 @@ const en: PlayerCopy = {
   backToPlayer: "Back to player",
   jumpToNow: "Now",
   dates: "Dates",
+  dayParts: "Jump to time of day",
   morning: "Morning",
   daytime: "Daytime",
   evening: "Evening",
@@ -327,6 +332,7 @@ const ja: PlayerCopy = {
   backToPlayer: "プレーヤーに戻る",
   jumpToNow: "現在へ",
   dates: "日付",
+  dayParts: "時間帯へ移動",
   morning: "朝",
   daytime: "昼",
   evening: "夜",
@@ -395,6 +401,7 @@ const ko: PlayerCopy = {
   backToPlayer: "플레이어로",
   jumpToNow: "지금으로",
   dates: "날짜",
+  dayParts: "시간대로 이동",
   morning: "아침",
   daytime: "낮",
   evening: "저녁",
