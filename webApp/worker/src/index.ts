@@ -239,6 +239,8 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
   if (masterMatch && request.method === "GET") {
     const sessionId = decodeURIComponent(masterMatch[1]);
     const session = await resolvePlaybackToken(env, sessionId);
+    // direct=1：媒体列表和分片写成 radiko 自己的地址，浏览器直接去拿，不再经过这里（见 webApp/src/audioRoute.ts）。
+    const direct = url.searchParams.get("direct") === "1";
     // 回听时拖动：同一个会话换一个起点，沿用会话里的 token，不重新认证。token 过期时上游会 401，前端再建新会话。
     const seekParam = url.searchParams.get("seek");
     if (seekParam != null && session.timefree != null) {
@@ -246,9 +248,9 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
       // l：字幕提前拉分片时一次要 60–90 秒（播放器不带，照旧 15 秒）。只放行 15–300 的整数。
       const windowParam = Number(url.searchParams.get("l"));
       const windowSeconds = Number.isInteger(windowParam) && windowParam >= 15 && windowParam <= 300 ? windowParam : undefined;
-      return proxyUpstream(request, sessionId, session, withTimefreeSeek(session.upstreamMasterUrl, seek, windowSeconds));
+      return proxyUpstream(request, sessionId, session, withTimefreeSeek(session.upstreamMasterUrl, seek, windowSeconds), direct);
     }
-    return proxyUpstream(request, sessionId, session, session.upstreamMasterUrl);
+    return proxyUpstream(request, sessionId, session, session.upstreamMasterUrl, direct);
   }
 
   const proxyMatch = path.match(/^\/api\/playback\/live\/([^/]+)\/proxy$/u);
@@ -329,6 +331,7 @@ async function proxyUpstream(
   sessionId: string,
   session: PlaybackTokenPayload,
   targetUrl: string,
+  direct = false,
 ): Promise<Response> {
   const upstreamRequest = new Request(targetUrl, {
     headers: buildUpstreamHeaders(request, session),
@@ -351,7 +354,7 @@ async function proxyUpstream(
   if (isPlaylistResponse(targetUrl, contentType)) {
     headers.set("Content-Type", contentType || "application/vnd.apple.mpegurl");
     const playlist = await upstreamResponse.text();
-    return new Response(rewritePlaylist(sessionId, targetUrl, playlist), {
+    return new Response(rewritePlaylist(sessionId, targetUrl, playlist, direct), {
       status: upstreamResponse.status,
       headers,
     });
@@ -384,6 +387,7 @@ function rewritePlaylist(
   sessionId: string,
   currentTargetUrl: string,
   playlist: string,
+  direct: boolean,
 ): string {
   const currentUrl = new URL(currentTargetUrl);
   return playlist
@@ -395,6 +399,9 @@ function rewritePlaylist(
       }
 
       const resolved = new URL(trimmed, currentUrl).toString();
+      if (direct && isAllowedUpstreamUrl(resolved)) {
+        return resolved;
+      }
       const target = encodeURIComponent(resolved);
       return `/api/playback/live/${encodeURIComponent(sessionId)}/proxy?target=${target}`;
     })

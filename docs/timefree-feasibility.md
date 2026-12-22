@@ -210,6 +210,7 @@ https://tf-f-rpaa-radiko.smartstream.ne.jp/tf/segments/o/B/TBS/20261120/20261120
   - 拖动时为了不每次都重新鉴权，可以让 master 路由接受 `?seek=`，用 payload 里存的 token 重新拼上游地址、换一个新的 `lsid`。token 过期（上游返回 401）时，再让前端重新调用 `timefree-session`。
 - `webApp/worker/src/program.ts`：`buildScheduleResponse` 去掉 `filterProgramsFromToday`（保留过去 7 天），`compactScheduleProgram` 把回听标记一起带上。周节目表的响应会变成原来的两倍左右。
 - 请求量：回听和直播一样，每 5 秒要走一次 medialist 和一次分片，每听一小时约 1440 次请求。Workers 免费版每天上限 10 万次（[官方文档](https://developers.cloudflare.com/workers/platform/limits/)）。既然分片不需要鉴权、CORS 也放行，可以考虑让浏览器直接去拉分片，只让 master 和 medialist 走 Worker，这样请求量能减半。这一点对回听实测成立，直播的分片没测过。
+  - 2026-12-22 做了（Web 端，`webApp/src/audioRoute.ts`）：直播也实测成立，而且媒体列表同样不用认证、跨域放行，所以只剩 master 走 Worker。直连不通时退回 Worker 代理。
 - `webApp/worker/src/types.ts` 和 `webApp/src/types.ts`：加上新的请求和响应类型，以及 `ProgramEntry` 的回听标记。
 
 ### 4.6 Web 前端——约 1～1.5 天

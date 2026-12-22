@@ -1,9 +1,11 @@
 /**
- * 拉回听分片。字幕自己建一个回听会话（和播放器的会话分开，互不影响），走 Worker 的同一套代理（同源，没有跨域问题）：
+ * 拉回听分片。先沿用播放器的回听会话，没有再自己建；只有 master 经 Worker，媒体列表和分片直接向 radiko 要
+ * （和播放器一样，见 ../../audioRoute.ts；直连不通就在十分钟内改走 Worker 代理）：
  * master.m3u8?seek=…&l=… → 媒体播放列表（每段约 5 s，带 EXT-X-PROGRAM-DATE-TIME）→ 分片（ID3 + ADTS）。
  * radiko 会按 seek 重新切分片，所以每个窗口单独请求，不跨请求拼分片。
  */
 import { api } from "../../api/client";
+import { directRouteBlocked, withDirectRoute } from "../../audioRoute";
 import { parseTokyoCompactTimestamp, tokyoCompactTimestamp } from "../../broadcastDay";
 import type { ProgramEntry, TimefreeSessionResponse } from "../../types";
 import { frameMillis, parseAdts, type AacConfig, type AacFrame } from "./aac";
@@ -22,8 +24,14 @@ interface Segment {
   durationMs: number;
 }
 
+/** 直连时媒体列表最多等这么久。 */
+const DIRECT_PLAYLIST_MS = 6_000;
+const VIA_WORKER_MS = 10 * 60_000;
+
 export class TimefreeSource {
   private session: TimefreeSessionResponse | null = null;
+  /** 直连失败过：到这个时间（performance.now()）之前都走 Worker。 */
+  private viaWorkerUntil = 0;
   private sessionPromise: Promise<TimefreeSessionResponse> | null = null;
   readonly programStart: number;
   readonly programEnd: number;
@@ -78,24 +86,50 @@ export class TimefreeSource {
     return this.sessionPromise;
   }
 
-  private async fetchText(url: string, signal: AbortSignal): Promise<string> {
-    const response = await fetch(url, { signal, cache: "no-store" });
-    if (!response.ok) {
-      throw new HttpStatusError(response.status, `${response.status} ${url.split("?")[0]}`);
+  private async fetchText(url: string, signal: AbortSignal, timeoutMs?: number): Promise<string> {
+    // AbortSignal.any 要 Safari 17.4，自己接两个来源。
+    const abort = new AbortController();
+    const onAbort = () => abort.abort();
+    if (signal.aborted) onAbort();
+    signal.addEventListener("abort", onAbort);
+    const timer = timeoutMs == null ? undefined : setTimeout(onAbort, timeoutMs);
+    try {
+      const response = await fetch(url, { signal: abort.signal, cache: "no-store" });
+      if (!response.ok) {
+        throw new HttpStatusError(response.status, `${response.status} ${url.split("?")[0]}`);
+      }
+      return await response.text();
+    } finally {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
     }
-    return response.text();
   }
 
-  private async listSegments(seekMs: number, seconds: number, signal: AbortSignal): Promise<{ segments: Segment[]; ended: boolean }> {
+  /** 直连没拿到：这十分钟改走 Worker。 */
+  private leaveDirect(what: string, error: unknown): void {
+    this.viaWorkerUntil = performance.now() + VIA_WORKER_MS;
+    this.diag.event("route", `${what}直连失败（${(error as Error)?.message ?? error}），改走 Worker`);
+  }
+
+  private async listSegments(seekMs: number, seconds: number, signal: AbortSignal): Promise<{ segments: Segment[]; ended: boolean; direct: boolean }> {
     for (let attempt = 0; ; attempt++) {
       const session = await this.ensureSession(seekMs, attempt > 0);
       const t0 = performance.now();
       try {
-        const master = await this.fetchText(`${session.streamUrl}?seek=${tokyoCompactTimestamp(new Date(seekMs))}&l=${seconds}`, signal);
+        const direct = !directRouteBlocked() && performance.now() >= this.viaWorkerUntil;
+        const masterUrl = `${session.streamUrl}?seek=${tokyoCompactTimestamp(new Date(seekMs))}&l=${seconds}`;
+        const master = await this.fetchText(direct ? withDirectRoute(masterUrl) : masterUrl, signal);
         const mediaUri = master.split("\n").map((line) => line.trim()).find((line) => line !== "" && !line.startsWith("#"));
         if (mediaUri == null) throw new Error("master 播放列表里没有媒体列表");
         const mediaUrl = new URL(mediaUri, location.href).toString();
-        const media = await this.fetchText(mediaUrl, signal);
+        let media: string;
+        try {
+          media = await this.fetchText(mediaUrl, signal, direct ? DIRECT_PLAYLIST_MS : undefined);
+        } catch (error) {
+          if (!direct || signal.aborted) throw error;
+          this.leaveDirect("媒体列表", error);
+          return await this.listSegments(seekMs, seconds, signal);
+        }
         const segments: Segment[] = [];
         let duration = 5;
         let pdt: number | null = null;
@@ -112,7 +146,7 @@ export class TimefreeSource {
           }
         }
         this.diag.timing("playlist", performance.now() - t0);
-        return { segments, ended };
+        return { segments, ended, direct };
       } catch (error) {
         // 会话过期（410）或上游拒绝（401/403）：换一个新会话再试一次。
         if (attempt === 0 && error instanceof HttpStatusError && [401, 403, 410].includes(error.status)) {
@@ -128,19 +162,27 @@ export class TimefreeSource {
   async fetchRange(startMs: number, endMs: number, signal: AbortSignal): Promise<RangeAudio | null> {
     const seekMs = Math.max(this.programStart, Math.floor(startMs / 1000) * 1000 - 1000);
     const seconds = Math.min(300, Math.max(15, Math.ceil((endMs - seekMs) / 1000) + 6));
-    const { segments } = await this.listSegments(seekMs, seconds, signal);
+    const { segments, direct } = await this.listSegments(seekMs, seconds, signal);
     const wanted = segments.filter((segment) => segment.startMs + segment.durationMs > startMs && segment.startMs < endMs);
     if (wanted.length === 0) return null;
 
     const t0 = performance.now();
     let bytes = 0;
-    const parsed = await mapLimit(wanted, 4, async (segment) => {
+    const load = () => mapLimit(wanted, 4, async (segment) => {
       const response = await fetch(segment.url, { signal, cache: "no-store" });
       if (!response.ok) throw new HttpStatusError(response.status, `分片 ${response.status}`);
       const buf = new Uint8Array(await response.arrayBuffer());
       bytes += buf.length;
       return { segment, ...parseAdts(buf) };
     });
+    let parsed: Awaited<ReturnType<typeof load>>;
+    try {
+      parsed = await load();
+    } catch (error) {
+      if (!direct || signal.aborted) throw error;
+      this.leaveDirect("分片", error);
+      return this.fetchRange(startMs, endMs, signal);
+    }
     this.diag.segments(wanted.length, bytes, performance.now() - t0);
 
     const config = parsed.find((p) => p.config != null)?.config;

@@ -1,4 +1,15 @@
-import Hls from "hls.js";
+import Hls, { ErrorTypes } from "hls.js";
+import { DirectRouteError, directRouteBlocked, withDirectRoute } from "./audioRoute";
+
+/** 直连时等第一个分片（hls.js）/ 等出声（系统原生 HLS，含缓冲）最多这么久，过了就换 Worker。 */
+const DIRECT_FIRST_SEGMENT_MS = 6_000;
+const DIRECT_NATIVE_START_MS = 8_000;
+
+export interface PlaybackCandidate {
+  url: string;
+  /** 媒体列表和分片由浏览器直接向 radiko 要，不经 Worker。 */
+  direct: boolean;
+}
 
 export class UnsupportedPlaybackError extends Error {
   constructor() {
@@ -21,10 +32,11 @@ export function prefersNativeHls(audio: HTMLAudioElement): boolean {
   return navigator.vendor.startsWith("Apple") && supportsNativeHls(audio);
 }
 
+/** 按顺序试的地址：先直连，拿不到音频再经 Worker（最近试过直连不通就只走 Worker）。 */
 export function buildPlaybackCandidates(
   audio: HTMLAudioElement,
   primaryUrl: string,
-): string[] {
+): PlaybackCandidate[] {
   const trimmedPrimary = primaryUrl.trim();
   if (trimmedPrimary.length === 0) {
     return [];
@@ -34,7 +46,10 @@ export function buildPlaybackCandidates(
     throw new UnsupportedPlaybackError();
   }
 
-  return [trimmedPrimary];
+  const viaWorker: PlaybackCandidate = { url: trimmedPrimary, direct: false };
+  return isLikelyHlsStream(trimmedPrimary) && !directRouteBlocked()
+    ? [{ url: withDirectRoute(trimmedPrimary), direct: true }, viaWorker]
+    : [viaWorker];
 }
 
 /**
@@ -42,13 +57,15 @@ export function buildPlaybackCandidates(
  *
  * 回听的播放列表也是一个随真实时间往前滑的短窗口（l=15，约 3 段），播放器会当成直播；
  * fromWindowStart 为 true 时从窗口开头（也就是请求的 seek 时刻）开始放，而不是默认的离直播点几段。
+ * direct 为 true 时（见 audioRoute.ts）等第一个分片真的下载到才算接上：media 列表或分片拿不到、或者一直没动静，
+ * 就抛 DirectRouteError，调用方换 Worker 再接一次。系统原生 HLS 这里看不到下载情况，由 playDirectNative 判断。
  */
 export async function attachStream(
   audio: HTMLAudioElement,
   streamUrl: string,
   currentHls: Hls | null,
   onFatalError: () => void,
-  options: { fromWindowStart?: boolean } = {},
+  options: { fromWindowStart?: boolean; direct?: boolean } = {},
 ): Promise<Hls | null> {
   currentHls?.destroy();
 
@@ -66,10 +83,24 @@ export async function attachStream(
         ...(options.fromWindowStart ? { startPosition: 0 } : {}),
       });
       let settled = false;
+      let manifestParsed = false;
+      let firstSegmentTimer: number | undefined;
+      const failDirect = (reason: string) => {
+        settled = true;
+        window.clearTimeout(firstSegmentTimer);
+        hls.destroy();
+        reject(new DirectRouteError(reason));
+      };
       hls.on(Hls.Events.ERROR, (_, data) => {
+        // 直连的第一次网络错误就换路，不等 hls.js 自己重试（连不上的网络要三次 10 秒超时才算 fatal）。
+        if (options.direct && manifestParsed && !settled && data.type === ErrorTypes.NETWORK_ERROR) {
+          failDirect(describeHlsError(data));
+          return;
+        }
         if (data.fatal) {
           if (!settled) {
             settled = true;
+            window.clearTimeout(firstSegmentTimer);
             hls.destroy();
             reject(new Error(describeHlsError(data)));
             return;
@@ -78,7 +109,20 @@ export async function attachStream(
         }
       });
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        manifestParsed = true;
+        if (!options.direct) {
+          settled = true;
+          resolve(hls);
+          return;
+        }
+        firstSegmentTimer = window.setTimeout(() => {
+          if (!settled) failDirect("等不到第一个分片");
+        }, DIRECT_FIRST_SEGMENT_MS);
+      });
+      hls.on(Hls.Events.FRAG_LOADED, () => {
+        if (settled) return;
         settled = true;
+        window.clearTimeout(firstSegmentTimer);
         resolve(hls);
       });
       hls.loadSource(streamUrl);
@@ -115,6 +159,28 @@ export function playbackDateMillis(audio: HTMLAudioElement, hls: Hls | null): nu
 
 export function playAudioElement(audio: HTMLAudioElement): Promise<void> {
   return audio.play();
+}
+
+/**
+ * 系统原生 HLS 直连起播：出错或者等太久都抛 DirectRouteError。浏览器不让自动播放（NotAllowedError）、
+ * 被新的一次加载打断（AbortError）不是线路的问题，原样抛出。
+ */
+export async function playDirectNative(audio: HTMLAudioElement): Promise<void> {
+  let timer: number | undefined;
+  try {
+    await Promise.race([
+      audio.play(),
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => reject(new DirectRouteError("等不到声音")), DIRECT_NATIVE_START_MS);
+      }),
+    ]);
+  } catch (error) {
+    const name = (error as { name?: string }).name;
+    if (error instanceof DirectRouteError || name === "NotAllowedError" || name === "AbortError") throw error;
+    throw new DirectRouteError(error instanceof Error ? error.message : String(error));
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 export function cleanupAudio(audio: HTMLAudioElement, currentHls: Hls | null): null {

@@ -2,6 +2,7 @@ import { startTransition, useCallback, useEffect, useMemo, useRef, useState } fr
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import type Hls from "hls.js";
 import { api } from "./api/client";
+import { DirectRouteError, markDirectRouteBlocked } from "./audioRoute";
 import { languageLabels, localizeText, t } from "./i18n";
 import { useClock, useMediaQuery } from "./hooks";
 import {
@@ -65,6 +66,7 @@ import {
 } from "./installGuide";
 import {
   attachStream,
+  playDirectNative,
   buildPlaybackCandidates,
   cleanupAudio,
   playAudioElement,
@@ -121,6 +123,8 @@ const HOME_SWIPE_EDGE_ZONE_PX = 180;
 export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
+  /** 正在试直连的那次播放请求。这时 <audio> 报错由 attachAndPlay 换路处理，不触发自动重连。 */
+  const directProbeRef = useRef<number | null>(null);
   const currentStationRef = useRef<StationSummary | null>(null);
   const currentAreaRef = useRef("JP13");
   const playbackAreaRef = useRef<string | null>(null);
@@ -471,6 +475,9 @@ export default function App() {
       );
     };
     const handleError = (): void => {
+      if (directProbeRef.current != null) {
+        return;
+      }
       reconnectRef.current();
     };
     const handleEnded = (): void => {
@@ -631,7 +638,10 @@ export default function App() {
       ?? currentAreaRef.current;
   }
 
-  /** 把串流接到 <audio> 上并开始播放。被更新的一次请求取代时返回 false，调用方什么都不用做。 */
+  /**
+   * 把串流接到 <audio> 上并开始播放。被更新的一次请求取代时返回 false，调用方什么都不用做。
+   * 音频先由浏览器直接向 radiko 要，拿不到再经 Worker（audioRoute.ts）。
+   */
   async function attachAndPlay(
     audio: HTMLAudioElement,
     requestId: number,
@@ -639,30 +649,48 @@ export default function App() {
     fromWindowStart: boolean,
   ): Promise<boolean> {
     let attachedPlayer = hlsRef.current;
-    let playbackError: unknown = null;
+    let directFailed = false;
 
-    for (const candidateUrl of buildPlaybackCandidates(audio, streamUrl)) {
+    for (const candidate of buildPlaybackCandidates(audio, streamUrl)) {
       try {
-        attachedPlayer = await attachStream(audio, candidateUrl, attachedPlayer, () => {
+        if (candidate.direct) {
+          directProbeRef.current = requestId;
+        }
+        attachedPlayer = await attachStream(audio, candidate.url, attachedPlayer, () => {
           reconnectRef.current();
-        }, { fromWindowStart });
+        }, { fromWindowStart, direct: candidate.direct });
 
         if (requestId !== playbackAttemptRef.current) {
+          // 等的时候换了台或停了：这个播放器没人管了，自己收掉，不然它会一直在后台下载。
+          attachedPlayer?.destroy();
           return false;
         }
 
-        await playAudioElement(audio);
-        playbackError = null;
+        await (candidate.direct && attachedPlayer == null ? playDirectNative(audio) : playAudioElement(audio));
+        if (directFailed) {
+          markDirectRouteBlocked();
+        }
         break;
       } catch (error) {
-        playbackError = error;
-        attachedPlayer = cleanupAudio(audio, attachedPlayer);
+        if (requestId !== playbackAttemptRef.current) {
+          attachedPlayer?.destroy();
+          return false;
+        }
+        if (candidate.direct && error instanceof DirectRouteError) {
+          // 换 Worker 再接一次。不清 <audio>：清掉会触发 pause，界面上的「加载中」会闪没。
+          console.warn("音频直连失败，改走 Worker：", error.message);
+          directFailed = true;
+          continue;
+        }
+        cleanupAudio(audio, attachedPlayer);
+        throw error;
+      } finally {
+        if (directProbeRef.current === requestId) {
+          directProbeRef.current = null;
+        }
       }
     }
 
-    if (playbackError != null) {
-      throw playbackError;
-    }
     hlsRef.current = attachedPlayer;
     return requestId === playbackAttemptRef.current;
   }
