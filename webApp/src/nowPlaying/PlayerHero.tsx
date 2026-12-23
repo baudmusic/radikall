@@ -1,6 +1,7 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { ProgramEntry, StationSummary } from "../types";
 import type { PlayerCopy } from "./copy";
+import { HeroCover, HeroSwap } from "./HeroSwap";
 import { ChevronIcon } from "./icons";
 import { ShareIcon, StarIcon } from "../sections/icons";
 
@@ -96,43 +97,26 @@ export function PlayerHero({
   onOpenProgram?: (() => void) | null;
   children: ReactNode;
 }) {
-  const [coverRatio, setCoverRatio] = useState<{ url: string; ratio: string } | null>(null);
   const imageUrl = program?.imageUrl ?? null;
-  const ratio = coverRatio != null && coverRatio.url === imageUrl ? coverRatio.ratio : null;
   return (
     <section className="player-hero">
-      {imageUrl ? (
-        <div className="player-cover-frame" style={ratio != null ? ({ "--cover-ratio": ratio } as CSSProperties) : undefined}>
-          <img
-            className="player-cover"
-            src={imageUrl}
-            alt=""
-            referrerPolicy="no-referrer"
-            onLoad={(event) => {
-              const { naturalWidth, naturalHeight } = event.currentTarget;
-              if (naturalWidth > 0 && naturalHeight > 0) {
-                setCoverRatio({ url: imageUrl, ratio: `${naturalWidth} / ${naturalHeight}` });
-              }
-            }}
-          />
-        </div>
-      ) : (
-        <div className="player-cover-fallback">
+      {imageUrl ? <HeroCover url={imageUrl} /> : (
+        <div className="player-cover-fallback appear">
           <div className="player-logo-plate large">
             <img src={station.logoUrl} alt="" referrerPolicy="no-referrer" />
           </div>
         </div>
       )}
-      <div className="player-meta tnum">{meta}</div>
-      {/* 节目信息取到、或者换了一档时淡入（key 变了就是新的一块）。 */}
-      <h1 key={program?.title ?? station.id} className="player-title appear">
-        {onOpenProgram != null && program != null ? (
-          <button type="button" className="player-title-open clamp2" onClick={onOpenProgram}>{program.title}</button>
-        ) : <span className="clamp2">{program?.title ?? station.name}</span>}
-      </h1>
-      {program?.performer ? (
-        <div key={program.performer} className="player-performer clip1 appear">{program.performer}</div>
-      ) : null}
+      {/* 换了一档：旧的字淡出，新的浮上来。 */}
+      <HeroSwap id={`${station.id}|${program?.startAt ?? ""}|${program?.title ?? ""}`}>
+        <div className="player-meta tnum">{meta}</div>
+        <h1 className="player-title">
+          {onOpenProgram != null && program != null ? (
+            <button type="button" className="player-title-open clamp2" onClick={onOpenProgram}>{program.title}</button>
+          ) : <span className="clamp2">{program?.title ?? station.name}</span>}
+        </h1>
+        {program?.performer ? <div className="player-performer clip1">{program.performer}</div> : null}
+      </HeroSwap>
       {children}
     </section>
   );

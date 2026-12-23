@@ -150,11 +150,30 @@ body,
   }
 }
 
-/* 播放页推上来时主页退后的进度（0 关着、1 打开），注册成数字才能过渡。 */
+/*
+ * 播放页推上来时主页退后的进度（0 关着、1 打开），和拖动的距离。都只写在要动的那个元素上，不往下传：
+ * 往下传的话，动画每走一帧整页几百个元素的样式都要重算，手机上一卡一卡的。
+ */
 @property --sheet-p {
   syntax: "<number>";
-  inherits: true;
+  inherits: false;
   initial-value: 0;
+}
+
+/*
+ * 淡入用它，不直接给 opacity 做动画（.appear、.swap）：直接做的话，浏览器会把这块临时挪到单独一层，放完再挪回来，
+ * 挪一次里面的字就重画一次，淡入的最后会闪一下（12-23 逐帧比过）。
+ */
+@property --fade {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 1;
+}
+
+@property --sheet-drag-offset {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
 }
 
 /* 这个 App 不需要下拉刷新：往回划列表、下拉收起播放页时都容易误触。
@@ -2052,6 +2071,8 @@ a {
 .player-logo-plate img {
   height: 100%;
   width: auto;
+  /* 台标到之前先占好地方，底板不先缩成一小块。 */
+  aspect-ratio: auto 224 / 100;
   max-width: 96px;
   object-fit: contain;
 }
@@ -2107,12 +2128,71 @@ a {
   color: var(--hero-ink);
 }
 
+/* 图到之前按宽高比先占好地方（nowPlaying/HeroSwap.tsx），到了不会把字推下去。 */
+.player-cover-frame {
+  position: relative;
+  aspect-ratio: var(--cover-ratio, 16 / 10);
+  border-radius: 12px;
+  background: var(--hero-panel);
+}
+
 .player-cover {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
   border-radius: 12px;
-  background: var(--hero-panel);
+  object-fit: contain;
+}
+
+.player-cover-frame[data-swapping] {
+  transition: aspect-ratio 320ms var(--ease-slide);
+}
+
+/* 换了一档：新封面已经在下面，旧的盖在上面淡掉。 */
+.player-cover-frame .player-cover.leaving {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  opacity: 0;
+  animation: cover-out 420ms var(--ease);
+}
+
+@keyframes cover-out {
+  from {
+    opacity: 1;
+  }
+}
+
+/* 换了一档：旧的字先往上淡出，新的接着从下面浮上来；不叠在一起，不然有一会儿两行字糊在一块。 */
+.hero-swap {
+  position: relative;
+}
+
+.hero-swap > div {
+  display: flow-root;
+}
+
+.hero-swap-old {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
+  opacity: 0;
+  animation: text-out 130ms ease-in;
+}
+
+.hero-swap[data-swapping] .hero-swap-new {
+  animation: arrive 380ms var(--ease) 110ms both;
+}
+
+@keyframes text-out {
+  from {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
 }
 
 .player-cover-fallback {
@@ -2189,6 +2269,15 @@ a {
 
 .scrubber-fill {
   background: var(--hero-ink);
+}
+
+/* 换了一档：圆点和进度滑到新的位置。 */
+.scrubber[data-gliding] :is(.scrubber-fill, .scrubber-avail) {
+  transition: width 420ms var(--ease-slide), background-color 320ms var(--ease);
+}
+
+.scrubber[data-gliding] .scrubber-thumb {
+  transition: left 420ms var(--ease-slide), background-color 320ms var(--ease);
 }
 
 .scrubber-tick {
@@ -2673,9 +2762,11 @@ a {
   position: absolute;
   left: calc(var(--rail-x) - 0.5px);
   top: 20px;
+  bottom: 0;
   width: 2px;
   background: var(--accent);
-  transition: height 1s linear;
+  transform-origin: 50% 0;
+  transition: transform 1s linear;
 }
 
 .log-part .log-body {
@@ -3329,6 +3420,7 @@ button.log-part-open:hover .log-part-title {
   .player-cover-frame {
     width: 100%;
     aspect-ratio: var(--cover-ratio, 16 / 10);
+    background: none;
     container-type: size;
   }
 
@@ -3987,6 +4079,8 @@ button.schedule-row {
   display: block;
   width: 100%;
   height: auto;
+  /* 图下载好之前先占着差不多的地方，下面的字不跳。 */
+  aspect-ratio: auto 16 / 9;
   border-radius: 10px;
 }
 
@@ -4641,8 +4735,9 @@ button.schedule-row:hover .schedule-play {
 }
 
 .schedule-expansion,
-.log-song {
-  animation: reveal-down 320ms var(--ease) both;
+.log-song.reveal {
+  opacity: var(--fade);
+  animation: appear 280ms var(--ease) both;
 }
 
 /*
@@ -4720,28 +4815,68 @@ button.schedule-row:hover .schedule-play {
 @media (hover: none) and (max-width: 979px) {
   .app-shell[data-sheet] {
     background: var(--behind);
-    transition: --sheet-p 380ms var(--ease-slide);
   }
 
-  .app-shell[data-sheet="open"] {
+  /*
+   * 只动 transform：由合成线程来放，页面正忙着画播放页时也不掉帧。
+   * 圆角不用 clip-path 做：它每走一帧，显卡都要把整个主页和遮罩重画一遍（12-23 在小米手机上量过：拖动 0.7 秒掉 30 帧，
+   * 换成下面盖两个角以后掉 4–8 帧）。
+   */
+  .app-shell[data-sheet] .home-layer {
+    min-height: 100vh;
+    background: var(--page);
+    will-change: transform;
+    transform-origin: 50% var(--behind-y, 0px);
+    transform: translateY(calc(6px * var(--sheet-p))) scale(calc(1 - 0.08 * var(--sheet-p)));
+    transition: transform 380ms var(--ease-slide);
+  }
+
+  .app-shell[data-sheet] .home-layer::before,
+  .app-shell[data-sheet] .home-layer::after {
+    content: "";
+    position: absolute;
+    /* 往外多盖 2px：刚好对齐边缘的话，缩小以后会露出一条发丝一样细的边。 */
+    left: -2px;
+    right: -2px;
+    z-index: 100;
+    pointer-events: none;
+  }
+
+  /* 主页滚下去了时，盖住屏幕顶边以上、缩小后会露出来的那一条。 */
+  .app-shell[data-sheet] .home-layer::before {
+    top: calc(var(--behind-y, 0px) - 24px);
+    height: 24px;
+    background: var(--behind);
+  }
+
+  /* 顶上两个圆角：盖两块和后面同色的角，只淡入淡出。 */
+  .app-shell[data-sheet] .home-layer::after {
+    top: calc(var(--behind-y, 0px) - 2px);
+    height: 16px;
+    background:
+      linear-gradient(var(--behind), var(--behind)) 0 0 / 100% 2px no-repeat,
+      radial-gradient(circle at 100% 100%, #0000 13.5px, var(--behind) 14px) 0 0 / 16px 16px no-repeat,
+      radial-gradient(circle at 0 100%, #0000 13.5px, var(--behind) 14px) 100% 0 / 16px 16px no-repeat;
+    opacity: 0;
+    will-change: opacity;
+    transition: opacity 380ms var(--ease);
+  }
+
+  .app-shell[data-sheet="open"] .home-layer::after {
+    opacity: 1;
+  }
+
+  .app-shell[data-sheet="open"] .home-layer {
     --sheet-p: 1;
     transition-duration: 460ms;
   }
 
-  .app-shell[data-sheet][data-sheet-drag] {
+  .app-shell[data-sheet][data-sheet-drag] .home-layer {
     transition: none;
   }
 
-  .app-shell[data-sheet][data-sheet-settle] {
-    transition: --sheet-p 560ms var(--spring-up);
-  }
-
-  .app-shell[data-sheet] .home-layer {
-    min-height: 100vh;
-    background: var(--page);
-    transform-origin: 50% var(--behind-y, 0px);
-    transform: translateY(calc(6px * var(--sheet-p))) scale(calc(1 - 0.08 * var(--sheet-p)));
-    clip-path: inset(var(--behind-y, 0px) 0 0 0 round calc(14px * var(--sheet-p)));
+  .app-shell[data-sheet][data-sheet-settle] .home-layer {
+    transition: transform 560ms var(--spring-up);
   }
 
   .overlay-shell[data-overlay-view="now-playing"] .overlay-backdrop {
@@ -4799,41 +4934,108 @@ button.schedule-row:hover .schedule-play {
 }
 
 /*
- * 加载出来的东西不「啪」地冒出来：文字块出现（或者换了内容，key 变了）时 0.32 秒淡入、上移 4px；
- * 图片下载好以后再淡入（touchMotion.ts 的 installImageFade 打上 data-loaded）。两端都一样，桌面也用。
+ * 加载出来的东西不「啪」地冒出来：文字块后来才到时 0.28 秒淡入；图片下载好以后再淡入。两端都一样，桌面也用。
+ * 一次只淡一层，弹层滑上来时已经有的内容不淡（fades.ts 打上 data-still）。
  */
 .appear {
-  animation: appear 320ms var(--ease) both;
+  opacity: var(--fade);
+  animation: appear 280ms var(--ease) both;
 }
 
 @keyframes appear {
   from {
-    opacity: 0;
-    transform: translateY(4px);
+    --fade: 0;
   }
 }
 
-:is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img) {
+/* 原地换字（日文 → 译文）：只淡一点点，看得出换了，又不会暗一下。 */
+.swap {
+  opacity: var(--fade);
+  animation: swap 280ms var(--ease) both;
+}
+
+@keyframes swap {
+  from {
+    --fade: 0.6;
+  }
+}
+
+/*
+ * 一块内容入场：淡入，同时从下面浮上来一点。用在歌曲条、简介、日志这样的整块上。
+ * 一直自己一层（will-change），放完不会把里面的字重画一遍，不闪。
+ */
+.arrive {
+  will-change: transform, opacity;
+  animation: arrive 420ms var(--ease) both;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+/*
+ * 打开播放页：舞台先到，下面的简介、日志、地区一块比一块晚一点升到位。只位移、不淡，跟着弹层一起停稳，不会闪。
+ */
+.now-playing-panel :is(.about, .log, .player-areas, .player-areas-row) {
+  will-change: transform;
+  animation: rise-in 640ms var(--ease-slide) both;
+}
+
+.now-playing-panel .log {
+  --rise: 44px;
+}
+
+.now-playing-panel :is(.player-areas, .player-areas-row) {
+  --rise: 64px;
+}
+
+@keyframes rise-in {
+  from {
+    transform: translateY(var(--rise, 24px));
+  }
+}
+
+.vanish {
+  opacity: var(--fade);
+  animation: vanish 200ms ease both;
+}
+
+@keyframes vanish {
+  to {
+    --fade: 0;
+  }
+}
+
+/* 晚到的一块（Reveal.tsx）：外边距算在里面，撑开时才是从 0 开始。 */
+.reveal {
+  display: flow-root;
+}
+
+:is(.appear, .swap, .arrive, .stagger, [data-enter])[data-still] {
+  animation: none !important;
+}
+
+img[data-still] {
+  transition: none !important;
+}
+
+:is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img, .face img, .show-home-art img, .show-main img, img.program-detail-image) {
   opacity: 0;
   transition: opacity 320ms var(--ease);
   /* 万一没收到 load（脚本出错之类），6 秒后也一定显示出来。 */
   animation: img-fallback-show 0s 6s forwards;
 }
 
-:is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img)[data-loaded] {
+:is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img, .face img, .show-home-art img, .show-main img, img.program-detail-image)[data-loaded] {
   opacity: 1;
 }
 
 @keyframes img-fallback-show {
   to {
     opacity: 1;
-  }
-}
-
-@keyframes reveal-down {
-  from {
-    opacity: 0;
-    transform: translateY(-6px);
   }
 }
 
@@ -4865,13 +5067,20 @@ button.schedule-row:hover .schedule-play {
     transition: none;
   }
 
-  :is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img) {
+  :is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img, .face img, .show-home-art img, .show-main img, img.program-detail-image) {
     transition: none;
   }
 
   .schedule-expansion,
   .log-song,
   .appear,
+  .swap,
+  .arrive,
+  .now-playing-panel :is(.about, .log, .player-areas, .player-areas-row),
+  .vanish,
+  .hero-swap[data-swapping] .hero-swap-new,
+  .hero-swap-old,
+  .player-cover.leaving,
   .week-tip,
   .station-card[data-enter],
   .station-eq,
@@ -4895,7 +5104,11 @@ button.schedule-row:hover .schedule-play {
   .app-shell[data-sheet] .home-layer,
   .now-playing-panel > .player-page {
     transform: none !important;
-    clip-path: none !important;
+  }
+
+  .app-shell[data-sheet] .home-layer::before,
+  .app-shell[data-sheet] .home-layer::after {
+    display: none;
   }
 
   .scrubber-thumb {
@@ -5049,21 +5262,7 @@ button.schedule-row:hover .schedule-play {
     opacity 200ms var(--ease);
 }
 
-/*
- * 分区之间是平级的：旧的一页直接换掉（不和新的一页叠在一起半透明），新的一页 220ms 淡入、从下面 8px 浮上来，不左右滑。
- * 手机上顶栏属于「电台」这一页，跟着一起淡入。
- */
-.tab-view {
-  animation: tab-in 220ms var(--ease) both;
-}
-
-@keyframes tab-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-}
-
+/* 分区之间是平级的：点了马上换，不淡入也不滑（切来切去时整页淡入就是闪）。页面里后到的内容照旧淡入。 */
 /* 「大家在回听」：数据到了才整块出现，标题淡入，下面一行行错开 35ms 浮上来。 */
 .popular-block > .section-head {
   animation: appear 320ms var(--ease) both;
@@ -6465,10 +6664,6 @@ button.schedule-row:hover .schedule-play {
 
 /* 减少动态效果：缩放、滑动、弹簧、摇铃都换成 150ms 淡入淡出；结果不再错开出现。 */
 @media (prefers-reduced-motion: reduce) {
-  .tab-view {
-    animation: tab-fade 150ms ease both;
-  }
-
   .popular-block > .section-head {
     animation: none;
   }
@@ -6483,7 +6678,7 @@ button.schedule-row:hover .schedule-play {
   }
 
   .reminder-toast {
-    animation: tab-in 150ms ease both;
+    animation: tab-fade 150ms ease both;
   }
 
   .tab-bar-dot,
@@ -6872,6 +7067,8 @@ button.schedule-row:hover .schedule-play {
     0 -14px 40px color-mix(in srgb, var(--nc-konjyo) 16%, transparent),
     0 -1px 0 var(--line);
   transform: translateY(105%);
+  /* 一直自己一层：只在滑动时才分出来的话，停稳那一刻整页的字要重画，看着就是闪一下。 */
+  will-change: transform;
   transition: transform var(--close-ms, 360ms) var(--ease-slide);
   pointer-events: auto;
 }
@@ -8554,6 +8751,7 @@ button.schedule-row:hover .schedule-play {
 
 /* 放歌：话先淡出，方块再从右边走进来；歌停了，方块淡掉，话再出来。两边不叠在一起。 */
 .subtitle-talk {
+  will-change: transform, opacity;
   transition: opacity 500ms var(--ease) 550ms, transform 620ms var(--ease-slide) 550ms;
 }
 
@@ -8589,6 +8787,15 @@ button.schedule-row:hover .schedule-play {
   -webkit-overflow-scrolling: touch;
 }
 
+/*
+ * 换句时动的是这一层（LyricFlow.tsx）。它一直单独一层，不临时挪出来再挪回去：挪一次里面的字就重画一次，手机上看着像闪。
+ * 高度写死 100%，上下的空白才能按外面那个框的高度算。
+ */
+.lyric-track {
+  height: 100%;
+  will-change: transform;
+}
+
 .lyric-pad {
   height: 60%;
 }
@@ -8604,24 +8811,29 @@ button.schedule-row:hover .schedule-play {
   color: inherit;
   font: inherit;
   text-align: left;
-  opacity: 0.34;
-  transition: opacity 420ms var(--ease);
 }
 
 button.lyric-line {
   cursor: pointer;
 }
 
+/*
+ * 前后的句子淡一点，换行时只过渡颜色。不用透明度和缩放：那样手机浏览器会把这几行字临时挪到另一层、放完再挪回来，
+ * 日文小字每换一行就闪一下。
+ */
 .lyric-ja,
 .lyric-main {
   display: block;
-  transform: scale(0.9);
-  transform-origin: 0 50%;
-  transition: transform 620ms var(--ease-slide);
+  color: color-mix(in srgb, var(--lyric-ink) 36%, var(--page));
+  transition: color 420ms var(--ease);
+}
+
+.lyric-main {
+  --lyric-ink: var(--ink);
 }
 
 .lyric-ja {
-  color: var(--ink-2);
+  --lyric-ink: var(--ink-2);
   font-size: calc(var(--lyric-ja) * var(--lyric-scale));
   line-height: 1.55;
 }
@@ -8656,31 +8868,16 @@ button.lyric-line {
   font-size: calc(var(--lyric-main) * var(--lyric-scale) * 0.88);
 }
 
-/* 淡入只动透明度，大小归上面的过渡管。 */
-.lyric-main.appear {
-  animation-name: lyric-fade;
-}
 
-@keyframes lyric-fade {
-  from {
-    opacity: 0;
+@media (hover: hover) {
+  button.lyric-line:hover :is(.lyric-ja, .lyric-main) {
+    color: color-mix(in srgb, var(--lyric-ink) 72%, var(--page));
   }
 }
 
-.lyric-line[data-current] {
-  opacity: 1;
-}
-
-.lyric-line[data-current] :is(.lyric-ja, .lyric-main) {
-  transform: none;
-}
-
-button.lyric-line:hover {
-  opacity: 0.7;
-}
-
-button.lyric-line[data-current]:hover {
-  opacity: 1;
+.lyric-line[data-current] :is(.lyric-ja, .lyric-main),
+button.lyric-line[data-current]:hover :is(.lyric-ja, .lyric-main) {
+  color: var(--lyric-ink);
 }
 
 .lyric-resume {
@@ -8716,7 +8913,8 @@ button.lyric-line[data-current]:hover {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  animation: lyric-fade 420ms var(--ease) both;
+  opacity: var(--fade);
+  animation: appear 420ms var(--ease) both;
 }
 
 .subtitle-board:not([data-mode="music"]) .subtitle-music {
@@ -8980,6 +9178,7 @@ button.lyric-line[data-current]:hover {
   background: var(--page);
   color: var(--ink);
   transition: background-color 700ms var(--ease);
+  will-change: transform;
   animation: subtitle-page-in 420ms var(--ease-slide);
 }
 
@@ -10607,6 +10806,10 @@ button.lyric-line[data-current]:hover {
   transition: color 240ms var(--ease);
 }
 
+.reader-line {
+  display: block;
+}
+
 .reader-body p.pending {
   color: var(--ink-3);
 }
@@ -10647,13 +10850,18 @@ button.lyric-line[data-current]:hover {
 
 .show-home-art {
   flex: none;
-  display: block;
   width: 112px;
-  height: auto;
-  max-height: 112px;
-  object-fit: contain;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
   border-radius: 10px;
   box-shadow: 0 0 0 1px var(--line);
+}
+
+.show-home-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 
 .detail-layer.wide .show-home-art {
@@ -10684,6 +10892,7 @@ button.lyric-line[data-current]:hover {
 
 .show-home-links {
   display: flex;
+  min-height: 20px;
   flex-wrap: wrap;
   gap: 4px 14px;
   margin: 6px 0 0;
@@ -10858,7 +11067,9 @@ button.lyric-line[data-current]:hover {
 
 .episode-highlights {
   display: grid;
+  align-content: start;
   gap: 2px;
+  min-height: 100px;
   margin-top: 6px;
 }
 
@@ -10978,4 +11189,10 @@ button.lyric-line[data-current]:hover {
 
 .subtitle-more-head[aria-expanded="true"] > svg {
   transform: rotate(180deg);
+}
+
+/* iPhone 侧滑返回时系统已经放过一遍动画，页面直接到位（backStack.ts）。 */
+:root[data-swiped-back] :is(.overlay-panel, .overlay-backdrop, .home-layer, .detail-sheet, .subtitle-layer, .tab-view) {
+  animation: none !important;
+  transition: none !important;
 }

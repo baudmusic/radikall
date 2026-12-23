@@ -17,10 +17,11 @@ import { fetchTranscript, type TranscriptChunk } from "../../chapters/radikoCont
 import type { LiveSessionResponse, ProgramEntry, TimefreeSessionResponse } from "../../types";
 import { LIVE_DELAY_SEC } from "../liveDelay";
 import { muxAdts, muxM4a, type AacFrame } from "./aac";
-import { decodeMono16k, findPauses, frameLoudness, planPauseChunks, type DecodeResult } from "./audio";
+import { decodeMono16k, findPauses, planPauseChunks, type DecodeResult } from "./audio";
+import { AudioWork } from "./audioWork";
 import { Diagnostics } from "./diagnostics";
 import { LiveSource } from "./live";
-import { detectOnsets, type Onset } from "./onsets";
+import type { Onset } from "./onsets";
 import { ApiError, streamChat, transcribe } from "./siliconflow";
 import { HALLUCINATIONS, cleanFillers, cutNormalized, nonJapanese, norm, seamMatchLen, splitSentences } from "./text";
 import { TimefreeSource, mapLimit, type AudioSource } from "./timefree";
@@ -225,6 +226,8 @@ export class SubtitleEngine {
   private liveNoted = false;
   private modelRequested = false;
   private readonly yamnet: YamnetClient;
+  private readonly audioWork = new AudioWork();
+  private readonly mix = (channels: Float32Array[], rate: number) => this.audioWork.mono(channels, rate);
   private readonly abort = new AbortController();
   private readonly listeners = new Set<() => void>();
   private runs: Run[] = [];
@@ -338,6 +341,7 @@ export class SubtitleEngine {
     this.releaseTurn?.();
     this.abort.abort();
     this.yamnet.dispose();
+    this.audioWork.dispose();
     document.removeEventListener("visibilitychange", this.onVisibility);
     if (this.memoryTimer != null) window.clearInterval(this.memoryTimer);
     this.wake();
@@ -687,7 +691,7 @@ export class SubtitleEngine {
       }
       this.spans = spans;
       this.notify();
-      const found = await detectOnsets(pcm, (range.start - origin) / 1000, (range.end - origin) / 1000, origin);
+      const found = await this.audioWork.onsets(pcm, (range.start - origin) / 1000, (range.end - origin) / 1000, origin);
       if (this.stopped) return;
       this.onsets = [...this.onsets.filter((onset) => onset.at < range.start || onset.at >= range.end), ...found].sort((a, b) => a.at - b.at);
       this.onsetVersion++;
@@ -696,11 +700,11 @@ export class SubtitleEngine {
 
   private async decode(frames: readonly AacFrame[], config: Parameters<typeof muxM4a>[0]): Promise<DecodeResult> {
     try {
-      return await decodeMono16k(muxM4a(config, frames));
+      return await decodeMono16k(muxM4a(config, frames), this.mix);
     } catch (error) {
       this.diag.decodeErrors.push(`m4a：${(error as Error)?.message ?? error}`);
       // m4a 解不开时试试裸 ADTS（诊断里能看出是哪种失败）。
-      const result = await decodeMono16k(muxAdts(config, frames));
+      const result = await decodeMono16k(muxAdts(config, frames), this.mix);
       return { ...result, path: `${result.path}（ADTS 兜底）` };
     }
   }
@@ -730,7 +734,7 @@ export class SubtitleEngine {
       const durationSec = Math.min(decoded.pcm.length / 16000, (range.endMs - origin) / 1000);
       this.diag.decodes.push({ path: decoded.path, ms: decoded.ms, audioSec: durationSec });
 
-      const pauses = findPauses(frameLoudness(decoded.pcm));
+      const pauses = findPauses(decoded.loudness);
       let planned = planPauseChunks(durationSec, pauses, { firstStart: Math.max(0, (run.end - origin) / 1000), firstForced: run.forcedEnd });
       if (!reachedLimit) {
         if (planned.length <= 1) {

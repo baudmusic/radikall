@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
-import { broadcastClock, broadcastDayKey } from "../broadcastDay";
+import { broadcastClock, broadcastDayKey, programStatusAt } from "../broadcastDay";
 import type { LibraryCopy } from "../libraryCopy";
 import { weekdayOf } from "../nowPlaying/time";
+import { seriesKey } from "../search/understand";
 import type { LanguageCode, ProgramEntry } from "../types";
 
 /** 从哪一档打开的节目主页（搜索结果、排行、收藏的节目、提醒、播放页）。 */
@@ -25,6 +26,43 @@ export async function stationWeek(stationId: string): Promise<ProgramEntry[]> {
   const { weeklyPrograms } = await api.getSchedule(stationId);
   scheduleCache.set(stationId, { at: Date.now(), programs: weeklyPrograms });
   return weeklyPrograms;
+}
+
+/** 播放页已经取到的节目表，这里直接用，不再请求一次。 */
+export function rememberWeek(stationId: string, programs: ProgramEntry[]): void {
+  scheduleCache.set(stationId, { at: Date.now(), programs });
+}
+
+/** 已经在手上的节目表；没有、过期了是 null。 */
+export function peekWeek(stationId: string): ProgramEntry[] | null {
+  const hit = scheduleCache.get(stationId);
+  return hit != null && Date.now() - hit.at < SCHEDULE_TTL_MS ? hit.programs : null;
+}
+
+/** 节目主页先列这么多期。 */
+export const SHOWN_EPISODES = 7;
+
+/** 一档节目在节目表里的每一次播出，分好哪些还没播、哪些播过了。 */
+export function sortAirings(programs: readonly ProgramEntry[], title: string, now: number) {
+  const key = seriesKey(title);
+  const airings = programs.filter((program) => seriesKey(program.title) === key).sort((a, b) => b.startAt.localeCompare(a.startAt));
+  const statusOf = (program: ProgramEntry) => programStatusAt(program, now);
+  const onAir = airings.find((program) => statusOf(program) === "on-air") ?? null;
+  const upcoming = airings.filter((program) => statusOf(program) === "upcoming").reverse();
+  const past = airings.filter((program) => statusOf(program) === "replayable" || statusOf(program) === "not-replayable");
+  const latest = past.find((program) => statusOf(program) === "replayable") ?? null;
+  return {
+    airings,
+    onAir,
+    upcoming,
+    past,
+    /** 最近能回听的一期。 */
+    latest,
+    /** 拿哪一次来说「每周几、几点」。 */
+    ref: upcoming[0] ?? onAir ?? latest ?? past[0] ?? null,
+    /** 「每一期」里列的。 */
+    episodes: [...(onAir ? [onAir] : []), ...past],
+  };
 }
 
 export function useStationWeek(stationId: string | null): { programs: ProgramEntry[] | null; failed: boolean } {

@@ -22,7 +22,7 @@ export interface Moments {
   copy: SavedCopy;
   openSong: (song: SongRef, heard: HeardAt | null) => void;
   toggleSong: (song: SongRef, heard: HeardAt | null) => void;
-  openPerson: (person: { id: string | null; name: string }) => void;
+  openPerson: (person: { id: string | null; name: string; imageUrl?: string | null }) => void;
   openMenu: (element: HTMLElement, label: string, items: RowMenuItem[]) => void;
   share: (moment: Moment) => void;
   /** 加到稍后听（已经在里面的移出去），底部出一条可以撤销的提示。 */

@@ -14,7 +14,7 @@ import { colorBlocks } from "./colorBlocks";
 export function RecentSongStrip({ song, note, heard }: { song: OnAirSong; note: string | null; heard: HeardAt | null }) {
   const moments = useMoments();
   return (
-    <div key={`${song.title}-${song.artist}`} className="song-strip appear">
+    <div key={`${song.title}-${song.artist}`} className="song-strip arrive">
       <button type="button" className="song-strip-open" disabled={moments == null} onClick={() => moments?.openSong(song, heard)}>
         <SongArt song={song} className="song-strip-art" />
         <span className="song-strip-copy">

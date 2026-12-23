@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { slideDone } from "../slide";
 import type { OnAirSong } from "../types";
 import { songsBetween } from "./songsBetween";
 
@@ -16,7 +17,8 @@ export function useSongsBetween(stationId: string | null, from: string | null, t
     let cancelled = false;
     void songsBetween(stationId, from, to)
       .catch(() => [])
-      .then((songs: OnAirSong[]) => {
+      .then(async (songs: OnAirSong[]) => {
+        await slideDone();
         if (!cancelled) {
           setState({ key, songs });
         }

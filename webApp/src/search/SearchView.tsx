@@ -17,7 +17,7 @@ import { isEmptyOutcome, seriesKey, type PopularProgram, type SearchGroup, type 
 import type { ProgramSearchState, SearchFilter } from "./useProgramSearch";
 
 export interface SearchActions {
-  onOpenPerson: (person: { id: string | null; name: string }) => void;
+  onOpenPerson: (person: { id: string | null; name: string; imageUrl?: string | null }) => void;
   onQueryChange: (query: string) => void;
   onSubmit: (query: string) => void;
   onSearchOriginal: () => void;

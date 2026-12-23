@@ -51,6 +51,7 @@ export interface PlayerCopy {
   /** 首页桌面宽屏「东京」后面的「15 个电台」。 */
   stationCount: (count: number) => string;
   replaying: string;
+  /** 0：节目表还没到，不写有几个。 */
   fullSchedule: (count: number) => string;
   areasTitle: string;
   areaCount: string;
@@ -132,7 +133,7 @@ const zhCn: PlayerCopy = {
   playProgram: (title) => `从头回听「${title}」`,
   stationCount: (n) => `${n} 个电台`,
   replaying: "回听中",
-  fullSchedule: (n) => `完整节目表 · 今天共 ${n} 个节目`,
+  fullSchedule: (n) => (n === 0 ? "完整节目表" : `完整节目表 · 今天共 ${n} 个节目`),
   areasTitle: "可收听地区",
   areaCount: "个地区可收听",
   nationwideCount: "个都道府县，全国可收听",
@@ -211,7 +212,7 @@ const zhTw: PlayerCopy = {
   playProgram: (title) => `從頭回聽「${title}」`,
   stationCount: (n) => `${n} 個電台`,
   replaying: "回聽中",
-  fullSchedule: (n) => `完整節目表 · 今天共 ${n} 個節目`,
+  fullSchedule: (n) => (n === 0 ? "完整節目表" : `完整節目表 · 今天共 ${n} 個節目`),
   areasTitle: "可收聽地區",
   areaCount: "個地區可收聽",
   nationwideCount: "個都道府縣，全國可收聽",
@@ -290,7 +291,7 @@ const en: PlayerCopy = {
   playProgram: (title) => `Replay “${title}” from the start`,
   stationCount: (n) => (n === 1 ? "1 station" : `${n} stations`),
   replaying: "Replaying",
-  fullSchedule: (n) => `Full schedule · ${n} programs today`,
+  fullSchedule: (n) => (n === 0 ? "Full schedule" : `Full schedule · ${n} programs today`),
   areasTitle: "Available in",
   areaCount: "prefectures",
   nationwideCount: "prefectures, all of Japan",
@@ -369,7 +370,7 @@ const ja: PlayerCopy = {
   playProgram: (title) => `「${title}」を最初から聴く`,
   stationCount: (n) => `${n} 局`,
   replaying: "再生中",
-  fullSchedule: (n) => `番組表 · 今日は ${n} 番組`,
+  fullSchedule: (n) => (n === 0 ? "番組表" : `番組表 · 今日は ${n} 番組`),
   areasTitle: "聴取可能エリア",
   areaCount: "エリアで聴取可能",
   nationwideCount: "都道府県、全国で聴取可能",
@@ -448,7 +449,7 @@ const ko: PlayerCopy = {
   playProgram: (title) => `「${title}」 처음부터 다시 듣기`,
   stationCount: (n) => `방송국 ${n}곳`,
   replaying: "다시 듣는 중",
-  fullSchedule: (n) => `전체 편성표 · 오늘 ${n}개 프로그램`,
+  fullSchedule: (n) => (n === 0 ? "전체 편성표" : `전체 편성표 · 오늘 ${n}개 프로그램`),
   areasTitle: "청취 가능 지역",
   areaCount: "개 지역에서 청취 가능",
   nationwideCount: "개 도도부현, 전국 청취 가능",

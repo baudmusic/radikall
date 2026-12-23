@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { tokyoCompactTimestamp } from "../broadcastDay";
 import { heardIn, useMoments } from "../moments";
 import { SongArt } from "../nowPlaying/RecentSongStrip";
@@ -61,6 +61,24 @@ function mainTextOf(engine: SubtitleEngine | null, display: SubtitleDisplay): (c
 
 const clock = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
+/** 播到 position 这一刻该显示什么。 */
+function sceneAt(engine: SubtitleEngine | null, position: number | null, songFor: SubtitleSource["songFor"]) {
+  const cues = engine?.cues ?? [];
+  let index = -1;
+  if (position != null) {
+    for (let i = 0; i < cues.length && cues[i].start <= position; i++) index = i;
+    if (index >= 0 && position - cues[index].end > STALE_MS) index = -1;
+  }
+  const lookup = engine == null || position == null ? null : engine.lookup(position);
+  const span = engine == null || position == null || lookup?.cue != null ? null : engine.musicAt(position, MUSIC_AHEAD_MS);
+  const found = span == null || position == null ? null : songFor(span, position);
+  // 还没轮到第一句（刚打开、前面是停顿）时，先把下一句放在位置上、淡着。
+  const upcoming = index >= 0 ? index : position == null ? -1 : cues.findIndex((cue) => cue.start > position) - 1;
+  const songKey = found == null ? "" : `${found.startAt}|${found.song.title}`;
+  const covered = lookup?.covered === true;
+  return { index, upcoming, covered, span, found, songKey, key: [position == null, index, upcoming, covered, span?.start, songKey].join("|") };
+}
+
 /** 字幕本身：说话时像歌词一样往上走，放歌时换成五音谱和歌名，还没好时是标志的五个方块。 */
 export function SubtitleBoard({ source, size }: { source: SubtitleSource; size: BoardSize }) {
   const { language, state, getPosition, isPlaying, live, songFor, onSeek } = source;
@@ -70,29 +88,27 @@ export function SubtitleBoard({ source, size }: { source: SubtitleSource; size: 
   useScreenWake(engine != null && isPlaying, (text) => engine?.note("screen", text));
   const version = useEngineVersion(engine);
   const [position, setPosition] = useState<number | null>(() => getPosition());
-  useEffect(() => {
-    setPosition(getPosition());
-    const timer = window.setInterval(() => setPosition(getPosition()), 200);
-    return () => window.clearInterval(timer);
-  }, [getPosition]);
-
   const cues = engine?.cues ?? [];
-  let index = -1;
-  if (position != null) {
-    for (let i = 0; i < cues.length && cues[i].start <= position; i++) index = i;
-    if (index >= 0 && position - cues[index].end > STALE_MS) index = -1;
-  }
-  const lookup = engine == null || position == null ? null : engine.lookup(position);
-  const span = engine == null || position == null || lookup?.cue != null ? null : engine.musicAt(position, MUSIC_AHEAD_MS);
+  const { index, upcoming, covered, span, found, songKey, key } = sceneAt(engine, position, songFor);
+  const shownKey = useRef(key);
+  shownKey.current = key;
+  // 每 0.2 秒看一次；该显示的没变（还是这一句、还是这首歌）就不重新渲染，把时间留给动画。
+  useEffect(() => {
+    const check = () => {
+      const now = getPosition();
+      if (sceneAt(engine, now, songFor).key !== shownKey.current) setPosition(now);
+    };
+    check();
+    const timer = window.setInterval(check, 200);
+    return () => window.clearInterval(timer);
+  }, [engine, getPosition, songFor]);
   const problem = subtitleProblem(copy, state, engine, settings.display);
   // 停着没播：字幕要播起来才准备，不要一直转着说「马上就来」。
   const idle = !isPlaying && !source.isLoading;
-  const mode = span != null ? "music" : index >= 0 || (lookup?.covered && cues.length > 0) ? "talk" : "wait";
+  const mode = span != null ? "music" : index >= 0 || (covered && cues.length > 0) ? "talk" : "wait";
 
   // 歌停了以后动画多留一会儿，等它淡出。
   const [lastSpan, setLastSpan] = useState<{ span: MusicSpan; found: ReturnType<SubtitleSource["songFor"]> } | null>(null);
-  const found = span == null || position == null ? null : songFor(span, position);
-  const songKey = found == null ? "" : `${found.startAt}|${found.song.title}`;
   useEffect(() => {
     if (span != null) {
       setLastSpan({ span, found });
@@ -104,8 +120,6 @@ export function SubtitleBoard({ source, size }: { source: SubtitleSource; size: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [span?.start, songKey, span == null]);
 
-  // 还没轮到第一句（刚打开、前面是停顿）时，先把下一句放在位置上、淡着。
-  const upcoming = index >= 0 ? index : position == null ? -1 : cues.findIndex((cue) => cue.start > position) - 1;
   const song = lastSpan?.found ?? null;
   const moments = useMoments();
   const heard = song != null && source.program != null ? heardIn(source.program, tokyoCompactTimestamp(new Date(song.startAt))) : null;

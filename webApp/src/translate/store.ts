@@ -3,12 +3,13 @@
  *
  * - 同时最多两个请求，用户点的先走；开着字幕时自动翻的只占一个。字幕永远先走（turn.ts）：自动翻的要等字幕攒够一分钟。
  * - 限速、断网时自动翻的停一会儿再试，页面上照旧显示日文，不报错；用户点的才说明原因。
+ * - 译文里有原文没有的名字、作品、数字就不用（prompts.ts 的 invented），再翻一次还是这样就显示日文。
  * - 译文记在这台设备上，同一段文字不翻第二遍。字幕和逐字稿不走这里，不存盘。
  */
 import type { Provider } from "../subtitles/providers";
 import { recordChat } from "../subtitles/usage";
 import type { LanguageCode } from "../types";
-import { BATCH, buildPrompt, maxTokens, parseLines, type TextFormat } from "./prompts";
+import { BATCH, buildPrompt, invented, maxTokens, parseLines, type TextFormat } from "./prompts";
 import { subtitlesNeedTurn, subtitlesRunning } from "./turn";
 
 export type TranslateProblem = "key" | "balance" | "limit" | "rejected" | "network" | "other";
@@ -44,6 +45,9 @@ const TAPPED_WAIT_MS = 5_000;
 const CHECK_MS = 1_200;
 const PAUSE_MS = 30_000;
 const MAX_ATTEMPTS = 3;
+/** 提示词改过以后，以前记下的译文不再用。 */
+const EDITION = "3";
+const TEMPERATURE = 0.1;
 
 /** 译文，和最后一次用到是哪一天。 */
 const texts = new Map<string, { text: string; day: number }>();
@@ -75,7 +79,7 @@ function hash(text: string): string {
   return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
 }
 
-const keyOf = (format: TextFormat, language: LanguageCode, source: string) => `${language}|${format}|${hash(source)}`;
+const keyOf = (format: TextFormat, language: LanguageCode, source: string) => `${EDITION}|${language}|${format}|${hash(source)}`;
 const providerKey = (provider: Provider) => `${provider.baseUrl}|${provider.model}|${provider.apiKey}`;
 
 function load(): void {
@@ -85,7 +89,7 @@ function load(): void {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     const saved = raw == null ? {} : (JSON.parse(raw) as Record<string, [string, number]>);
     for (const [key, [text, day]] of Object.entries(saved)) {
-      if (typeof text === "string" && typeof day === "number") texts.set(key, { text, day });
+      if (key.startsWith(`${EDITION}|`) && typeof text === "string" && typeof day === "number") texts.set(key, { text, day });
     }
   } catch {
     // 读不出来就当没有，重新翻。
@@ -122,7 +126,7 @@ export function subscribeTexts(listener: () => void): () => void {
 
 export const textsVersion = (): number => version;
 
-/** 译文；还没翻的是 undefined，没有内容可说的是空串。 */
+/** 译文；还没翻的是 undefined。 */
 export function textFor(format: TextFormat, language: LanguageCode, source: string): string | undefined {
   load();
   const entry = texts.get(keyOf(format, language, source));
@@ -269,6 +273,7 @@ async function run(job: Job): Promise<void> {
     for (const [n, text] of parseLines(content, batch.length, complete)) {
       const key = keyOf(format, language, batch[n - 1]);
       if (texts.has(key)) continue;
+      if (invented(batch[n - 1] + job.context, text)) continue;
       texts.set(key, { text, day: today() });
       added = true;
     }
@@ -279,12 +284,12 @@ async function run(job: Job): Promise<void> {
   try {
     // 请求代码和字幕引擎共用，单独一个 chunk。
     const { streamChat } = await import("../subtitles/engine/siliconflow");
-    const result = await streamChat(provider, buildPrompt(format, language, job.context, batch), maxTokens(format, batch), (content) => apply(content, false), undefined, job.tapped ? 3 : 1);
+    const result = await streamChat(provider, buildPrompt(format, language, job.context, batch), maxTokens(batch), (content) => apply(content, false), undefined, job.tapped ? 3 : 1, TEMPERATURE);
     recordChat(provider.custom, result.usage);
     apply(result.content, true);
     job.sources = batch.filter((source) => !texts.has(keyOf(format, language, source)));
     job.running = false;
-    // 少译了几段：只补一次。
+    // 少译了几段、或者有编造的：只补一次。
     if (job.sources.length === 0) drop(job);
     else if (job.attempts >= 2) fail(job);
   } catch (error) {

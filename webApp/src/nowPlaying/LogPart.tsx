@@ -27,7 +27,7 @@ export function chapterWho(copy: PlayerCopy, chapter: Chapter): string {
 
 /**
  * 时间轴里的一段谈话（嘉宾、栏目、新闻……）。平时只有标题和谁在说；点一下、或者正在听，才有摘要。
- * 译文占日文的位置：标题一行、摘要两行，末尾「原文」就地换过去。没开自动翻译时那里是「翻译」，只翻这一段。
+ * 译文占日文的位置，末尾「原文」就地换过去。没开自动翻译时那里是「翻译」，只翻这一段。
  * 圆点往下的红线是这一段听到哪里。右边的 ▶ 从这一段开头听；长按（电脑上右键）可以把这一段加到稍后听、分享。点嘉宾看这个人。
  */
 export function LogPart({
@@ -49,7 +49,7 @@ export function LogPart({
   tcopy: TranslateCopy;
   chapter: Chapter;
   text: ChapterText | undefined;
-  /** 译文在路上：日文先收成译文的行数，到了不跳。 */
+  /** 译文在路上。 */
   waiting: boolean;
   /** 只翻这一段；界面是日文时为 null。 */
   onAsk: (() => void) | null;
@@ -100,17 +100,16 @@ export function LogPart({
   const { guest } = chapter;
   /** 嘉宾的名字和照片：点了看这个人还上了哪些节目。 */
   const who = (children: ReactNode, className: string) => (guest != null && moments != null ? (
-    <button type="button" className={`${className} log-who-open`} onClick={() => moments.openPerson({ id: null, name: guest })}>{children}</button>
+    <button type="button" className={`${className} log-who-open`} onClick={() => moments.openPerson({ id: null, name: guest, imageUrl: chapter.guestImageUrl })}>{children}</button>
   ) : (
     <div className={className}>{children}</div>
   ));
   const face = chapter.guestImageUrl != null ? <span className="log-face"><img src={chapter.guestImageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /></span> : null;
-  const oneLine = translated || waiting;
   const main = (
     <>
-      <span key={translated ? "to" : "ja"} className={`log-part-title ${oneLine && !open ? "clip1" : ""} ${translated ? "appear" : ""}`} lang={translated || brief ? undefined : "ja"}>{title}</span>
+      <span key={translated ? "to" : "ja"} className={`log-part-title ${translated ? "swap" : ""}`.trim()} lang={translated || brief ? undefined : "ja"}>{title}</span>
       {open && summary !== "" ? (
-        <span key={translated ? "summary-to" : "summary-ja"} className={`log-part-summary ${waiting ? "clamp2" : ""} appear`} lang={translated ? undefined : "ja"}>{summary}</span>
+        <span key={translated ? "summary-to" : "summary-ja"} className={"log-part-summary swap"} lang={translated ? undefined : "ja"}>{summary}</span>
       ) : null}
     </>
   );
@@ -136,7 +135,7 @@ export function LogPart({
     <div className={`log-row log-part ${progress != null ? "active" : ""} ${brief ? "brief" : ""}`} aria-current={progress != null ? "true" : undefined} {...(moments == null ? {} : press)}>
       <div className="log-time tnum">{time}</div>
       <div className="log-rail">
-        {progress != null ? <span className="log-part-progress" style={{ height: `calc((100% - 20px) * ${progress.toFixed(3)})` }} /> : null}
+        {progress != null ? <span className="log-part-progress" style={{ transform: `scaleY(${progress.toFixed(3)})` }} /> : null}
         <span className="log-dot" />
       </div>
       {columns ? (

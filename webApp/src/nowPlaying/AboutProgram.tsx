@@ -1,18 +1,20 @@
+import { useRef } from "react";
 import { useMoments, type ReaderText } from "../moments";
 import { ChevronRightIcon } from "../sections/icons";
+import { Reveal } from "../Reveal";
 import { translateCopy } from "../translate/copy";
-import { GistText } from "../translate/GistText";
+import { Excerpt } from "../translate/Excerpt";
 import { TranslateButton } from "../translate/TranslateButton";
 import { useTranslate } from "../translate/useTranslate";
 import type { LanguageCode } from "../types";
 import type { PlayerCopy } from "./copy";
 
-/** 关于本节目：最多三行（开着「译」时是译好的要点）。全文另开一页读，不把下面的时间轴往下推；网站、收藏、每一期在节目主页里。 */
+/** 关于本节目：折叠成三行，开着「译」时是译文。全文另开一页读，不把下面的时间轴往下推；网站、收藏、每一期在节目主页里。 */
 export function AboutProgram({
   copy,
   language,
   title,
-  text,
+  text: latest,
   onOpenHome,
   pending = false,
 }: {
@@ -28,6 +30,10 @@ export function AboutProgram({
   const translate = useTranslate(language);
   const moments = useMoments();
   const tcopy = translateCopy(language);
+  // 换了一档、完整的简介还在取：先留着手上的，取到了一次换掉，不先换成一小段、再换成全文。
+  const held = useRef<ReaderText | null>(null);
+  if (!pending) held.current = latest;
+  const text = held.current ?? { ...latest, lines: [] };
   const source = text.lines.join("\n");
   return (
     <section className="about">
@@ -35,11 +41,12 @@ export function AboutProgram({
         <h2 className="section-title">{copy.aboutTitle}</h2>
         {source !== "" ? <TranslateButton translate={translate} kind="about" /> : null}
       </div>
-      {source === "" ? (
-        pending ? null : <p className="about-empty appear">{copy.noDescription}</p>
-      ) : (
-        <GistText key={source} translate={translate} kind="about" format="about" context={title} source={source} className="about-text appear" />
-      )}
+      {/* 简介晚一点到：撑开着进来，下面的日志慢慢让开；换了一档就浮上来换掉。 */}
+      <Reveal show={source !== "" || !pending}>
+        {source === "" ? <p className="about-empty">{copy.noDescription}</p> : (
+          <Excerpt key={source} translate={translate} kind="about" context={title} lines={text.lines} className="about-text arrive" />
+        )}
+      </Reveal>
       <div className="about-actions">
         {source !== "" && moments != null ? (
           <button type="button" className="link-button" onClick={() => moments.openReader(text)}>{tcopy.readFull}</button>

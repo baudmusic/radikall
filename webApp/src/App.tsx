@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import type Hls from "hls.js";
 import { api } from "./api/client";
@@ -40,7 +40,7 @@ import { HeaderNav, TabBar, type MainTab } from "./sections/MainTabs";
 import { MineView, type MineActions } from "./sections/MineView";
 import { ReminderSheet, type ReminderDraft } from "./sections/ReminderSheet";
 import { ProgramHome, type ProgramHomeActions } from "./program/ProgramHome";
-import type { DetailTarget } from "./program/week";
+import { rememberWeek, type DetailTarget } from "./program/week";
 import { SettingsRow } from "./sections/SettingsRow";
 import { SheetLayer } from "./sections/SheetLayer";
 import { rectOf, RowMenu, rowMenuTarget, StationMenu, type RowMenuTarget, type StationMenuTarget } from "./sections/StationMenu";
@@ -53,7 +53,10 @@ import { ShareSheet } from "./share/ShareSheet";
 import { SongCard } from "./songs/SongCard";
 import { SongList } from "./songs/SongList";
 import { StationCard } from "./StationCard";
-import { haptic, installImageFade, installTouchPress, isTouchDevice } from "./touchMotion";
+import { installBackStack, useBackLayer, useBackLayers } from "./backStack";
+import { installFades, openQuietly } from "./fades";
+import { slideDone, slideStarts } from "./slide";
+import { haptic, installTouchPress, isTouchDevice } from "./touchMotion";
 import { tourCopy } from "./tour/tourCopy";
 import { SearchHint, TourTipLayer, WelcomeTour } from "./tour/TourViews";
 import { useTour } from "./tour/useTour";
@@ -147,7 +150,7 @@ const SHARED_LINK = takeSharedLink();
 type Sheet =
   | { kind: "program"; target: DetailTarget }
   | { kind: "read"; text: ReaderText }
-  | { kind: "person"; name: string }
+  | { kind: "person"; name: string; imageUrl?: string | null }
   | { kind: "song"; song: SongRef; heard: HeardAt | null }
   | { kind: "share"; moment: Moment }
   | { kind: "expired"; program: ProgramEntry; at: string }
@@ -174,6 +177,8 @@ function sheetKey(sheet: Sheet): string {
 }
 
 const DETAILS_REFRESH_MS = 60_000;
+/** 点分享以后最多等节目表这么久。 */
+const SHARE_WAIT_MS = 400;
 /** 节目表一周才改几次。 */
 const SCHEDULE_REFRESH_MS = 30 * 60_000;
 const EMPTY_PROGRAMS: ProgramEntry[] = [];
@@ -182,6 +187,8 @@ const emptyProgram = (stationId: string): ProgramEntry => ({
   stationId, title: "", description: "", performer: null, startAt: "", endAt: "", info: null, imageUrl: null, url: null,
 });
 const OVERLAY_ANIMATION_MS = 400;
+/** 播放页滑到位要这么久（手机 460ms，电脑 320ms，styles.css），多留一点。 */
+const SLIDE_MS = window.matchMedia("(hover: none) and (max-width: 979px)").matches ? 480 : 340;
 const SWIPE_TRIGGER_PX = 72;
 const HOME_SWIPE_EDGE_ZONE_PX = 180;
 
@@ -240,6 +247,8 @@ export default function App() {
   /** 该更新的话，马上更新「正在播出」和节目表。 */
   const refreshDetailsRef = useRef<(() => void) | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  /** 设置是从播放页打开的（去填翻译的 key）：关掉以后回到播放页。 */
+  const [settingsFromPlayer, setSettingsFromPlayer] = useState(false);
   const [cacheClearMessage, setCacheClearMessage] = useState<string | null>(null);
   const [installPromptEvent, setInstallPromptEvent] = useState<DeferredInstallPromptEvent | null>(null);
   const [installGuideDismissed, setInstallGuideDismissed] = useState(false);
@@ -260,7 +269,11 @@ export default function App() {
   ];
   const detailStation = playback.currentStation ?? findStation(bootstrap, settings?.lastStationId ?? null);
   const detailRequestStation = overlay === "now-playing" ? detailStation : null;
-  const activeProgram = nowPlaying?.currentProgram ?? playback.currentProgram;
+  // 换了台以后，手上的还是上一个台的：不是这个台的一律不用，不然播放页先显示别的台的节目，等数据到了才整页换掉。
+  const stationNowPlaying = nowPlaying?.stationId === detailStation?.id ? nowPlaying : null;
+  const stationPrograms = schedule?.stationId === detailStation?.id ? schedule?.weeklyPrograms ?? EMPTY_PROGRAMS : EMPTY_PROGRAMS;
+  const activeProgram = stationNowPlaying?.currentProgram
+    ?? (playback.currentProgram?.stationId === detailStation?.id ? playback.currentProgram : null);
   const detailIsCurrent = detailStation != null && playback.currentStation?.id === detailStation.id;
   // 播放页地图上的「当前」：正在浏览的地区（电台覆盖时），否则是播放认证用的地区。
   const detailAreaId = detailStation == null
@@ -389,9 +402,10 @@ export default function App() {
         return;
       }
       replayPositionRef.current = position;
-      setPlayback((previous) =>
+      // 每秒整页渲染一次，手机上要一二十毫秒：不急的更新，拆开插在动画帧之间做，放歌动画、拖播放页时不会一秒顿一下。
+      startTransition(() => setPlayback((previous) =>
         previous.replay == null ? previous : { ...previous, replay: { ...previous.replay, positionMillis: position } },
-      );
+      ));
     }, 1000);
     return () => window.clearInterval(timerId);
   }, [replayPlaying]);
@@ -519,7 +533,7 @@ export default function App() {
   // 手机端触摸动效：按下延迟、滑动取消、快速轻点补一次回弹（touchMotion.ts）。
   useEffect(() => installTouchPress(), []);
   // 图片下载好再淡入，不突然冒出来。
-  useEffect(() => installImageFade(), []);
+  useEffect(() => installFades(), []);
 
   // 播放页往下拖收起（手机和平板的触摸、桌面的鼠标都可以）。
   useSheetDrag(nowPlayingPanelRef, appShellRef, overlay === "now-playing" && overlayStage !== "closing", () => hideOverlay());
@@ -669,11 +683,13 @@ export default function App() {
           wantsSchedule ? api.getSchedule(stationId) : null,
         ]);
 
+        await slideDone();
         if (cancelled) {
           return;
         }
 
         if (scheduleResponse != null) {
+          rememberWeek(stationId, scheduleResponse.weeklyPrograms);
           scheduleAt = now;
           setSchedule(scheduleResponse);
         }
@@ -724,6 +740,7 @@ export default function App() {
   }, [replaying]);
 
   function showSettings(): void {
+    setSettingsFromPlayer(overlay === "now-playing" && overlayStage !== "closing");
     startTransition(() => openOverlay("settings"));
   }
 
@@ -748,6 +765,11 @@ export default function App() {
   }
 
   function hideOverlay(): void {
+    if (overlay === "settings" && settingsFromPlayer) {
+      setSettingsFromPlayer(false);
+      openPlayerPage();
+      return;
+    }
     closeOverlay();
   }
 
@@ -1330,6 +1352,13 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, favoriteStationList, nowTimestamp.slice(0, 11)]);
   const nowSlotOf = (stationId: string) => findSlotAt(nowOnAir.programs.get(stationId), nowTimestamp) ?? null;
+  /** 首页卡片上已经知道的那一档：刚换台、数据还没到时，播放页先用它（节目名、出演者、图、时间）。 */
+  const slotProgram = (stationId: string | null): ProgramEntry | null => {
+    const slot = stationId == null ? null : nowSlotOf(stationId);
+    return slot == null || stationId == null ? null : {
+      stationId, title: slot.title, description: "", performer: slot.performer, startAt: slot.startAt, endAt: slot.endAt, info: null, imageUrl: slot.imageUrl, url: null,
+    };
+  };
   const stationNameOf = (stationId: string) => stationsById.get(stationId)?.name ?? stationId;
   const reminderText = (reminder: Reminder) => ({
     title: lcopy.reminderNotificationTitle(reminder.title),
@@ -1364,99 +1393,31 @@ export default function App() {
 
   const ignoreQueryUntilRef = useRef(0);
 
-  // 手机的返回键（Android 浏览器、装到桌面的 PWA）：在「搜索」「我的」时先回到「电台」，再按才离开。
-  // 离开「电台」时压一条历史记录，回到「电台」时把它退掉。
-  const tabHistoryRef = useRef(false);
-  // 弹层开着几层就压几条历史记录：手机的返回键一层层退，不离开当前分区。用界面关掉时把它们退掉（那次 popstate 不处理）。
-  const sheetHistoryRef = useRef(0);
-  const minePageHistoryRef = useRef(false);
-  const skipPopRef = useRef(false);
-  // 整页字幕也一样：返回键先回到播放页。
-  const subtitleHistoryRef = useRef(false);
-  useEffect(() => {
-    if (subtitlePageOpen && !subtitleHistoryRef.current) {
-      subtitleHistoryRef.current = true;
-      window.history.pushState({ radikallSubtitles: true }, "");
-    } else if (!subtitlePageOpen && subtitleHistoryRef.current) {
-      subtitleHistoryRef.current = false;
-      if ((window.history.state as { radikallSubtitles?: boolean } | null)?.radikallSubtitles) {
-        skipPopRef.current = true;
-        window.history.back();
-      }
-    }
-  }, [subtitlePageOpen]);
-  useEffect(() => {
-    if (minePage != null && !minePageHistoryRef.current) {
-      minePageHistoryRef.current = true;
-      window.history.pushState({ radikallMinePage: true }, "");
-    } else if (minePage == null && minePageHistoryRef.current) {
-      minePageHistoryRef.current = false;
-      if ((window.history.state as { radikallMinePage?: boolean } | null)?.radikallMinePage) {
-        skipPopRef.current = true;
-        window.history.back();
-      }
-    }
-  }, [minePage]);
-  const sheetDepth = sheets.length;
-  const detailOpen = sheetDepth > 0;
-  useEffect(() => {
-    const before = sheetHistoryRef.current;
-    sheetHistoryRef.current = sheetDepth;
-    for (let depth = before; depth < sheetDepth; depth += 1) {
-      window.history.pushState({ radikallSheet: depth + 1 }, "");
-    }
-    if (sheetDepth < before && (window.history.state as { radikallSheet?: number } | null)?.radikallSheet) {
-      skipPopRef.current = true;
-      window.history.go(sheetDepth - before);
-    }
-  }, [sheetDepth]);
-  useEffect(() => {
-    if (tab !== "radio" && !tabHistoryRef.current) {
-      tabHistoryRef.current = true;
-      window.history.pushState({ radikallTab: true }, "");
-    } else if (tab === "radio" && tabHistoryRef.current) {
-      tabHistoryRef.current = false;
-      if ((window.history.state as { radikallTab?: boolean } | null)?.radikallTab) {
-        window.history.back();
-      }
-    }
-  }, [tab]);
-  useEffect(() => {
-    const handlePop = () => {
-      if (skipPopRef.current) {
-        skipPopRef.current = false;
-        return;
-      }
-      // 后打开的先关：弹层能盖在整页字幕上面。
-      if (sheetHistoryRef.current > 0) {
-        sheetHistoryRef.current -= 1;
-        setSheets((previous) => previous.slice(0, -1));
-        return;
-      }
-      if (subtitleHistoryRef.current) {
-        subtitleHistoryRef.current = false;
-        setSubtitlePage(false);
-        return;
-      }
-      if (minePageHistoryRef.current) {
-        minePageHistoryRef.current = false;
-        setMinePage(null);
-        setMineEditing(false);
-        return;
-      }
-      if (tabHistoryRef.current) {
-        tabHistoryRef.current = false;
-        setReminderDraft(null);
-        setSheets([]);
-        setStationMenu(null);
-        setMineEditing(false);
-        setTab("radio");
-        window.scrollTo({ top: 0 });
-      }
-    };
-    window.addEventListener("popstate", handlePop);
-    return () => window.removeEventListener("popstate", handlePop);
-  }, []);
+  // 返回键、侧滑返回：一次关最上面的一层，都关了才离开网页（backStack.ts）。先打开的写在前面。
+  const detailOpen = sheets.length > 0;
+  const overlayOpen = overlay != null && overlayStage !== "closing";
+  useEffect(() => installBackStack(), []);
+  useBackLayer(tab !== "radio", () => {
+    openQuietly();
+    setMineEditing(false);
+    setTab("radio");
+    window.scrollTo({ top: 0 });
+  });
+  useBackLayer(minePage != null, () => {
+    setMinePage(null);
+    setMineEditing(false);
+  });
+  useBackLayer(mineEditing, () => setMineEditing(false));
+  // 从播放页去的设置：关掉设置回到播放页，所以播放页那一层还在。
+  useBackLayer(overlayOpen && (overlay === "now-playing" || settingsFromPlayer), () => hideOverlay());
+  useBackLayer(overlayOpen && overlay === "settings", () => hideOverlay());
+  useBackLayer(scheduleOpen && overlay === "now-playing", () => setScheduleOpen(false));
+  useBackLayer(subtitlePageOpen, () => setSubtitlePage(false));
+  useBackLayers(sheets.length, () => setSheets((previous) => previous.slice(0, -1)));
+  useBackLayer(stationMenu != null, () => setStationMenu(null));
+  useBackLayer(rowMenu != null, () => setRowMenu(null));
+  useBackLayer(reminderDraft != null, () => setReminderDraft(null));
+  useBackLayer(tour.welcomeVisible && SHARED_LINK == null, () => tour.closeWelcome());
 
   /** 切分区：新的一页淡入，回到页面顶上；点当前这一格时平滑滚回顶上。 */
   function selectTab(next: MainTab): void {
@@ -1471,6 +1432,7 @@ export default function App() {
       return;
     }
     dismissKeyboard();
+    openQuietly();
     setTab(next);
     setMineEditing(false);
     setMinePage(null);
@@ -1546,7 +1508,7 @@ export default function App() {
     onOpenPerson: (person) => {
       rememberQuery();
       dismissKeyboard();
-      openSheet({ kind: "person", name: person.name });
+      openSheet({ kind: "person", name: person.name, imageUrl: person.imageUrl });
     },
     onQueryChange: (query) => {
       if (Date.now() < ignoreQueryUntilRef.current) {
@@ -1693,7 +1655,7 @@ export default function App() {
       const index = library.removeSong(song);
       if (index >= 0) offerUndo(lcopy.removedFavorite(song.title), () => library.restoreSong(song, index));
     },
-    onOpenPerson: (person) => openSheet({ kind: "person", name: person.name }),
+    onOpenPerson: (person) => openSheet({ kind: "person", name: person.name, imageUrl: person.imageUrl }),
     onRemovePerson: (person) => {
       haptic();
       const index = library.removePerson(person);
@@ -1826,26 +1788,27 @@ export default function App() {
 
   const songRef = (song: SongRef) => ({ title: song.title, artist: song.artist, imageUrl: isGreyCover(song.imageUrl) ? null : song.imageUrl, appleId: song.appleId ?? null });
 
+  /**
+   * 从歌曲卡分享：节目图、出演者要查节目表。最多等 0.4 秒，没到就先用记着的节目名和时间打开，到了再补上，不让人干等。
+   * 等的时候已经退回去了，就不再冒出来。
+   */
   async function shareSong(song: SongRef, heard: HeardAt): Promise<void> {
     const at = parseTokyoCompactTimestamp(heard.at);
-    const program = await findSharedProgram({ stationId: heard.stationId, at: heard.at }).catch(() => null);
-    if (at != null) {
-      openSheet({
-        kind: "share",
-        moment: {
-          program: program ?? hitToProgram({ stationId: heard.stationId, title: heard.programTitle, performer: "", startAt: heard.startAt, endAt: heard.endAt, imageUrl: null }),
-          at,
-          about: { kind: "song", song, start: at },
-        },
-      }, true);
-    }
+    if (at == null) return;
+    const sheetOf = (program: ProgramEntry): Sheet => ({ kind: "share", moment: { program, at, about: { kind: "song", song, start: at } } });
+    const lookup = findSharedProgram({ stationId: heard.stationId, at: heard.at }).catch(() => null);
+    const quick = await Promise.race([lookup, new Promise<null>((resolve) => window.setTimeout(() => resolve(null), SHARE_WAIT_MS))]);
+    const first = sheetOf(quick ?? hitToProgram({ stationId: heard.stationId, title: heard.programTitle, performer: "", startAt: heard.startAt, endAt: heard.endAt, imageUrl: null }));
+    setSheets((previous) => (previous[previous.length - 1]?.kind === "song" ? [...previous, first] : previous));
+    const late = quick ?? (await lookup);
+    if (quick == null && late != null) setSheets((previous) => previous.map((sheet) => (sheet === first ? sheetOf(late) : sheet)));
   }
 
   const momentsFor = (inside: boolean): Moments => ({
     copy: kcopy,
     openSong: (song, heard) => openSheet({ kind: "song", song: songRef(song), heard }, inside),
     toggleSong: (song, heard) => library.toggleSong(songRef(song), heard),
-    openPerson: (person) => openSheet({ kind: "person", name: person.name }, inside),
+    openPerson: (person) => openSheet({ kind: "person", name: person.name, imageUrl: person.imageUrl }, inside),
     openMenu: (element, label, items) => setRowMenu(rowMenuTarget(element, label, items)),
     share: (moment) => {
       haptic();
@@ -2008,6 +1971,7 @@ export default function App() {
             copy={kcopy}
             lcopy={lcopy}
             name={sheet.name}
+            imageUrl={sheet.imageUrl}
             stationName={stationNameOf}
             preferredStations={preferredStations}
             reminderIds={reminderIds}
@@ -2561,7 +2525,8 @@ export default function App() {
                       className="settings-tour-again"
                       onClick={() => {
                         tour.restart();
-                        hideOverlay();
+                        setSettingsFromPlayer(false);
+                        closeOverlay();
                       }}
                     >
                       {tcopy.showTourAgain}
@@ -2608,9 +2573,9 @@ export default function App() {
               bootstrap={bootstrap}
               catalog={stationCatalog}
               station={detailStation}
-              fallbackProgram={activeProgram ?? null}
-              nowPlaying={nowPlaying}
-              schedulePrograms={schedule?.weeklyPrograms ?? EMPTY_PROGRAMS}
+              fallbackProgram={activeProgram ?? slotProgram(detailStation?.id ?? null)}
+              nowPlaying={stationNowPlaying}
+              schedulePrograms={stationPrograms}
               detailsLoading={detailsLoading}
               detailsError={detailsError}
               currentAreaId={detailAreaId}
@@ -2671,7 +2636,7 @@ export default function App() {
                 language={language}
                 station={detailStation}
                 areaLabel={detailAreaId != null ? areaLabel(bootstrap, detailAreaId, language) : null}
-                programs={schedule?.weeklyPrograms ?? EMPTY_PROGRAMS}
+                programs={stationPrograms}
                 loading={detailsLoading}
                 onBack={() => setScheduleOpen(false)}
                 onOpenLive={() => {
@@ -2789,16 +2754,32 @@ function useAnimatedOverlay(durationMs: number) {
 
     setOverlay(nextOverlay);
     setOverlayStage("opening");
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => setOverlayStage("open"));
-    });
   }
+
+  // 新的一层画出来以后（在屏幕外面）才开始滑：页面忙的时候，按固定的帧数去等会还没画就「开始」，变成直接跳出来。
+  useLayoutEffect(() => {
+    if (overlay == null || overlayStage !== "opening") return;
+    slideStarts(SLIDE_MS + 200);
+    let frame = window.requestAnimationFrame(() => {
+      frame = window.requestAnimationFrame(() => {
+        slideStarts(SLIDE_MS);
+        // 先直接改属性，让滑动马上开始；React 随后写上同样的值。等它把整页再渲染一遍才开始的话，手机上要多等一百多毫秒。
+        document.querySelector(".overlay-shell")?.setAttribute("data-overlay-stage", "open");
+        document.querySelector(".app-shell[data-sheet]")?.setAttribute("data-sheet", "open");
+        startTransition(() => setOverlayStage("open"));
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [overlay, overlayStage]);
 
   function closeOverlay(): void {
     if (overlay == null) {
       return;
     }
 
+    // 和打开时一样先直接改属性：马上开始收，主页也不会先按「开着」往回缩一下。React 随后写上同样的值。
+    document.querySelector(".overlay-shell")?.setAttribute("data-overlay-stage", "closing");
+    document.querySelector(".app-shell[data-sheet]")?.setAttribute("data-sheet", "closed");
     setOverlayStage("closing");
     if (closeTimerRef.current != null) {
       window.clearTimeout(closeTimerRef.current);
@@ -3172,6 +3153,7 @@ function AreaPicker({
   const [open, setOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement | null>(null);
   const { isMounted: renderMenu, stage: menuStage } = useAnimatedPresence(open, 220);
+  useBackLayer(open, () => setOpen(false));
 
   const groupedPrefectures = useMemo(() => {
     if (bootstrap == null) {

@@ -123,25 +123,3 @@ export function installTouchPress(): () => void {
     document.removeEventListener("pointercancel", handleCancel);
   };
 }
-
-/**
- * 图片下载好以后再淡入（styles.css 里的 img-fade 那一组）：给每张加载完成的图片打上 data-loaded。
- * load 事件不冒泡，所以在 document 上用捕获阶段监听；已经加载好的图片装的时候补上。返回卸载函数。
- */
-export function installImageFade(): () => void {
-  function mark(target: EventTarget | null): void {
-    if (target instanceof HTMLImageElement) {
-      target.setAttribute("data-loaded", "");
-    }
-  }
-  function handleLoad(event: Event): void {
-    mark(event.target);
-  }
-  for (const image of Array.from(document.images)) {
-    if (image.complete && image.naturalWidth > 0) {
-      mark(image);
-    }
-  }
-  document.addEventListener("load", handleLoad, true);
-  return () => document.removeEventListener("load", handleLoad, true);
-}

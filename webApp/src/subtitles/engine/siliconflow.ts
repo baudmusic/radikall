@@ -111,6 +111,7 @@ export async function streamChat(
   onText: (content: string) => void,
   signal?: AbortSignal,
   tries = 3,
+  temperature = 0.3,
 ): Promise<ChatResult> {
   const t0 = performance.now();
   // 别家的接口只发 OpenAI 的标准参数：enable_thinking 是硅基流动的，有的服务见到不认识的参数会回 400。
@@ -118,7 +119,7 @@ export async function streamChat(
   const body = JSON.stringify({
     model: provider.model,
     messages: [{ role: "user", content: prompt }],
-    temperature: 0.3,
+    temperature,
     max_tokens: maxTokens,
     stream: true,
     ...(siliconFlowLike(provider) ? { stream_options: { include_usage: true }, enable_thinking: false } : {}),

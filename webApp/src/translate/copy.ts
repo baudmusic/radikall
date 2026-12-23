@@ -44,11 +44,11 @@ export function translateCopy(language: LanguageCode) {
     // ───── 设置 ─────
     autoTitle: p(["自动翻译", "自動翻譯", "Translate automatically", "自動翻訳", "자동 번역"]),
     autoHint: p([
-      "和页面上的「译」是同一个开关。只翻要点，全文点开才翻",
-      "和頁面上的「譯」是同一個開關。只翻要點，全文點開才翻",
-      "Same switches as the round EN buttons. Only the gist; full texts are translated when you open them",
+      "和页面上的「译」是同一个开关",
+      "和頁面上的「譯」是同一個開關",
+      "Same switches as the round EN buttons on the pages",
       "",
-      "화면의 ‘역’ 버튼과 같은 스위치입니다. 요점만 번역하고 전문은 열 때 번역합니다",
+      "화면의 ‘역’ 버튼과 같은 스위치입니다",
     ]),
 
     // ───── 节目主页 ─────

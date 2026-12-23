@@ -8,15 +8,20 @@ import type { SavedCopy } from "../savedCopy";
 import type { SearchHit } from "../search/understand";
 import { BellIcon, SmallPlayIcon, StarIcon } from "../sections/icons";
 import { SectionHead } from "../sections/MainTabs";
+import { useArrived } from "../sections/sheetMotion";
 import { weeklySlot } from "../program/week";
 import { haptic } from "../touchMotion";
 import { translateCopy } from "../translate/copy";
-import { GistText } from "../translate/GistText";
+import { Excerpt } from "../translate/Excerpt";
 import { TranslateButton } from "../translate/TranslateButton";
 import { useTranslate } from "../translate/useTranslate";
 import type { LanguageCode } from "../types";
 import { Face } from "./Face";
-import { fetchShows, findPerson, type Person, type PersonShow } from "./people";
+import { fetchShows, findPerson, peekPerson, type Person, type PersonShow } from "./people";
+import { Reveal } from "../Reveal";
+import { useReady } from "../useReady";
+
+const PERSON_MS = 900;
 
 export interface PersonActions {
   onToggleSaved: (person: Person) => void;
@@ -36,6 +41,7 @@ export function PersonPage({
   copy,
   lcopy,
   name,
+  imageUrl = null,
   stationName,
   preferredStations,
   reminderIds,
@@ -46,20 +52,19 @@ export function PersonPage({
   copy: SavedCopy;
   lcopy: LibraryCopy;
   name: string;
+  /** 从头像点进来的，照片已经知道了。 */
+  imageUrl?: string | null;
   stationName: (stationId: string) => string;
   preferredStations: Set<string>;
   reminderIds: Set<string>;
   now: number;
   actions: PersonActions;
 }) {
-  const [person, setPerson] = useState<Person | null>(null);
+  const [person, setPerson] = useState<Person | null>(() => peekPerson(name) ?? null);
   const [shows, setShows] = useState<PersonShow[] | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let cancelled = false;
-    setPerson(null);
-    setShows(null);
-    setFailed(false);
     findPerson(name).catch(() => null).then((found) => {
       if (!cancelled) setPerson(found ?? { id: null, name, kana: "", imageUrl: null, description: "" });
     });
@@ -79,9 +84,14 @@ export function PersonPage({
   }, [name]);
 
   const saved = useLibrary().people.find((item) => personKey(item) === personKey({ name })) ?? null;
-  const shown = person ?? { id: null, name, kana: "", imageUrl: null, description: "" };
-  const regular = shows?.filter((show) => !show.guest) ?? [];
-  const guests = shows?.filter((show) => show.guest) ?? [];
+  // 已经显示着的照片不再换成另一个网址的同一张。
+  const shown = person == null ? { id: null, name, kana: "", imageUrl, description: "" } : { ...person, imageUrl: imageUrl ?? person.imageUrl };
+  // 从头像点进来的，照片和名字马上就在；不知道有没有照片的等查到了再显示，名字不用先排一次大的、再挪到照片旁边。
+  const known = useArrived(useReady(person != null, PERSON_MS));
+  const listed = useArrived(shows != null);
+  const ready = known || imageUrl != null;
+  const regular = listed ? shows?.filter((show) => !show.guest) ?? [] : [];
+  const guests = listed ? shows?.filter((show) => show.guest) ?? [] : [];
   const list = (items: PersonShow[]) => items.map((show) => (
     <ShowRow
       key={`${show.stationId}|${show.key}`}
@@ -95,16 +105,20 @@ export function PersonPage({
       actions={actions}
     />
   ));
+  if (!ready) return <div className="person" />;
   return (
-    <div className="person">
+    <div className="person appear">
       <div className={`person-top ${shown.imageUrl == null ? "plain" : ""}`}>
-        {shown.imageUrl != null ? <Face name={shown.name} imageUrl={shown.imageUrl} className="person-face appear" /> : null}
+        {shown.imageUrl != null ? <Face name={shown.name} imageUrl={shown.imageUrl} className="person-face" /> : null}
         <div className="person-x">
           <h2>{shown.name}</h2>
-          {shown.kana !== "" ? <p className="person-kana appear" lang="ja">{shown.kana}</p> : null}
+          {/* 读音还没到时先占着这一行，名字不往上挪。 */}
+          {!known ? <p className="person-kana">{"\u00a0"}</p> : shown.kana !== "" ? <p className="person-kana appear" lang="ja">{shown.kana}</p> : null}
         </div>
       </div>
-      {shown.description !== "" ? <Bio language={language} name={shown.name} text={shown.description} /> : null}
+      <Reveal show={shown.description !== ""}>
+        <Bio language={language} name={shown.name} text={shown.description} />
+      </Reveal>
       <div className="detail-actions">
         <button
           type="button"
@@ -134,7 +148,7 @@ export function PersonPage({
         </button>
       </div>
       {failed ? <p className="empty-line appear">{copy.personFailed}</p> : null}
-      {shows != null && shows.length === 0 ? <p className="empty-line appear">{copy.noShows}</p> : null}
+      {listed && shows?.length === 0 ? <p className="empty-line appear">{copy.noShows}</p> : null}
       {regular.length > 0 ? (
         <section className="detail-section appear">
           <SectionHead title={copy.regularShows}>
@@ -250,15 +264,15 @@ function ShowRow({
   );
 }
 
-/** 简介最多三行：开着「译」时是译好的要点。全文另开一页读。 */
+/** 简介折叠成三行，开着「译」时是译文。全文另开一页读。 */
 function Bio({ language, name, text }: { language: LanguageCode; name: string; text: string }) {
   const translate = useTranslate(language);
   const moments = useMoments();
   const lines = text.split(/\n+/u).map((line) => line.trim()).filter(Boolean);
   const source = lines.join("\n");
   return (
-    <div className="person-bio appear">
-      <GistText translate={translate} kind="bio" format="bio" context={name} source={source} />
+    <div className="person-bio">
+      <Excerpt translate={translate} kind="bio" context={name} lines={lines} />
       <TranslateButton translate={translate} kind="bio" />
       {moments != null && source.length > 60 ? (
         <button type="button" className="text-link" onClick={() => moments.openReader({ kind: "bio", title: name, meta: "", lines, links: [] })}>{translateCopy(language).readFull}</button>

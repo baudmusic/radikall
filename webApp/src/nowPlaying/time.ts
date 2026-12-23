@@ -32,8 +32,16 @@ function dayDate(dayKey: string): Date {
 
 /** yyyyMMdd 的星期几（短写：周日 / 週日 / 日 / 일 / Sun）。 */
 export function weekdayOf(dayKey: string, language: LanguageCode): string {
-  return new Intl.DateTimeFormat(localeForLanguage(language), { weekday: "short", timeZone: "UTC" }).format(dayDate(dayKey));
+  let format = weekdayFormats.get(language);
+  if (format == null) {
+    format = new Intl.DateTimeFormat(localeForLanguage(language), { weekday: "short", timeZone: "UTC" });
+    weekdayFormats.set(language, format);
+  }
+  return format.format(dayDate(dayKey));
 }
+
+/** 建一个要零点几毫秒，每次渲染会用到好几次。 */
+const weekdayFormats = new Map<LanguageCode, Intl.DateTimeFormat>();
 
 /** yyyyMMdd 的「几号」。 */
 export function dayOfMonth(dayKey: string): number {

@@ -42,9 +42,12 @@ export function useSheetDrag(
     let drag: DragState | null = null;
     let settleTimer = 0;
 
+    /** 退在后面的主页：进度写在它自己身上，不往下传（styles.css）。 */
+    const home = () => shellRef.current?.querySelector<HTMLElement>(".home-layer");
+
     function setOffset(offset: number): void {
       panel!.style.setProperty("--sheet-drag-offset", `${offset}px`);
-      shellRef.current?.style.setProperty("--sheet-p", String(1 - Math.min(1, offset / PROGRESS_DISTANCE_PX)));
+      home()?.style.setProperty("--sheet-p", String(1 - Math.min(1, offset / PROGRESS_DISTANCE_PX)));
     }
 
     function begin(target: EventTarget | null, x: number, y: number, pointerId: number | null): void {
@@ -101,7 +104,7 @@ export function useSheetDrag(
       const shell = shellRef.current;
       panel!.removeAttribute("data-dragging");
       shell?.removeAttribute("data-sheet-drag");
-      shell?.style.removeProperty("--sheet-p");
+      home()?.style.removeProperty("--sheet-p");
       if (state.offset > DISMISS_DISTANCE_PX || velocity > DISMISS_VELOCITY) {
         // 位移留着：收起的过渡从手指松开的位置接着往下走。
         dismissRef.current();
@@ -169,7 +172,7 @@ export function useSheetDrag(
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("pointerup", handlePointerEnd);
       window.removeEventListener("pointercancel", handlePointerEnd);
-      shellRef.current?.style.removeProperty("--sheet-p");
+      home()?.style.removeProperty("--sheet-p");
       shellRef.current?.removeAttribute("data-sheet-drag");
       shellRef.current?.removeAttribute("data-sheet-settle");
     };

@@ -73,7 +73,7 @@ export function ShareSheet({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [link, content.loading, chapters, language]);
+  }, [link, content.loading, chapters, language, program.imageUrl, program.title, program.performer]);
   // 换了一张、关掉面板时，把上一张占的内存放掉。
   useEffect(() => () => {
     if (image != null) URL.revokeObjectURL(image.url);

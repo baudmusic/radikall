@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { broadcastDayKeyAt, groupByBroadcastDay, parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } from "../broadcastDay";
+import { broadcastDayKeyAt, groupByBroadcastDay, parseTokyoCompactTimestamp, isOnAirAt, programStatusAt, tokyoCompactTimestamp } from "../broadcastDay";
 import type { Chapter } from "../chapters/radikoContent";
 import { useChapters } from "../chapters/useChapters";
 import { useClock, useElementHeight, useMediaQuery, usePresence } from "../hooks";
+import { Reveal } from "../Reveal";
 import { localizeText, t } from "../i18n";
 import { library } from "../library";
 import { heardIn, useMoments, type Moment } from "../moments";
@@ -14,6 +15,7 @@ import type { StationCatalog } from "../stationCatalog";
 import { subtitleCopy } from "../subtitles/copy";
 import type { SubtitleSource } from "../subtitles/SubtitleBoard";
 import { SubtitlePage, SubtitlePanel, SubtitleWide, type SubtitleTopic } from "../subtitles/SubtitlePanel";
+import { prefetchHome } from "../program/prefetch";
 import { haptic } from "../touchMotion";
 import { translateCopy } from "../translate/copy";
 import type { TipId } from "../tour/useTour";
@@ -63,6 +65,7 @@ export interface PlayerSubtitles {
 const SONG_BEFORE_MS = 120_000;
 const SONG_AFTER_MS = 30_000;
 const SUBTITLE_PAGE_MS = 280;
+const PREFETCH_MS = 1_500;
 /** 没有章节可以对照时，一首歌登记了这么久以内，才当作「这一刻在放的歌」。 */
 const SONG_LENGTH_MS = 5 * 60_000;
 
@@ -153,7 +156,7 @@ export function NowPlayingPage({
     [schedulePrograms],
   );
   // 整点换档以后，now-playing 最多要等一分钟才刷新；节目表里有就直接按时间找正在播的那一档。
-  const liveProgram = programs.find((program) => programStatusAt(program, nowMillis) === "on-air")
+  const liveProgram = programs.find((program) => isOnAirAt(program, nowMillis))
     ?? nowPlaying?.currentProgram
     ?? fallbackProgram;
   // 从搜索、「我的」进来的回听只带着节目名和时间：节目表里有同一档时用节目表的（有简介、网站）。
@@ -228,6 +231,14 @@ export function NowPlayingPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPlaying, stripStamp, stripSong?.title, program?.startAt]);
 
+  // 节目主页要的资料，等播放页滑上来、安静下来以后先取好，点开就是齐的。
+  useEffect(() => {
+    if (program == null) return;
+    const timer = window.setTimeout(() => void prefetchHome(program), PREFETCH_MS);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [program?.stationId, program?.startAt]);
+
   /** 某一刻在放的歌、在聊的事；说不准时为 null。 */
   const aboutAt = (at: number): Moment["about"] => {
     const chapter = chapterAt(at);
@@ -239,11 +250,11 @@ export function NowPlayingPage({
     return song != null && songStart != null && (chapter != null || at - songStart < SONG_LENGTH_MS) ? { kind: "song", song, start: songStart } : null;
   };
 
+  const todayKey = broadcastDayKeyAt(nowMillis);
   const todayProgramCount = useMemo(() => {
-    const todayKey = broadcastDayKeyAt(nowMillis);
     const today = groupByBroadcastDay(programs).find((day) => day.dayKey === todayKey);
     return today?.programs.filter((item) => !isOffAirTitle(item.title)).length ?? 0;
-  }, [nowMillis, programs]);
+  }, [todayKey, programs]);
 
   const nationwide = station != null && catalog != null && catalog.isNationwide(station);
   const areaIds = useMemo(
@@ -391,6 +402,7 @@ export function NowPlayingPage({
       onSeek={handleSeek}
       describe={describe}
       demo={tourDemo}
+      program={`${station.id}|${program.startAt}`}
     />
   ) : null;
 
@@ -417,15 +429,19 @@ export function NowPlayingPage({
       />
       )}
       {/* 字幕开着时、从分享链接进来时，歌名在下面那一块里，这里不写第二遍。 */}
-      {stripSong != null && subtitles == null && !shared ? (
-        <RecentSongStrip
-          song={stripSong}
-          heard={program == null ? null : heardIn(program, stripStamp)}
-          note={stripStamp == null ? null : replay != null ? copy.from(clockOf(stripStamp)) : copy.airedAt(clockOf(stripStamp))}
-        />
-      ) : null}
+      <Reveal show={stripSong != null && subtitles == null && !shared}>
+        {stripSong == null ? null : (
+          <RecentSongStrip
+            song={stripSong}
+            heard={program == null ? null : heardIn(program, stripStamp)}
+            note={stripStamp == null ? null : replay != null ? copy.from(clockOf(stripStamp)) : copy.airedAt(clockOf(stripStamp))}
+          />
+        )}
+      </Reveal>
     </PlayerHero>
   );
+  /** 这个台的节目表、正在播出还没到（出错了就不再等）。 */
+  const waiting = nowPlaying == null && detailsError == null;
   const about = (
     <AboutProgram
       copy={copy}
@@ -439,7 +455,7 @@ export function NowPlayingPage({
         links: programLinks(detailedProgram, { website: copy.website, contact: translateCopy(language).contact }),
       }}
       onOpenHome={openHome}
-      pending={replayDetail.loading}
+      pending={replayDetail.loading || (replay == null && waiting)}
     />
   );
   const sharedAbout = shared && replay != null ? aboutAt(playMillis) : null;
@@ -536,6 +552,7 @@ export function NowPlayingPage({
           onOpenSchedule={onOpenSchedule}
           content={replay != null && !replayOnAir ? content : null}
           positionMillis={replay != null ? playMillis : null}
+          loading={waiting}
           head={tabs}
         />
       ) : detailsLoading ? (

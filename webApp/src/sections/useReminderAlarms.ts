@@ -89,7 +89,7 @@ export function usePlayStationRequests(onPlay: (stationId: string) => void, read
     if (fromUrl) {
       params.delete("play");
       const rest = params.toString();
-      window.history.replaceState(null, "", `${window.location.pathname}${rest ? `?${rest}` : ""}${window.location.hash}`);
+      window.history.replaceState(window.history.state, "", `${window.location.pathname}${rest ? `?${rest}` : ""}${window.location.hash}`);
       playRef.current(fromUrl);
     }
     const handleWindow = (event: Event) => {

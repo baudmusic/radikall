@@ -56,6 +56,15 @@ function toPerson(raw: RawActor | undefined, id: string | null): Person | null {
 }
 
 const people = new Map<string, Promise<Person | null>>();
+/** 按名字找到过的人，再打开他的主页时不用等。 */
+const knownPeople = new Map<string, Person>();
+
+export const peekPerson = (name: string): Person | undefined => knownPeople.get(nameKey(name));
+
+function note(person: Person | null): Person | null {
+  if (person != null && !knownPeople.has(nameKey(person.name))) knownPeople.set(nameKey(person.name), person);
+  return person;
+}
 
 /** 出错的不记，下次再问；确实没有的记着。 */
 function remember<T>(cache: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
@@ -70,7 +79,7 @@ function remember<T>(cache: Map<string, Promise<T>>, key: string, load: () => Pr
 function fetchPerson(id: string): Promise<Person | null> {
   return remember(people, id, async () => {
     const body = await getJson<{ actor?: RawActor }>(`${PEOPLE_BASE}/actors/${encodeURIComponent(id)}`);
-    return toPerson(body?.actor, id);
+    return note(toPerson(body?.actor, id));
   });
 }
 
@@ -82,7 +91,7 @@ export function findPerson(name: string): Promise<Person | null> {
   return remember(byName, wanted, async () => {
     const body = await getJson<{ actors?: RawActor[] }>(`${PEOPLE_BASE}/actors/search?${new URLSearchParams({ actorName: name.trim(), limit: "5" })}`);
     const found = body?.actors?.find((actor) => nameKey(actor.name ?? "") === wanted);
-    return toPerson(found, null);
+    return note(toPerson(found, null));
   });
 }
 
@@ -98,6 +107,7 @@ export function searchPeople(query: string): Promise<Person[]> {
     return (body?.actors ?? [])
       .map((actor) => toPerson(actor, null))
       .filter((person): person is Person => person != null)
+      .map((person) => note(person)!)
       .sort((a, b) => rank(a) - rank(b));
   });
 }
@@ -125,6 +135,10 @@ function includesName(part: string, name: string): boolean {
 }
 
 const casts = new Map<string, Promise<CastMember[]>>();
+const knownCasts = new Map<string, CastMember[]>();
+
+/** 已经取到的出演者；还没取到时是 undefined。 */
+export const peekCast = (stationId: string, startAt: string): CastMember[] | undefined => knownCasts.get(`${stationId}@${startAt}`);
 
 /** 一档节目出演的人（嘉宾排最后）。没有登记时为空。 */
 export function fetchCast(stationId: string, startAt: string, performer: string): Promise<CastMember[]> {
@@ -132,11 +146,14 @@ export function fetchCast(stationId: string, startAt: string, performer: string)
     const program = await fetchRecord(stationId, startAt);
     if (program == null) return [];
     const members = await Promise.all(program.actorIds.slice(0, 12).map((id) => fetchPerson(id).catch(() => null)));
-    const guests = guestPart(performer);
-    return members
+    // 从收藏点进来的，记着的出演者里可能没写嘉宾：再看这一次登记的。
+    const guests = guestPart(performer) || guestPart(program.performer);
+    const cast = members
       .filter((person): person is Person => person != null)
       .map((person) => ({ ...person, guest: guests !== "" && includesName(guests, person.name) }))
       .sort((a, b) => Number(a.guest) - Number(b.guest));
+    knownCasts.set(`${stationId}@${startAt}`, cast);
+    return cast;
   });
 }
 

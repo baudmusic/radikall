@@ -1,9 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode, RefObject } from "react";
 import { ChevronRightIcon, XIcon } from "./icons";
+import { SheetMoving } from "./sheetMotion";
 
 const OPEN_MS = 440;
 const CLOSE_MS = 360;
+/** 停稳以后再等这么一小会儿，才放途中到的内容。 */
+const SETTLE_MS = 40;
 
 /**
  * 节目详情、人物、歌曲卡、分享共用的弹层：手机从下面推上来一张卡片（没有灰色遮罩，上面露出一截原来的页面，往下拉就关），
@@ -35,6 +38,7 @@ export function SheetLayer({
   const open = depth > 0;
   const [mounted, setMounted] = useState(open);
   const [stage, setStage] = useState<"opening" | "open" | "closing">("opening");
+  const [moving, setMoving] = useState(open);
   const sheetRef = useRef<HTMLElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // 收起的动画里还要显示最后的内容。
@@ -46,8 +50,18 @@ export function SheetLayer({
     if (open) {
       setMounted(true);
       setStage("opening");
-      const frame = window.requestAnimationFrame(() => window.requestAnimationFrame(() => setStage("open")));
-      return () => window.cancelAnimationFrame(frame);
+      setMoving(true);
+      let settle = 0;
+      let frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(() => {
+          setStage("open");
+          settle = window.setTimeout(() => setMoving(false), OPEN_MS + SETTLE_MS);
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(frame);
+        window.clearTimeout(settle);
+      };
     }
     setStage("closing");
     const timer = window.setTimeout(() => setMounted(false), CLOSE_MS);
@@ -110,11 +124,26 @@ export function SheetLayer({
             scrolled.current = event.currentTarget.scrollTop;
           }}
         >
-          <div key={shown.contentKey} className="appear">{shown.children}</div>
+          <SheetMoving.Provider value={moving}>
+            <div key={shown.contentKey} className="sheet-page">{shown.children}</div>
+          </SheetMoving.Provider>
         </div>
       </section>
     </div>
   );
+}
+
+/**
+ * 拖够了，关掉：先标成「正在关」，再放开手指拖出来的位移，收起就从松手的地方接着往下走。
+ * 反过来的话，这一两帧里弹层还算开着，会先往上弹一下。
+ */
+function slideAway(sheet: HTMLElement | null, dismiss: () => void): void {
+  if (sheet != null) {
+    sheet.parentElement?.setAttribute("data-stage", "closing");
+    sheet.style.transition = "";
+    sheet.style.transform = "";
+  }
+  dismiss();
 }
 
 /**
@@ -177,8 +206,8 @@ function usePullToClose(
       if (begin == null || !wasPulling) return;
       const dy = last.y - begin;
       const speed = (last.y - previous.y) / Math.max(1, last.t - previous.t);
-      set(0, true);
-      if (dy > 120 || (dy > 30 && speed > 0.6)) dismissRef.current();
+      if (dy > 120 || (dy > 30 && speed > 0.6)) slideAway(sheetRef.current, dismissRef.current);
+      else set(0, true);
     };
     scroller.addEventListener("touchstart", onStart, { passive: true });
     scroller.addEventListener("touchmove", onMove, { passive: false });
@@ -227,8 +256,7 @@ function useDragToDismiss(ref: RefObject<HTMLElement | null>, enabled: boolean, 
       const dt = Math.max(1, performance.now() - last.current.t);
       const fling = (event.clientY - last.current.y) / dt > 0.6;
       if (dy > 120 || (dy > 30 && fling)) {
-        set(0, true);
-        onDismiss();
+        slideAway(ref.current, onDismiss);
       } else {
         set(0, true);
       }

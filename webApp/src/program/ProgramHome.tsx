@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { Reveal } from "../Reveal";
 import { broadcastClock, broadcastDayKey, broadcastDayKeyAt, parseTokyoCompactTimestamp, programStatusAt, replayExpiresAt, tokyoCompactTimestamp } from "../broadcastDay";
-import { fetchHighlights, fetchRecord, fetchSeason, type Chapter, type ProgramRecord, type Season } from "../chapters/radikoContent";
+import { fetchHighlights, fetchRecord, fetchSeason, peekHighlights, peekRecord, peekSeason, type Chapter, type ProgramRecord, type Season } from "../chapters/radikoContent";
 import { chapterSource, chapterText, needsTranslation } from "../chapters/useChapters";
 import { laterKey, nextWeek, reminderId, type LaterItem, type Reminder } from "../library";
 import type { LibraryCopy } from "../libraryCopy";
@@ -13,20 +14,22 @@ import { SongArt } from "../nowPlaying/RecentSongStrip";
 import { clockOf, dayLabel, monthDay, songStamp, weekdayOf } from "../nowPlaying/time";
 import { useSongsBetween } from "../nowPlaying/useSongsBetween";
 import { Face } from "../people/Face";
-import { fetchCast, guestPart, hostPart, showTitle, type CastMember } from "../people/people";
+import { fetchCast, guestPart, hostPart, peekCast, showTitle, type CastMember } from "../people/people";
 import type { SavedCopy } from "../savedCopy";
 import { RoundButton } from "../search/SearchView";
 import { seriesKey } from "../search/understand";
 import { BellIcon, LaterIcon, ShareIcon, SmallPlayIcon, StarIcon } from "../sections/icons";
 import { SectionHead } from "../sections/MainTabs";
+import { useArrived } from "../sections/sheetMotion";
 import { haptic } from "../touchMotion";
 import { translateCopy } from "../translate/copy";
-import { GistText } from "../translate/GistText";
+import { Excerpt, EXCERPT_CHARS, firstLines, translatedLines } from "../translate/Excerpt";
 import { TranslateButton } from "../translate/TranslateButton";
 import { useSmoothHeight } from "../translate/useSmoothHeight";
 import { useTranslate, useWantTexts, type Translate } from "../translate/useTranslate";
 import type { LanguageCode, ProgramEntry } from "../types";
-import { useStationWeek, weeklySlot, type DetailTarget } from "./week";
+import { useReady } from "../useReady";
+import { SHOWN_EPISODES, sortAirings, stationWeek, useStationWeek, weeklySlot, type DetailTarget } from "./week";
 
 export interface ProgramHomeActions {
   onPlayLive: (stationId: string) => void;
@@ -38,10 +41,15 @@ export interface ProgramHomeActions {
   onToggleLater: (item: LaterItem) => void;
 }
 
-const SHOWN_EPISODES = 7;
 const SHOWN_SONGS = 8;
 const MIN_SONGS = 4;
+/** 收起的一期只看得到一行，这么多字的日文就够了。 */
+const LINE_CHARS = 40;
 const DAY_MS = 86_400_000;
+/** 节目表到了以后，各期的资料最多再等这么久，到时有什么先显示什么。 */
+const READY_MS = 1_500;
+/** 节目表这么久还没到，写一句「加载中」。 */
+const SLOW_MS = 1_200;
 
 /** 日文原文按行。 */
 const linesOf = (record: ProgramRecord | null | undefined): string[] =>
@@ -55,6 +63,8 @@ const TODAY = /(?:本日|今日|今週|今回|今夜|今月|ゲスト|第\d+回|
  * 节目主页（canvas ⑦）：图、时段、官网和 X；一段介绍；收藏、每期提醒、分享；主持；
  * 「每一期」写嘉宾和一句话，最近一期展开，列 radiko 挑的三段看点，点了从那里听；还没播的是一排铃铛；音乐节目再列最近放过的歌。
  * 播出列表来自这个台的节目表（过去 7 天 + 之后几天），介绍、看点直接问 radiko，不占 Worker 的额度。
+ *
+ * 打开时图、名字、按钮、主持、「每一期」的标题马上就在，之后不再挪；节目表和各期的资料到了，下面那一块一次淡入。
  */
 export function ProgramHome({
   language,
@@ -86,36 +96,34 @@ export function ProgramHome({
   const tcopy = translateCopy(language);
   const week = useStationWeek(target.stationId);
   const key = seriesKey(target.title);
-  const airings = useMemo(
-    () => (week.programs ?? []).filter((program) => seriesKey(program.title) === key).sort((a, b) => b.startAt.localeCompare(a.startAt)),
-    [week.programs, key],
-  );
-  const statusOf = (program: ProgramEntry) => programStatusAt(program, now);
-  const onAir = airings.find((program) => statusOf(program) === "on-air") ?? null;
-  const upcoming = airings.filter((program) => statusOf(program) === "upcoming").reverse();
+  const statusOf = (program: { startAt: string; endAt: string; timefreeAvailable?: boolean }) => programStatusAt(program, now);
+  const { airings, onAir, upcoming, past, latest, ref, episodes } = useMemo(() => sortAirings(week.programs ?? [], target.title, now), [week.programs, target.title, now]);
   // 一天分几段播的，铃铛只留第一段。
   const soon = upcoming.filter((program, index) => index === 0 || broadcastDayKey(upcoming[index - 1].startAt) !== broadcastDayKey(program.startAt));
-  const past = airings.filter((program) => statusOf(program) === "replayable" || statusOf(program) === "not-replayable");
-  const latest = past.find((program) => statusOf(program) === "replayable") ?? null;
-  const ref = upcoming[0] ?? onAir ?? latest ?? past[0] ?? null;
   const settled = week.programs != null || week.failed;
   const about = settled ? ref ?? target : null;
 
   const [more, setMore] = useState(false);
-  const episodes = [...(onAir ? [onAir] : []), ...past];
   const shown = more ? episodes : episodes.slice(0, SHOWN_EPISODES);
-  const records = useRecords(settled ? [...(ref != null ? [ref] : []), ...shown] : []);
-  const refRecord = about == null ? undefined : records.get(about.startAt) ?? records.get(latest?.startAt ?? "");
-  const season = useSeason(refRecord?.seasonId ?? null);
+  const wantedRecords = settled ? [...(about != null ? [about] : []), ...shown] : [];
+  const records = useRecords(wantedRecords);
+  const loaded = settled && wantedRecords.every((program) => records.has(program.startAt));
+  const ready = useArrived(useReady(loaded, READY_MS, settled));
+  const slow = useReady(false, SLOW_MS);
+  // 点进来的这一次的资料不用等节目表：介绍、官网、主持先从它来。
+  const own = useRecords([target]).get(target.startAt);
+  const refRecord = records.get(about?.startAt ?? "") ?? own ?? records.get(latest?.startAt ?? "") ?? null;
+  const seasonId = own?.seasonId ?? refRecord?.seasonId ?? null;
+  const season = useSeason(seasonId);
   // 好几期都写着的话是在介绍节目：放到上面去，每一期只留自己的那几句。
   const samples = [...new Set([...(ref != null ? [ref] : []), ...shown])].map((program) => new Set(linesOf(records.get(program.startAt)))).filter((lines) => lines.size > 0);
   const repeated = (line: string) => samples.length > 1 && samples.filter((lines) => lines.has(line)).length >= Math.max(2, Math.ceil(samples.length / 2));
-  const ownText = (program: ProgramEntry): string =>
-    linesOf(records.get(program.startAt)).filter((line) => !repeated(line) && !NOTICE.test(line)).join("\n");
+  const ownLines = (program: ProgramEntry): readonly string[] =>
+    linesOf(records.get(program.startAt)).filter((line) => !repeated(line) && !NOTICE.test(line));
   const introLines = season != null && season.summary !== ""
     ? season.summary.split("\n").map((line) => line.trim()).filter(Boolean)
-    : samples.length > 1 ? [...samples[0]].filter((line) => repeated(line) && line.length >= 12 && !NOTICE.test(line) && !TODAY.test(line)) : [];
-  const seasonReady = refRecord === undefined ? !settled : refRecord?.seasonId == null || season !== undefined;
+    : ready && samples.length > 1 ? [...samples[0]].filter((line) => repeated(line) && line.length >= 12 && !NOTICE.test(line) && !TODAY.test(line)) : [];
+  const seasonReady = seasonId != null ? season !== undefined : own !== undefined && ready;
   const intro = seasonReady ? introLines.join("\n") : "";
 
   const title = showTitle(target.title);
@@ -125,9 +133,7 @@ export function ProgramHome({
   const refDay = broadcastDayKey((ref ?? target).startAt);
   const website = season?.website ?? refRecord?.url ?? ref?.url ?? null;
   const auto = translate.auto("episode");
-  // 等这几期的介绍都到了再一起翻，不一期发一个请求。
-  const loaded = settled && shown.every((program) => records.has(program.startAt));
-  useWantTexts(translate, auto, "line", title, loaded ? shown.map(ownText).filter((text) => text !== "") : []);
+  // 收起的只看得到一行，先翻开头；点开的多翻几行。等这几期的介绍都到了一起翻，不一期发一个请求。
 
   const every = reminders.filter((it) => it.weekly && it.stationId === target.stationId && seriesKey(it.title) === key);
   const everyOn = every.length > 0;
@@ -137,9 +143,15 @@ export function ProgramHome({
       actions.onRemindEvery(every, false);
       return;
     }
-    // 一周播几天，就每天各设一条每周的提醒：从还没播的开始找，没有的按上一次推一周。
+    // 节目表还没到就点了：等它到了再设；取不到时只设点进来的这一次。
+    if (week.programs != null) remindAll(week.programs);
+    else void stationWeek(target.stationId).then(remindAll, () => remindAll([]));
+  };
+  /** 一周播几天，就每天各设一条每周的提醒：从还没播的开始找，没有的按上一次推一周。 */
+  const remindAll = (programs: readonly ProgramEntry[]) => {
+    const found = sortAirings(programs, target.title, now);
     const wanted = new Map<string, Reminder>();
-    for (const program of [...upcoming, ...(onAir ? [onAir] : []), ...past]) {
+    for (const program of found.airings.length === 0 ? [target] : [...found.upcoming, ...(found.onAir ? [found.onAir] : []), ...found.past]) {
       const slotKey = `${weekdayIndex(program.startAt)}|${broadcastClock(program.startAt)}`;
       if (wanted.has(slotKey)) continue;
       wanted.set(slotKey, nextWeek({ stationId: program.stationId, title: program.title, startAt: program.startAt, endAt: program.endAt, leadMinutes: 0, weekly: true, performer: program.performer ?? "" }, now));
@@ -158,19 +170,30 @@ export function ProgramHome({
   });
   const [open, setOpen] = useState<string | null | undefined>(undefined);
   const opened = open === undefined ? latest?.startAt ?? null : open;
+  const linesShown = (program: ProgramEntry) => firstLines(ownLines(program), opened === program.startAt ? EXCERPT_CHARS : LINE_CHARS);
+  useWantTexts(translate, auto, "text", title, loaded ? shown.flatMap(linesShown) : []);
   const pcopy = playerCopy(language);
+  // 点进来的这一次没有登记主持（收藏了很久的节目，那一期的资料可能没了）：用最近的一次。
+  const ownHosts = useHosts(target, target.performer);
+  const other = ownHosts?.length === 0 && ref != null && ref.startAt !== target.startAt ? ref : null;
+  const otherHosts = useHosts(other, other?.performer ?? "");
+  const hosts = ownHosts?.length === 0 && !settled ? undefined : other != null ? otherHosts : ownHosts;
+  // 节目表还没到时，先按点进来的这一次决定有哪些按钮。
+  const live = onAir ?? (!settled && statusOf(target) === "on-air" ? target : null);
+  const shareable = latest ?? (!settled && statusOf(target) === "replayable" ? { ...target, description: "", info: null, url: null } : null);
   const readerLinks = (record: ProgramRecord | null | undefined) =>
     programLinks({ description: record?.summary ?? "", info: record?.description ?? null, url: website }, { website: tcopy.officialSite, contact: tcopy.contact });
 
   return (
     <div className="detail-body show-home">
       <div className="show-home-top">
-        {imageUrl != null ? <img className="show-home-art" src={imageUrl} alt="" referrerPolicy="no-referrer" /> : null}
+        {imageUrl != null ? <span className="show-home-art"><img src={imageUrl} alt="" referrerPolicy="no-referrer" /></span> : null}
         <div className="show-home-x">
           <h2>{title}</h2>
           <p className="show-home-meta tnum">{[stationName, slot ?? `${dayLabel(refDay, language)} ${broadcastClock((ref ?? target).startAt, refDay)}`].join(" · ")}</p>
-          {website != null || season?.xAccount != null ? (
-            <p className="show-home-links appear">
+          {/* 还不知道有没有官网时先占着这一行。 */}
+          {website != null || season?.xAccount != null || !seasonReady ? (
+            <p className="show-home-links">
               {website != null ? <a href={website} target="_blank" rel="noreferrer">{tcopy.officialSite}<ExternalIcon size={14} /></a> : null}
               {season?.xAccount != null ? <a href={`https://x.com/${season.xAccount}`} target="_blank" rel="noreferrer"><XLogo />@{season.xAccount}</a> : null}
             </p>
@@ -178,9 +201,9 @@ export function ProgramHome({
         </div>
       </div>
 
-      {intro !== "" ? (
-        <div className="show-home-intro appear">
-          <GistText key={intro} translate={translate} kind="about" format="about" context={title} source={intro} />
+      <Reveal show={intro !== ""}>
+        <div className="show-home-intro">
+          <Excerpt key={intro} translate={translate} kind="about" context={title} lines={introLines} />
           <span className="show-home-intro-tools">
             <TranslateButton translate={translate} kind="about" />
           </span>
@@ -190,11 +213,11 @@ export function ProgramHome({
             </button>
           ) : null}
         </div>
-      ) : null}
+      </Reveal>
 
       <div className="detail-actions">
-        {onAir ? (
-          <button type="button" className="pill live" data-press="pill" onClick={() => actions.onPlayLive(onAir.stationId)}>{copy.listenLive}</button>
+        {live != null ? (
+          <button type="button" className="pill live" data-press="pill" onClick={() => actions.onPlayLive(live.stationId)}>{copy.listenLive}</button>
         ) : null}
         <button
           type="button"
@@ -209,30 +232,31 @@ export function ProgramHome({
           <StarIcon on={favorite} size={16} />
           {favorite ? copy.favoritedLabel : copy.favoriteAction}
         </button>
-        {airings.length > 0 ? (
+        {week.programs == null || airings.length > 0 ? (
           <button type="button" className={`pill bell ${everyOn ? "on" : ""}`} data-press="pill" aria-pressed={everyOn} onClick={toggleEvery}>
             <BellIcon on={everyOn} size={15} />
             {tcopy.remindEvery}
           </button>
         ) : null}
-        {moments != null && latest != null ? (
-          <button type="button" className="pill" data-press="pill" onClick={() => moments.share({ program: latest, at: parseTokyoCompactTimestamp(latest.startAt) ?? now, about: null })}>
+        {moments != null && shareable != null ? (
+          <button type="button" className="pill" data-press="pill" onClick={() => moments.share({ program: shareable, at: parseTokyoCompactTimestamp(shareable.startAt) ?? now, about: null })}>
             <ShareIcon size={15} />
             {scopy.share}
           </button>
         ) : null}
       </div>
 
-      <Hosts copy={scopy} program={about} performer={performer ?? ""} />
+      <Hosts copy={scopy} hosts={hosts} written={hostPart(target.performer || performer || "")} />
 
       <section className="detail-section">
         <SectionHead title={tcopy.episodes}>
           <span className="section-sub">{tcopy.episodesHint}</span>
-          {shown.some((program) => ownText(program) !== "" || records.get(program.startAt)?.hasChapter) ? <TranslateButton translate={translate} kind="episode" /> : null}
+          {!ready || shown.some((program) => ownLines(program).length > 0 || records.get(program.startAt)?.hasChapter) ? <TranslateButton translate={translate} kind="episode" /> : null}
         </SectionHead>
-        {week.programs != null && airings.length === 0 ? <p className="empty-line appear">{copy.noAiringsFound}</p> : null}
+        {!ready ? (slow ? <p className="empty-line appear">{pcopy.loading}</p> : null) : <div className="appear">
+        {week.programs != null && airings.length === 0 ? <p className="empty-line">{copy.noAiringsFound}</p> : null}
         {upcoming.length > 0 ? (
-          <div className="episode-soon appear">
+          <div className="episode-soon">
             <span>{tcopy.notYet}</span>
             {soon.slice(0, 6).map((program) => {
               const day = broadcastDayKey(program.startAt);
@@ -279,8 +303,9 @@ export function ProgramHome({
               status={status}
               date={day === broadcastDayKeyAt(now) ? copy.today : monthDay(day)}
               under={sameDay ? broadcastClock(program.startAt, day) : weekdayOf(day, language)}
-              text={ownText(program)}
+              lines={linesShown(program)}
               open={opened === program.startAt}
+              hasHighlights={status === "replayable" && records.get(program.startAt)?.hasChapter === true}
               later={later}
               now={now}
               onToggle={() => setOpen(opened === program.startAt ? null : program.startAt)}
@@ -305,9 +330,10 @@ export function ProgramHome({
             {more ? copy.hideAirings : copy.moreAirings(episodes.length - SHOWN_EPISODES)}
           </button>
         ) : null}
+        </div>}
       </section>
 
-      <RecentSongs label={tcopy.recentSongs} all={scopy.all} less={pcopy.showLess} program={refRecord?.music ? latest : null} />
+      <RecentSongs label={tcopy.recentSongs} all={scopy.all} less={pcopy.showLess} program={ready && refRecord?.music ? latest : null} />
     </div>
   );
 }
@@ -317,30 +343,37 @@ function weekdayIndex(startAt: string): number {
   return Math.floor(((parseTokyoCompactTimestamp(startAt) ?? 0) + 9 * 3_600_000) / DAY_MS) % 7;
 }
 
-/** 一次次播出登记的资料；还没取到的键不在里面，没有登记的是 null。 */
+/** 一次次播出登记的资料；还没取到的键不在里面，没有登记、取不到的是 null。已经取过的第一次渲染就有。 */
 function useRecords(programs: readonly { stationId: string; startAt: string }[]): ReadonlyMap<string, ProgramRecord | null> {
-  const [records, setRecords] = useState<ReadonlyMap<string, ProgramRecord | null>>(() => new Map());
+  const [fetched, setFetched] = useState<ReadonlyMap<string, ProgramRecord | null>>(() => new Map());
   const wanted = [...new Set(programs.map((program) => `${program.stationId}@${program.startAt}`))].join("|");
   useEffect(() => {
     let cancelled = false;
-    for (const id of wanted === "" ? [] : wanted.split("|")) {
-      const [stationId, startAt] = id.split("@");
-      fetchRecord(stationId, startAt).catch(() => null).then((record) => {
-        if (!cancelled) setRecords((previous) => (previous.get(startAt) === record && previous.has(startAt) ? previous : new Map(previous).set(startAt, record)));
-      });
-    }
+    const missing = (wanted === "" ? [] : wanted.split("|")).map((id) => id.split("@")).filter(([stationId, startAt]) => peekRecord(stationId, startAt) === undefined);
+    // 一起取、一起显示。
+    void Promise.all(missing.map(async ([stationId, startAt]) => [startAt, await fetchRecord(stationId, startAt).catch(() => null)] as const)).then((entries) => {
+      if (!cancelled && entries.length > 0) setFetched((previous) => new Map([...previous, ...entries]));
+    });
     return () => {
       cancelled = true;
     };
   }, [wanted]);
-  return records;
+  return useMemo(() => {
+    const records = new Map<string, ProgramRecord | null>();
+    for (const id of wanted === "" ? [] : wanted.split("|")) {
+      const [stationId, startAt] = id.split("@");
+      const record = peekRecord(stationId, startAt) ?? fetched.get(startAt);
+      if (record !== undefined) records.set(startAt, record);
+    }
+    return records;
+  }, [fetched, wanted]);
 }
 
 /** 还在取的时候是 undefined。 */
 function useSeason(id: string | null): Season | null | undefined {
   const [state, setState] = useState<{ id: string | null; season: Season | null }>({ id: null, season: null });
   useEffect(() => {
-    if (id == null) return;
+    if (id == null || peekSeason(id) !== undefined) return;
     let cancelled = false;
     fetchSeason(id).catch(() => null).then((season) => {
       if (!cancelled) setState({ id, season });
@@ -349,33 +382,40 @@ function useSeason(id: string | null): Season | null | undefined {
       cancelled = true;
     };
   }, [id]);
-  return id != null && state.id === id ? state.season : undefined;
+  if (id == null) return undefined;
+  return peekSeason(id) ?? (state.id === id ? state.season : undefined);
 }
 
-/** 主持：先写节目表上的名字，人物资料到了换成照片，点了看这个人。 */
-function Hosts({ copy, program, performer }: { copy: SavedCopy; program: { stationId: string; startAt: string } | null; performer: string }) {
-  const moments = useMoments();
-  const [cast, setCast] = useState<{ key: string; hosts: CastMember[] }>({ key: "", hosts: [] });
+/** 主持（不含嘉宾）；还在取的时候是 undefined。 */
+function useHosts(program: { stationId: string; startAt: string } | null, performer: string): CastMember[] | undefined {
   const key = program == null ? "" : `${program.stationId}@${program.startAt}`;
+  const [cast, setCast] = useState<{ key: string; members: CastMember[] } | null>(null);
   useEffect(() => {
-    if (program == null) return;
+    if (program == null || peekCast(program.stationId, program.startAt) !== undefined) return;
     let cancelled = false;
     fetchCast(program.stationId, program.startAt, performer).catch(() => []).then((members: CastMember[]) => {
-      if (!cancelled) setCast({ key, hosts: members.filter((person) => !person.guest) });
+      if (!cancelled) setCast({ key, members });
     });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, performer]);
-  const written = hostPart(performer);
-  const hosts = cast.key === key ? cast.hosts : [];
-  if (hosts.length === 0 && written === "") return null;
+  if (program == null) return undefined;
+  const members = peekCast(program.stationId, program.startAt) ?? (cast?.key === key ? cast.members : undefined);
+  return members?.filter((person) => !person.guest);
+}
+
+/** 主持：有人物资料的点了看这个人；没有登记的写节目表上的名字。还在取的时候（undefined）这一行先空着，不先写一遍再换成带照片的。 */
+function Hosts({ copy, hosts, written }: { copy: SavedCopy; hosts: readonly CastMember[] | undefined; written: string }) {
+  const moments = useMoments();
+  const known = useArrived(useReady(hosts !== undefined, READY_MS));
+  if (written === "" && (hosts == null || hosts.length === 0)) return null;
   return (
     <div className="show-hosts">
       <span className="show-hosts-label">{copy.host}</span>
-      {hosts.length === 0 ? <span className="show-hosts-text">{written}</span> : hosts.map((person) => (
-        <button key={person.id ?? person.name} type="button" className="show-host appear" data-press="pill" onClick={() => moments?.openPerson({ id: person.id, name: person.name })}>
+      {!known ? null : hosts == null || hosts.length === 0 ? <span className="show-hosts-text appear">{written}</span> : hosts.map((person) => (
+        <button key={person.id ?? person.name} type="button" className="show-host appear" data-press="pill" onClick={() => moments?.openPerson({ id: person.id, name: person.name, imageUrl: person.imageUrl })}>
           {person.imageUrl != null ? <Face name={person.name} imageUrl={person.imageUrl} /> : null}
           {person.name}
         </button>
@@ -394,8 +434,9 @@ function Episode({
   status,
   date,
   under,
-  text,
+  lines,
   open,
+  hasHighlights,
   later,
   now,
   onToggle,
@@ -415,9 +456,11 @@ function Episode({
   date: string;
   /** 日期下面：星期，一天播几次时是几点。 */
   under: string;
-  /** 这一期自己的介绍（日文）；和别的期一样、没有时为空。 */
-  text: string;
+  /** 这一期自己的介绍的开头（日文）；和别的期一样、没有时为空。 */
+  lines: readonly string[];
   open: boolean;
+  /** 有章节的才有看点。 */
+  hasHighlights: boolean;
   later: boolean;
   now: number;
   onToggle: () => void;
@@ -431,14 +474,13 @@ function Episode({
   const guest = guestPart(program.performer ?? "");
   // 有的节目把这一期的题目写在节目名后面。
   const own = program.title.normalize("NFKC").startsWith(title) ? program.title.normalize("NFKC").slice(title.length).replace(/^\s*[-–~〜:：]?\s*/u, "").replace(/^\((?:\d+|\d+時台)\)$/u, "") : "";
-  const gist = auto && text !== "" ? translate.text("line", text) : undefined;
-  // 译成「-」的：介绍里看不出这一期讲什么。
-  const line = text === "" || gist === "" ? "" : gist ?? text.replace(/\n+/gu, " ");
+  const translated = translatedLines(translate, auto, lines);
+  const line = (translated ?? lines).join(open ? "\n" : " ");
   const name = guest !== "" ? `${scopy.guest} ${guest}` : own;
   const expires = status === "replayable" ? replayExpiresAt(program.startAt) : null;
   const last = expires != null && expires - now < DAY_MS;
   const clock = `${broadcastClock(program.startAt)}–${broadcastClock(program.endAt)}`;
-  const ref = useSmoothHeight<HTMLDivElement>(gist == null ? "ja" : "gist");
+  const ref = useSmoothHeight<HTMLDivElement>(translated == null ? "ja" : "to");
   return (
     <div className="episode" data-open={open || undefined}>
       <div className="episode-day tnum">
@@ -450,11 +492,11 @@ function Episode({
           {status === "on-air" ? <span className="live-tag">{copy.onAirNowTag}</span> : null}
           {name !== "" ? <span className={`episode-name ${open ? "" : "clip1"}`}>{name}</span> : null}
           {line !== "" ? (
-            <span key={gist == null ? "ja" : "gist"} className={`episode-line ${name === "" ? "main" : ""} ${open ? "clamp3" : "clip1"} ${gist == null ? "" : "appear"}`} lang={gist == null ? "ja" : undefined}>{line}</span>
+            <span key={translated == null ? "ja" : "to"} className={`episode-line ${name === "" ? "main" : ""} ${open ? "clamp3" : "clip1"} ${translated == null ? "" : "swap"}`} lang={translated == null ? "ja" : undefined}>{line}</span>
           ) : name === "" ? <span className="episode-line main tnum">{clock}</span> : null}
         </button>
         {last ? <span className="episode-last">{hourInTokyo(now) < 5 ? scopy.expiresToday : scopy.expiresTomorrow}</span> : null}
-        {open && status === "replayable" ? <Highlights translate={translate} auto={auto} title={title} program={program} onPlayAt={onPlayAt} /> : null}
+        {open && hasHighlights ? <Highlights translate={translate} auto={auto} title={title} program={program} onPlayAt={onPlayAt} /> : null}
         {open && (onRead != null || onToggleLater != null) ? (
           <div className="episode-tools">
             {onRead != null ? <button type="button" className="text-link" onClick={onRead}>{tcopy.readFull}</button> : null}
@@ -480,7 +522,8 @@ const hourInTokyo = (now: number): number => new Date(now + 9 * 3_600_000).getUT
 
 /** 这一期的三段看点：时刻和标题，点了从那里听。译文和播放页的时间轴共用。 */
 function Highlights({ translate, auto, title, program, onPlayAt }: { translate: Translate; auto: boolean; title: string; program: ProgramEntry; onPlayAt: (atMillis: number) => void }) {
-  const [parts, setParts] = useState<Chapter[]>([]);
+  // 取之前先占着三行的地方；没有看点的再收起来。
+  const [parts, setParts] = useState<Chapter[] | null>(() => peekHighlights(program.stationId, program.startAt)?.slice(0, 3) ?? null);
   const tcopy = translateCopy(translate.language);
   useEffect(() => {
     let cancelled = false;
@@ -491,21 +534,22 @@ function Highlights({ translate, auto, title, program, onPlayAt }: { translate: 
       cancelled = true;
     };
   }, [program.stationId, program.startAt]);
-  useWantTexts(translate, auto, "part", title, parts.filter(needsTranslation).map(chapterSource));
+  const arrived = useArrived(parts != null);
+  useWantTexts(translate, auto, "part", title, (parts ?? []).filter(needsTranslation).map(chapterSource));
   const labels = playerCopy(translate.language).partKind;
-  if (parts.length === 0) return null;
+  if (parts?.length === 0) return null;
   return (
-    <div className="episode-highlights appear">
-      {parts.map((part) => {
+    <div className="episode-highlights">
+      {(arrived ? parts : null)?.map((part) => {
         const translated = auto && needsTranslation(part) ? chapterText(translate.text("part", chapterSource(part))) : null;
         const label = part.song != null
           ? `♪ ${part.song.title}`
           : part.kind === "news" || part.kind === "traffic" ? labels[part.kind] : translated?.title ?? part.title;
         const time = clockOf(tokyoCompactTimestamp(new Date(part.start)));
         return (
-          <button key={part.id} type="button" aria-label={tcopy.playFrom(time, label)} onClick={() => { haptic(); onPlayAt(part.start); }}>
+          <button key={part.id} type="button" className="appear" aria-label={tcopy.playFrom(time, label)} onClick={() => { haptic(); onPlayAt(part.start); }}>
             <span className="tnum">{time}</span>
-            <span key={translated == null ? "ja" : "to"} className={`clip1 ${translated == null ? "" : "appear"}`} lang={translated == null ? "ja" : undefined}>{label}</span>
+            <span key={translated == null ? "ja" : "to"} className={`clip1 ${translated == null ? "" : "swap"}`} lang={translated == null ? "ja" : undefined}>{label}</span>
           </button>
         );
       })}
@@ -518,7 +562,8 @@ function RecentSongs({ label, all, less, program }: { label: string; all: (count
   const moments = useMoments();
   const [open, setOpen] = useState(false);
   const songs = useSongsBetween(program?.stationId ?? null, program?.startAt ?? null, program?.endAt ?? null) ?? [];
-  if (program == null || moments == null || songs.length < MIN_SONGS) return null;
+  const arrived = useArrived(songs.length >= MIN_SONGS);
+  if (program == null || moments == null || !arrived) return null;
   return (
     <section className="detail-section appear">
       <SectionHead title={label}>

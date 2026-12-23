@@ -15,7 +15,7 @@ const SHOWN = 12;
  * 搜索结果最上面的「人物」：打一个姓、片假名读音、罗马字，列出名字里带这几个字的人，点了看上了哪些节目。
  * 只有一位时是一行。一个字的只认一字不差的（「嵐」），不然太多。
  */
-export function PeopleResults({ language, copy, keys, onOpen }: { language: LanguageCode; copy: SavedCopy; keys: readonly string[]; onOpen: (person: { id: string | null; name: string }) => void }) {
+export function PeopleResults({ language, copy, keys, onOpen }: { language: LanguageCode; copy: SavedCopy; keys: readonly string[]; onOpen: (person: { id: string | null; name: string; imageUrl?: string | null }) => void }) {
   const wanted = keys.join("\n");
   const [found, setFound] = useState<{ wanted: string; people: Person[] }>({ wanted: "", people: [] });
   const [open, setOpen] = useState(false);
@@ -40,7 +40,7 @@ export function PeopleResults({ language, copy, keys, onOpen }: { language: Lang
   if (people.length === 1) {
     const [person] = people;
     return (
-      <button type="button" className="person-match appear" data-press="row" onClick={() => onOpen({ id: person.id, name: person.name })}>
+      <button type="button" className="person-match appear" data-press="row" onClick={() => onOpen({ id: person.id, name: person.name, imageUrl: person.imageUrl })}>
         <Face name={person.name} imageUrl={person.imageUrl} />
         <span className="person-match-x">
           <span className="person-match-t clip1">{person.name}</span>
@@ -57,7 +57,7 @@ export function PeopleResults({ language, copy, keys, onOpen }: { language: Lang
       </SectionHead>
       <div className={`people-row ${open ? "open" : ""}`}>
         {(open ? people : people.slice(0, SHOWN)).map((person) => (
-          <button key={person.id ?? person.name} type="button" className="cast-member" data-press="card" onClick={() => onOpen({ id: person.id, name: person.name })}>
+          <button key={person.id ?? person.name} type="button" className="cast-member" data-press="card" onClick={() => onOpen({ id: person.id, name: person.name, imageUrl: person.imageUrl })}>
             <Face name={person.name} imageUrl={person.imageUrl} />
             <span className="cast-name clip1">{person.name}</span>
           </button>

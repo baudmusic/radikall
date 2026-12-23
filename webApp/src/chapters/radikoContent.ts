@@ -80,7 +80,7 @@ interface RawRecord {
 }
 
 /** 取到过的留着；章节还没生成的只留一会儿，过后再问。 */
-const records = new Map<string, { until: number; request: Promise<ProgramRecord | null> }>();
+const records = new Map<string, { until: number; request: Promise<ProgramRecord | null>; value?: ProgramRecord | null }>();
 const PENDING_MS = 5 * 60_000;
 
 /** 某个台、某个时刻开始的那一次播出；没有登记、对不上时为 null，网络出错时抛出。 */
@@ -104,16 +104,20 @@ export function fetchRecord(stationId: string, startAt: string): Promise<Program
       music: program.genre?.program?.name === "音楽",
     };
   });
-  const entry = { until: Date.now() + PENDING_MS, request };
+  const entry: { until: number; request: typeof request; value?: ProgramRecord | null } = { until: Date.now() + PENDING_MS, request };
   records.set(key, entry);
   request.then(
     (record) => {
+      entry.value = record;
       if (record?.hasChapter) entry.until = Infinity;
     },
     () => records.delete(key),
   );
   return request;
 }
+
+/** 已经取到的那一次播出；还没取、正在取时是 undefined。 */
+export const peekRecord = (stationId: string, startAt: string): ProgramRecord | null | undefined => records.get(`${stationId}@${startAt}`)?.value;
 
 /** 一档节目（不分哪一期）：radiko 网站上「放送回一覧」那一页的资料。 */
 export interface Season {
@@ -123,6 +127,9 @@ export interface Season {
 }
 
 const seasons = new Map<string, Promise<Season | null>>();
+const knownSeasons = new Map<string, Season | null>();
+
+export const peekSeason = (id: string): Season | null | undefined => knownSeasons.get(id);
 
 export function fetchSeason(id: string): Promise<Season | null> {
   const known = seasons.get(id);
@@ -138,7 +145,7 @@ export function fetchSeason(id: string): Promise<Season | null> {
     };
   });
   seasons.set(id, request);
-  request.catch(() => seasons.delete(id));
+  request.then((season) => knownSeasons.set(id, season), () => seasons.delete(id));
   return request;
 }
 
@@ -246,6 +253,9 @@ export async function fetchChapters(stationId: string, startAt: string, signal?:
 }
 
 const highlights = new Map<string, Promise<Chapter[]>>();
+const knownHighlights = new Map<string, Chapter[]>();
+
+export const peekHighlights = (stationId: string, startAt: string): Chapter[] | undefined => knownHighlights.get(`${stationId}@${startAt}`);
 
 /** 一期的看点：radiko 从章节里挑的三段。没有时为空。 */
 export function fetchHighlights(stationId: string, startAt: string): Promise<Chapter[]> {
@@ -261,7 +271,13 @@ export function fetchHighlights(stationId: string, startAt: string): Promise<Cha
   })();
   highlights.set(key, request);
   // 没有的不记：可能只是还没生成。
-  request.then((found) => { if (found.length === 0) highlights.delete(key); }, () => highlights.delete(key));
+  request.then(
+    (found) => {
+      if (found.length === 0) highlights.delete(key);
+      else knownHighlights.set(key, found);
+    },
+    () => highlights.delete(key),
+  );
   return request;
 }
 

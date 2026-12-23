@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { haptic } from "../touchMotion";
 
@@ -24,7 +24,11 @@ export interface ProgressScrubberProps {
   describe?: (fraction: number) => ReactNode;
   /** 新版导览：一个半透明的「手指」按住圆点往回拖一段，气泡跟着出来（只是演示，不改变播放）。 */
   demo?: boolean;
+  /** 是哪一档：换了一档时圆点滑到新的位置，不直接跳过去。 */
+  program?: string;
 }
+
+const GLIDE_MS = 480;
 
 /** 演示往回拖多少（占节目长度的比例）。 */
 const DEMO_DISTANCE = 0.2;
@@ -42,7 +46,14 @@ export function ProgressScrubber({
   onSeek,
   describe,
   demo = false,
+  program = "",
 }: ProgressScrubberProps) {
+  const [settled, setSettled] = useState(program);
+  useEffect(() => {
+    if (settled === program) return;
+    const timer = window.setTimeout(() => setSettled(program), GLIDE_MS);
+    return () => window.clearTimeout(timer);
+  }, [program, settled]);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [dragFraction, setDragFraction] = useState<number | null>(null);
   const shown = dragFraction ?? position;
@@ -107,7 +118,7 @@ export function ProgressScrubber({
   }
 
   return (
-    <div className="scrubber">
+    <div className="scrubber" data-gliding={settled !== program || undefined}>
       <div
         ref={trackRef}
         className={`scrubber-hit ${onSeek != null ? "draggable" : ""} ${dragFraction != null ? "dragging" : ""}`}
@@ -131,7 +142,7 @@ export function ProgressScrubber({
           <div className="scrubber-fill" style={{ width: percent(shown) }} />
         </div>
         {ticks.map((tick, index) => (
-          <div key={`${tick}-${index}`} className="scrubber-tick" style={{ left: percent(tick) }} />
+          <div key={`${tick}-${index}`} className="scrubber-tick appear" style={{ left: percent(tick) }} />
         ))}
         <div className="scrubber-thumb" style={{ left: percent(shown) }} data-tour={onSeek != null ? "scrub" : undefined} />
         {showDemo ? (

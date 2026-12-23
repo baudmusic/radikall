@@ -5,8 +5,19 @@
 
 export const PCM_RATE = 16000;
 
-export interface DecodeResult {
+/** 16 kHz 单声道，和每 20 ms 一帧的响度。 */
+export interface MonoAudio {
   pcm: Float32Array;
+  loudness: number[];
+}
+
+/** 解码出来的各声道混成单声道、降到 16 kHz、算响度；在后台线程里跑（audioWork.ts）。 */
+export function toMono16k(channels: readonly Float32Array[], rate: number): MonoAudio {
+  const pcm = resampleTo16k(downmix(channels), rate);
+  return { pcm, loudness: frameLoudness(pcm) };
+}
+
+export interface DecodeResult extends MonoAudio {
   /** 走的哪条路：offline16k = 直接让 OfflineAudioContext 重采样到 16 kHz；resample = 按原采样率解码再自己降采样。 */
   path: string;
   ms: number;
@@ -35,16 +46,17 @@ function decodeWith(ctx: BaseAudioContext, data: ArrayBuffer): Promise<AudioBuff
   });
 }
 
-function downmix(buffer: AudioBuffer): Float32Array {
-  if (buffer.numberOfChannels === 1) {
-    return buffer.getChannelData(0).slice();
+const channelsOf = (buffer: AudioBuffer): Float32Array[] => Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
+
+function downmix(channels: readonly Float32Array[]): Float32Array {
+  if (channels.length === 1) {
+    return channels[0].slice();
   }
-  const out = new Float32Array(buffer.length);
-  for (let c = 0; c < buffer.numberOfChannels; c++) {
-    const data = buffer.getChannelData(c);
+  const out = new Float32Array(channels[0].length);
+  for (const data of channels) {
     for (let i = 0; i < out.length; i++) out[i] += data[i];
   }
-  const scale = 1 / buffer.numberOfChannels;
+  const scale = 1 / channels.length;
   for (let i = 0; i < out.length; i++) out[i] *= scale;
   return out;
 }
@@ -65,7 +77,7 @@ function resampleTo16k(data: Float32Array, rate: number): Float32Array {
 }
 
 /** 解码一段 m4a（或 ADTS）字节成 16 kHz 单声道。会复制一份字节（decodeAudioData 会占用传进去的 ArrayBuffer）。 */
-export async function decodeMono16k(bytes: Uint8Array): Promise<DecodeResult> {
+export async function decodeMono16k(bytes: Uint8Array, mix: (channels: Float32Array[], rate: number) => Promise<MonoAudio>): Promise<DecodeResult> {
   const t0 = performance.now();
   const Ctor = offlineCtor();
   const copy = () => bytes.slice().buffer;
@@ -74,8 +86,7 @@ export async function decodeMono16k(bytes: Uint8Array): Promise<DecodeResult> {
       const ctx = new Ctor(1, PCM_RATE, PCM_RATE);
       const buffer = await decodeWith(ctx, copy());
       offline16kWorks = true;
-      const pcm = resampleTo16k(downmix(buffer), buffer.sampleRate);
-      return { pcm, path: buffer.sampleRate === PCM_RATE ? "offline16k" : `offline16k→${buffer.sampleRate}`, ms: performance.now() - t0 };
+      return { ...(await mix(channelsOf(buffer), buffer.sampleRate)), path: buffer.sampleRate === PCM_RATE ? "offline16k" : `offline16k→${buffer.sampleRate}`, ms: performance.now() - t0 };
     } catch (error) {
       if (offline16kWorks === true) throw error;
       // 16 kHz 的 OfflineAudioContext 建不出来（老 Safari），下面按 48 kHz 解码再降采样。
@@ -84,7 +95,7 @@ export async function decodeMono16k(bytes: Uint8Array): Promise<DecodeResult> {
   }
   const ctx = new Ctor(1, 48000, 48000);
   const buffer = await decodeWith(ctx, copy());
-  return { pcm: resampleTo16k(downmix(buffer), buffer.sampleRate), path: `resample ${buffer.sampleRate}→16k`, ms: performance.now() - t0 };
+  return { ...(await mix(channelsOf(buffer), buffer.sampleRate)), path: `resample ${buffer.sampleRate}→16k`, ms: performance.now() - t0 };
 }
 
 // ───────────── 找停顿 ─────────────

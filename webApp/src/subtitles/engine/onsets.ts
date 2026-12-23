@@ -1,6 +1,7 @@
 /**
  * 歌曲段里每个音什么时候响、在哪个音区、多用力：放歌时的「五音谱」照它画。
  * 引擎本来就要把音频解码出来判断是不是歌，这里顺手在同一份数据上算，不多下载什么。
+ * 平时在 Worker 里算（audioWork.ts）：一分钟的歌在手机上要两三百毫秒，放在页面上算，正好在拖播放页时就会顿。
  */
 import { ONSET_BANDS } from "./onsetBands";
 
@@ -58,6 +59,8 @@ function fft(re: Float32Array, im: Float32Array): void {
   }
 }
 
+/** 每算这么久就让一让：Worker 用不了、只好在页面上算时，不卡住界面。 */
+const SLICE_MS = 5;
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /** pcm 是 16 kHz 单声道；只看 [fromSec, toSec)，originMs 是 pcm 开头的绝对时刻。 */
@@ -69,9 +72,12 @@ export async function detectOnsets(pcm: Float32Array, fromSec: number, toSec: nu
   const levels = Array.from({ length: ONSET_BANDS }, () => new Float32Array(frames));
   const re = new Float32Array(SIZE);
   const im = new Float32Array(SIZE);
+  let since = performance.now();
   for (let f = 0; f < frames; f++) {
-    // 一分钟的歌约 1200 帧，分几次算，不卡住界面。
-    if (f > 0 && f % 200 === 0) await pause();
+    if (performance.now() - since > SLICE_MS) {
+      await pause();
+      since = performance.now();
+    }
     const offset = first + f * HOP;
     for (let i = 0; i < SIZE; i++) re[i] = pcm[offset + i] * WINDOW[i];
     im.fill(0);

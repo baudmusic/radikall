@@ -80,6 +80,7 @@ export function BroadcastLog({
   onOpenSchedule,
   content = null,
   positionMillis = null,
+  loading = false,
   head = null,
   columns = false,
 }: {
@@ -107,6 +108,8 @@ export function BroadcastLog({
   content?: ProgramChapters | null;
   /** 回听的位置（毫秒），时间轴用它标出正在听的那段。 */
   positionMillis?: number | null;
+  /** 节目表还在取：先只有标题，到了整块进来，不先放一行再重来。 */
+  loading?: boolean;
   /** 桌面上代替标题的「时间轴 / 字幕」切换。 */
   head?: ReactNode;
   columns?: boolean;
@@ -348,8 +351,10 @@ export function BroadcastLog({
         )}
       </div>
       {chaptersSoon ? <p className="log-note appear">{copy.chaptersSoon}</p> : null}
-      {/* 节目表取到时整块淡入（只在「没有」和「有」之间切换时，平时更新不动）。 */}
-      <div key={programs.length === 0 ? "empty" : timeline != null ? "timeline" : "loaded"} ref={rowsRef} className="log-rows appear">{rows}</div>
+      {/* 第一次有内容、换了一档时整块浮上来；同一档里章节、节目表谁晚到都不再重来一遍。 */}
+      {loading && programs.length === 0 && timeline == null ? <div className="log-rows" /> : (
+        <div key={`${stationId}|${anchor.startAt}`} ref={rowsRef} className="log-rows arrive">{rows}</div>
+      )}
       <button type="button" className="log-schedule-link" onClick={onOpenSchedule}>
         <span>{copy.fullSchedule(todayProgramCount)}</span>
         <ChevronIcon direction="right" size={18} />
@@ -411,6 +416,7 @@ function CollapsibleProgram({
                 stamp={stamp}
                 active={false}
                 future={future}
+                reveal
                 onPlay={onPlaySong}
                 columns={columns}
               />
@@ -524,6 +530,7 @@ function LogSong({
   stamp,
   active,
   future = false,
+  reveal = false,
   onPlay,
   columns,
 }: {
@@ -533,6 +540,8 @@ function LogSong({
   stamp: string;
   active: boolean;
   future?: boolean;
+  /** 用户点开「N 首歌」才出来的：从上面展开。 */
+  reveal?: boolean;
   onPlay: PlaySongHandler;
   columns: boolean;
 }) {
@@ -572,7 +581,7 @@ function LogSong({
     </button>
   ));
   return (
-    <div className={`log-row log-song ${active ? "active" : ""} ${future ? "future" : ""}`} {...(moments == null ? {} : press)}>
+    <div className={`log-row log-song ${active ? "active" : ""} ${future ? "future" : ""} ${reveal ? "reveal" : ""}`} {...(moments == null ? {} : press)}>
       <div className="log-time tnum">{time}</div>
       <div className="log-rail">
         <span className="log-dot" />

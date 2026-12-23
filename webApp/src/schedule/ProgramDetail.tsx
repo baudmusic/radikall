@@ -1,5 +1,6 @@
 import { broadcastClock, broadcastDayKey } from "../broadcastDay";
 import type { ProgramStatus } from "../broadcastDay";
+import { Reveal } from "../Reveal";
 import type { PlayerCopy } from "../nowPlaying/copy";
 import { CloseIcon, ExternalIcon, ImageIcon } from "../nowPlaying/icons";
 import { useMoments } from "../moments";
@@ -8,7 +9,7 @@ import { programParagraphs, type ProgramText } from "../nowPlaying/programText";
 import { dayLabel, minutesUntil } from "../nowPlaying/time";
 import { useProgramDetail } from "../nowPlaying/useProgramDetail";
 import { translateCopy } from "../translate/copy";
-import { GistText } from "../translate/GistText";
+import { Excerpt } from "../translate/Excerpt";
 import { TranslateButton } from "../translate/TranslateButton";
 import { useTranslate } from "../translate/useTranslate";
 import type { LanguageCode, ProgramEntry } from "../types";
@@ -90,12 +91,15 @@ export function ProgramDetail({
       ) : (
         <div className="program-detail-when tnum">{statusText}</div>
       )}
-      <DetailText key={program.startAt} copy={copy} language={language} program={program} full={full} when={when} lines={lines} url={url} />
+      {/* 简介晚一点到：平滑地撑开，下面几档不猛地往下跳。 */}
+      <Reveal key={program.startAt} show={!detail.loading}>
+        <DetailText copy={copy} language={language} program={program} full={full} when={when} lines={lines} url={url} />
+      </Reveal>
     </div>
   );
 }
 
-/** 简介最多三行（开着「译」时是译好的要点），旁边「译」、下面「读全文」和「节目网站」：和播放页的「关于本节目」一样。 */
+/** 简介折叠成三行，开着「译」时是译文，旁边「译」、下面「读全文」和「节目网站」：和播放页的「关于本节目」一样。 */
 function DetailText({ copy, language, program, full, when, lines, url }: { copy: PlayerCopy; language: LanguageCode; program: ProgramEntry; full: ProgramText; when: string; lines: readonly string[]; url: string | null }) {
   const translate = useTranslate(language);
   const moments = useMoments();
@@ -104,8 +108,8 @@ function DetailText({ copy, language, program, full, when, lines, url }: { copy:
   return (
     <>
       {source !== "" ? (
-        <div className="program-detail-gist appear">
-          <GistText translate={translate} kind="about" format="about" context={program.title} source={source} className="program-detail-text" />
+        <div className="program-detail-gist">
+          <Excerpt translate={translate} kind="about" context={program.title} lines={lines} className="program-detail-text" />
           <TranslateButton translate={translate} kind="about" />
         </div>
       ) : null}

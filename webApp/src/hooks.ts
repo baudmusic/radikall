@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
+import { startTransition, useEffect, useState } from "react";
 import type { RefObject } from "react";
 
-/** 每隔 intervalMs 更新一次的当前时间，用来让卡片在整点切到下一档、推进进度线。 */
+/**
+ * 每隔 intervalMs 更新一次的当前时间，用来让卡片在整点切到下一档、推进进度线。
+ * 这种更新不急：用 startTransition，浏览器能把渲染拆开插在动画帧之间，手指正拖着、动画正放着时不会顿。
+ */
 export function useClock(intervalMs: number): Date {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const timerId = window.setInterval(() => setNow(new Date()), intervalMs);
+    const timerId = window.setInterval(() => startTransition(() => setNow(new Date())), intervalMs);
     return () => window.clearInterval(timerId);
   }, [intervalMs]);
   return now;

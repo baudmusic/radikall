@@ -49,6 +49,8 @@ export function MusicScore({
 
     const resize = () => {
       const scale = Math.min(3, window.devicePixelRatio || 1);
+      // 开始观察时会马上报一次同样的大小：画布不用再建一遍。
+      if (canvas.clientWidth === width && canvas.clientHeight === height && canvas.width === Math.round(width * scale)) return;
       width = canvas.clientWidth;
       height = canvas.clientHeight;
       canvas.width = Math.round(width * scale);

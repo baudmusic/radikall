@@ -7,6 +7,7 @@
  * 显示日文、中文还是都看，在 ⋯、整页字幕底下和设置里都能换，是同一个设置。
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useBackLayer } from "../backStack";
 import type { LanguageCode } from "../types";
 import { subtitleCopy } from "./copy";
 import { updateSubtitleSettings, useSubtitleSettings, type SubtitleDisplay, type SubtitleTextSize } from "./settings";
@@ -139,6 +140,8 @@ function SubtitleMenu({ source, up = false, brief = false }: { source: SubtitleS
   const [open, setOpen] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  useBackLayer(open, () => setOpen(false));
+  useBackLayer(diagOpen, () => setDiagOpen(false));
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {

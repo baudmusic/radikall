@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import { fetchRecord } from "../chapters/radikoContent";
+import { slideDone } from "../slide";
 import type { ProgramText } from "./programText";
 
 const cache = new Map<string, ProgramText>();
@@ -37,8 +38,9 @@ export function useProgramDetail(stationId: string | null, startAt: string | nul
     setState({ key, program: null, loading: true });
     let cancelled = false;
     load(stationId, startAt)
-      .then((program) => {
+      .then(async (program) => {
         cache.set(key, program);
+        await slideDone();
         if (!cancelled) setState({ key, program, loading: false });
       })
       .catch(() => {

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { LanguageCode, ProgramEntry } from "../types";
 import { useAskTexts, useTranslate, useWantTexts, type Translate } from "../translate/useTranslate";
+import { slideDone } from "../slide";
 import { fetchChapters, type Chapter } from "./radikoContent";
 
-/** 译成界面语言的要点。 */
+/** 译成界面语言的标题和摘要。 */
 export interface ChapterText {
   title: string;
   summary: string;
@@ -15,7 +16,7 @@ export interface ProgramChapters {
   loading: boolean;
   /** 要显示的译文，键是章节 id；没有的那几段显示日文。 */
   texts: ReadonlyMap<string, ChapterText>;
-  /** 译文在路上：先按译文的行数排，到了不跳。 */
+  /** 译文在路上。 */
   waiting: (chapter: Chapter) => boolean;
   /** 只翻这一段。 */
   ask: (chapter: Chapter) => void;
@@ -67,7 +68,8 @@ export function useChapters(program: ProgramEntry | null, language: LanguageCode
     setLoaded({ key, chapters: null, loading: true });
     fetchChapters(current.stationId, current.startAt, controller.signal)
       .catch(() => null)
-      .then((chapters) => {
+      .then(async (chapters) => {
+        await slideDone();
         if (controller.signal.aborted) return;
         if (chapters != null) chapterCache.set(key, chapters);
         setLoaded({ key, chapters, loading: false });

@@ -27,13 +27,26 @@ export function tokyoCompactTimestamp(date: Date): string {
 
 /** tokyoCompactTimestamp 的反向：返回毫秒时间戳，格式不对时返回 null。 */
 export function parseTokyoCompactTimestamp(value: string): number | null {
-  const match = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/u.exec(value);
-  if (match == null) {
-    return null;
+  const known = parsed.get(value);
+  if (known !== undefined) {
+    return known;
   }
-  const [, year, month, day, hour, minute, second] = match.map(Number);
-  return Date.UTC(year, month - 1, day, hour, minute, second) - TOKYO_OFFSET_MS;
+  const match = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/u.exec(value);
+  let epoch: number | null = null;
+  if (match != null) {
+    const [, year, month, day, hour, minute, second] = match.map(Number);
+    epoch = Date.UTC(year, month - 1, day, hour, minute, second) - TOKYO_OFFSET_MS;
+  }
+  if (parsed.size >= MAX_PARSED) {
+    parsed.clear();
+  }
+  parsed.set(value, epoch);
+  return epoch;
 }
+
+/** 解析过的时刻记着：播放页每秒渲染一次，每次都要在一周两百多档节目里找正在播的那一档。 */
+const parsed = new Map<string, number | null>();
+const MAX_PARSED = 4_000;
 
 /** 带 +09:00 的 ISO 时间（2026-11-20T06:00:00+09:00），radiko 歌曲接口按时间段查询时用。 */
 export function tokyoIsoTimestamp(epochMillis: number): string {
@@ -100,6 +113,13 @@ export function programStatusAt(program: TimedProgram, nowMillis: number): Progr
   if (start != null && nowMillis < start) return "upcoming";
   if (end != null && nowMillis < end) return "on-air";
   return isReplayableAt(program, nowMillis) ? "replayable" : "not-replayable";
+}
+
+/** 正在播的是不是这一档：在整份节目表里找时用它，不用每一档都算回听期限。 */
+export function isOnAirAt(program: { startAt: string; endAt: string }, nowMillis: number): boolean {
+  const start = parseTokyoCompactTimestamp(program.startAt);
+  const end = parseTokyoCompactTimestamp(program.endAt);
+  return start != null && end != null && start <= nowMillis && nowMillis < end;
 }
 
 /** 按播出日分组，日期从早到晚，每天的节目按开始时间排好。 */
