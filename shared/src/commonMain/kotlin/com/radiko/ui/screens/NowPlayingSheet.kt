@@ -31,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import com.radiko.subtitles.isReady
 import com.radiko.subtitles.subtitlesSupported
 import com.radiko.ui.viewmodel.RadikoAppGraph
 import androidx.compose.runtime.getValue
@@ -118,6 +119,12 @@ fun NowPlayingSheet(
     val drag = dragState ?: remember { SheetDragState() }
     LaunchedEffect(isVisible) {
         if (isVisible) drag.offset = 0f
+    }
+    // 直播字幕只在播放页开着时转写。
+    val subtitleController = remember { RadikoAppGraph.subtitleController }
+    DisposableEffect(isVisible) {
+        subtitleController.setPlayerPageOpen(isVisible)
+        onDispose { subtitleController.setPlayerPageOpen(false) }
     }
     // 手机上推上来 0.46 秒、收起 0.38 秒（canvas「手机端动效」第 5 条）；桌面照旧。
     AnimatedVisibility(
@@ -210,7 +217,17 @@ fun NowPlayingSheet(
         }
         val onBackToLive = actions?.backToLive
         val subtitleSettings by remember { RadikoAppGraph.subtitleSettings }.state.collectAsState()
-        val showSubtitles = subtitlesSupported && replay && subtitleSettings.enabled
+        val liveSubtitles by subtitleController.live.collectAsState()
+        // 回听：打开了字幕就有。直播：先是一行「打开字幕」，点了才变成字幕。
+        val subtitles: @Composable (Modifier) -> Unit = { subtitlesModifier ->
+            when {
+                !subtitlesSupported -> Unit
+                replay -> if (subtitleSettings.enabled) SubtitlePanel(playerState.isPlaying, subtitlesModifier)
+                !subtitleSettings.isReady || station == null -> Unit
+                liveSubtitles -> SubtitlePanel(playerState.isPlaying, subtitlesModifier, onClose = { subtitleController.setLive(false) })
+                else -> LiveSubtitlePrompt(subtitlesModifier) { subtitleController.setLive(true) }
+            }
+        }
         val scrollState = rememberScrollState()
         LaunchedEffect(scrollToTopRequest) {
             if (scrollToTopRequest > 0) scrollState.scrollTo(0)
@@ -361,7 +378,7 @@ fun NowPlayingSheet(
                                             .verticalScroll(heroScroll),
                                     ) {
                                         heroCard()
-                                        if (showSubtitles) SubtitlePanel(playerState.isPlaying, Modifier.padding(top = 24.dp))
+                                        subtitles(Modifier.padding(top = 24.dp))
                                         AboutProgram(program = program, pending = aboutPending, wide = true, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
                                     }
                                     Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -395,7 +412,7 @@ fun NowPlayingSheet(
                                         // 展开全文后简介最多占这一栏的 45%，在自己里面滚动，日志一直留在下面。
                                         val aboutMaxHeight = maxHeight * 0.45f
                                         Column(modifier = Modifier.fillMaxSize()) {
-                                            if (showSubtitles) SubtitlePanel(playerState.isPlaying, Modifier.padding(bottom = 18.dp))
+                                            subtitles(Modifier.padding(bottom = 18.dp))
                                             AboutProgram(
                                                 program = program,
                                                 wide = true,
@@ -464,7 +481,7 @@ fun NowPlayingSheet(
                             )
                             heroBody(Modifier.padding(horizontal = 20.dp))
                         }
-                        if (showSubtitles) SubtitlePanel(playerState.isPlaying, Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp))
+                        subtitles(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp))
                         AboutProgram(program = program, pending = aboutPending, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp))
                         HorizontalDivider(
                             thickness = 1.dp,

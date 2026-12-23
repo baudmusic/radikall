@@ -18,6 +18,7 @@ import com.radiko.stream.StreamUrlResolver
 import com.radiko.subtitles.SubtitleController
 import com.radiko.subtitles.SubtitleSettingsRepository
 import com.radiko.subtitles.SubtitleUsageRepository
+import com.radiko.subtitles.liveMaster
 import com.radiko.subtitles.timefreeMaster
 import com.radiko.update.AppUpdateChecker
 import com.radiko.update.platformUpdateTarget
@@ -86,21 +87,26 @@ object RadikoAppGraph {
     val subtitleUsage: SubtitleUsageRepository by lazy { SubtitleUsageRepository() }
     val subtitleController: SubtitleController by lazy {
         val player = playerViewModel.state
+        val areaId = { player.value.run { playbackAreaId ?: currentAreaId } }
         SubtitleController(
             playerState = player,
+            livePosition = playerViewModel.livePosition,
+            delayLive = playerViewModel::setLiveDelayed,
             settings = subtitleSettings,
             usage = subtitleUsage,
             http = httpClient,
             programs = programRepository,
+            nowOnAir = nowOnAirRepository,
             master = { station ->
                 timefreeMaster(
                     station = station,
                     tokens = tokenManager,
                     urls = streamUrlResolver,
                     program = { (player.value.mode as? PlaybackMode.Timefree)?.program },
-                    preferredAreaId = { player.value.run { playbackAreaId ?: currentAreaId } },
+                    preferredAreaId = areaId,
                 )
             },
+            liveMaster = { station -> liveMaster(station, tokenManager, streamUrlResolver, preferredAreaId = areaId) },
         )
     }
 

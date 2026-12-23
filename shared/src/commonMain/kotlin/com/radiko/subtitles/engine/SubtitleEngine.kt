@@ -1,5 +1,6 @@
 package com.radiko.subtitles.engine
 
+import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.program.tokyoCompactTimestamp
 import com.radiko.station.OnAirSong
 import com.radiko.station.ProgramEntry
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 
 /** 一句字幕。时间是真实播出时刻（毫秒）。 */
@@ -60,6 +62,9 @@ internal sealed interface EngineStatus {
 
     /** 已经处理到播放位置往后多少秒。 */
     data class Ahead(val seconds: Int) : EngineStatus
+
+    /** 直播：跟上了，等下一个分片。 */
+    data object Live : EngineStatus
     data object Paused : EngineStatus
     data object Done : EngineStatus
     data class Failed(val problem: SubtitleProblem) : EngineStatus
@@ -127,21 +132,26 @@ internal class EngineOptions(
     /** 转写、翻译各用哪家（默认都是硅基流动国内站）。 */
     val asr: Provider,
     val mt: Provider,
+    /** 回听的那一档；直播时是打开字幕那一刻的节目，换档以后按 [liveProgramAt]。 */
     val program: ProgramEntry,
     val stationName: String,
     /** 播放器正在播的真实播出时刻；还不知道时为 null。 */
     val position: () -> Instant?,
     val loadModel: suspend () -> Yamnet,
-    val fetchSongs: suspend () -> List<OnAirSong>,
+    val fetchSongs: suspend (ProgramEntry) -> List<OnAirSong>,
+    /** 直播时：某一刻（毫秒）在播的节目，还不知道时为 null。 */
+    val liveProgramAt: (Long) -> ProgramEntry? = { null },
 )
 
 /**
- * 回听字幕引擎（v1，spec 第 0、4、6 节），和 Web 端 engine/subtitleEngine.ts 是同一套流程。
+ * 字幕引擎（回听见 spec 第 0、4、6 节，直播见第 5 节），和 Web 端 engine/subtitleEngine.ts 是同一套流程。
  *
  * 一轮循环处理播放位置往后的一个窗口（第一窗 24 s，之后 60 s）：
  *   拉分片 → 解码成 16 kHz → 找停顿切 8–15 s 的段 → 音乐识别（唱歌、纯音乐跳过）
  *   → 其余的段换成 m4a 并发送转写 → 按顺序：非日语丢弃、硬切处去重、分句、按字数估时间 → 进翻译队列（约 40 s 一批）。
  * 只提前处理到播放位置往后 1.5–5 分钟；暂停、App 看不见时停下，回来再补。拖动到没处理过的地方，从新位置开一段新的。
+ *
+ * 直播（[source] 是 [LiveSource]）：播放器晚 30 秒播，新分片一到、攒够一段就处理，每段单独翻译；换节目就换一份术语表。
  *
  * 所有状态只在 [scope] 的单线程调度器上改；解码和音乐识别放到后台线程；结果用 [snapshot] 交给界面。
  * 字幕只在内存里，停掉就没了，不存盘（用户 12-22 定的）。
@@ -150,7 +160,7 @@ internal class EngineOptions(
 internal class SubtitleEngine(
     private val options: EngineOptions,
     private val api: SubtitleApi,
-    private val source: TimefreeSource,
+    private val source: AudioSource,
     private val usage: SubtitleUsageRepository,
     private val diag: SubtitleDiagnostics,
 ) {
@@ -176,6 +186,10 @@ internal class SubtitleEngine(
         fun span(kind: ChunkKind) = ChunkSpan(ownStart.toLong(), ownEnd.toLong(), speechStart.toLong(), speechEnd.toLong(), kind)
     }
 
+    /** 一档节目和它的术语表。回听只有一个；直播换档就换。[songsAt] 是上次取 ON AIR 曲的时间。 */
+    private class Scene(val program: ProgramEntry, val glossary: Glossary, val start: Long, val end: Long, var songsAt: Long)
+
+    private val live = source as? LiveSource
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
     private val clock = TimeSource.Monotonic.markNow()
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -183,7 +197,7 @@ internal class SubtitleEngine(
     private val _snapshot = MutableStateFlow(SubtitleSnapshot())
     val snapshot: StateFlow<SubtitleSnapshot> = _snapshot.asStateFlow()
 
-    private val glossary = Glossary.fromProgram(options.program)
+    private var scenes = listOf(sceneOf(options.program))
     private val listening = ListenTracker()
     private val runs = mutableListOf<Run>()
     private var cues = listOf<Cue>()
@@ -199,6 +213,13 @@ internal class SubtitleEngine(
     private var windowBusy = false
     private var errorStreak = 0
 
+    /** 出了重试也没用的错，不再处理（改了设置会重新建引擎）。 */
+    private var halted = false
+
+    /** 直播：播放器接上以后，晚多少记过一次了；离得太近也只记一次。 */
+    private var liveNoted = false
+    private var tooCloseNoted = false
+
     /** 连着被转写服务拒绝了几段。 */
     private var rejectedInRow = 0
     private var translateFailures = 0
@@ -208,8 +229,8 @@ internal class SubtitleEngine(
 
     fun start() {
         scope.launch {
-            diag.event("start", "${options.program.stationId} ${options.program.startAt}")
-            launch { addSongsToGlossary() }
+            diag.event("start", "${options.program.stationId} ${if (live != null) "直播 " else ""}${options.program.startAt}「${options.program.title}」")
+            launch { addSongs(scenes.first()) }
             loadModel()
             loop()
         }
@@ -232,7 +253,7 @@ internal class SubtitleEngine(
         scope.launch { diag.event(kind, text) }
     }
 
-    suspend fun report(): String = withContext(scope.coroutineContext) { diag.report(glossary) }
+    suspend fun report(): String = withContext(scope.coroutineContext) { diag.report(scenes.last().glossary) }
 
     suspend fun summary(): List<String> = withContext(scope.coroutineContext) { diag.summary() }
 
@@ -271,19 +292,43 @@ internal class SubtitleEngine(
         }
     }
 
-    private suspend fun addSongsToGlossary() {
-        val songs = options.fetchSongs()
+    private fun sceneOf(program: ProgramEntry): Scene {
+        val glossary = Glossary.fromProgram(program)
+        if (live == null) return Scene(program, glossary, Long.MIN_VALUE, Long.MAX_VALUE, now())
+        // 节目表还没到、用台名顶着的那一份没有起止时间：哪一刻都不算它的，每次都再问。
+        val start = parseTokyoCompactTimestamp(program.startAt)?.toEpochMilliseconds() ?: Long.MIN_VALUE
+        val end = parseTokyoCompactTimestamp(program.endAt)?.toEpochMilliseconds() ?: Long.MIN_VALUE
+        return Scene(program, glossary, start, end, now())
+    }
+
+    /** 这一刻属于哪一档。直播走到没见过的时间就问一次节目表；还问不到时先用最近的一档，下次再问。 */
+    private fun sceneAt(ms: Long): Scene {
+        scenes.firstOrNull { ms >= it.start && ms < it.end }?.let { return it }
+        val program = options.liveProgramAt(ms) ?: return scenes.last()
+        val scene = sceneOf(program)
+        scenes = (scenes.filter { it.end > ms - LIVE_KEEP_MS } + scene).sortedBy { it.start }
+        diag.event("program", "${program.startAt}「${program.title}」")
+        scope.launch { addSongs(scene) }
+        return scene
+    }
+
+    private suspend fun addSongs(scene: Scene) {
+        scene.songsAt = now()
+        val glossary = scene.glossary
+        val songs = options.fetchSongs(scene.program)
         var added = 0
         songs.take(30).forEach { song ->
             if (song.artist.isNotBlank() && glossary.add(GlossaryEntry(song.artist, TermKind.Artist))) added++
             if (song.title.isNotBlank() && glossary.add(GlossaryEntry(song.title, TermKind.Song))) added++
         }
-        diag.event("glossary", "出演者 ${glossary.entries.count { it.kind == TermKind.Performer }} 个，ON AIR 曲 +$added")
+        if (live == null || added > 0) diag.event("glossary", "出演者 ${glossary.entries.count { it.kind == TermKind.Performer }} 个，ON AIR 曲 +$added")
     }
 
     /** 播放位置（毫秒）；离这档节目太远（播放器刚换会话时可能给出奇怪的值）就当还不知道。 */
-    private fun position(): Long? = options.position()?.toEpochMilliseconds()
-        ?.takeIf { it in source.programStart - POSITION_MARGIN_MS..source.programEnd + POSITION_MARGIN_MS }
+    private fun position(): Long? = options.position()?.toEpochMilliseconds()?.takeIf {
+        if (live != null) abs(Clock.System.now().toEpochMilliseconds() - it) < POSITION_MARGIN_MS
+        else it in source.programStart - POSITION_MARGIN_MS..source.programEnd + POSITION_MARGIN_MS
+    }
 
     private fun runFor(position: Long): Run =
         runs.firstOrNull { position >= it.start - 1500 && position <= it.end + 3000 }
@@ -296,7 +341,7 @@ internal class SubtitleEngine(
             }
 
     private suspend fun loop() {
-        while (true) {
+        while (!halted) {
             if (!active) {
                 listening.pause()
                 if (status !is EngineStatus.Failed) setStatus(EngineStatus.Paused)
@@ -305,7 +350,15 @@ internal class SubtitleEngine(
             }
             val position = position()
             if (position == null) {
+                liveNoted = false
+                tooCloseNoted = false
+                // 播放器还在接流：先把直播的列表取来，出声以后马上就能处理。
+                if (live != null) attempt { live.newest() }
                 idle(500)
+                continue
+            }
+            if (live != null) {
+                attempt { stepLive(live, position) }
                 continue
             }
             val listened = listening.observe(position, now())
@@ -325,32 +378,84 @@ internal class SubtitleEngine(
                 continue
             }
             if (status !is EngineStatus.Failed) setStatus(EngineStatus.Working)
-            try {
-                processWindow(run)
-                errorStreak = 0
-                if (status is EngineStatus.Failed) setStatus(EngineStatus.Working)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                errorStreak++
-                val problem = problemOf(error)
-                diag.event("error", problem.detail)
-                if (!problem.kind.isTransient) {
-                    // 重试也没用的（key、余额、模型名填错）：停下来。改了设置会重新建引擎。
-                    setStatus(EngineStatus.Failed(problem))
-                    return
-                }
-                // 第一次多半是抖了一下，提前量还够，不吓人；连着两次再提示。
-                if (errorStreak >= 2) setStatus(EngineStatus.Failed(problem))
-                idle(min(30_000L, 2_000L * errorStreak))
-            }
+            attempt { processWindow(run) }
         }
+    }
+
+    /** 做一步，出错时按种类处理：能重试的隔一会儿再来，重试也没用的（key、余额、模型名填错）停下来。 */
+    private suspend fun attempt(step: suspend () -> Unit) {
+        try {
+            step()
+            errorStreak = 0
+            if (status is EngineStatus.Failed) setStatus(EngineStatus.Working)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            errorStreak++
+            val problem = problemOf(error)
+            diag.event("error", problem.detail)
+            if (!problem.kind.isTransient) {
+                setStatus(EngineStatus.Failed(problem))
+                halted = true
+                return
+            }
+            // 第一次多半是抖了一下，提前量还够，不吓人；连着两次再提示。
+            if (errorStreak >= 2) setStatus(EngineStatus.Failed(problem))
+            // 直播没有多少提前量，重试要快一些，最多隔 8 秒。
+            idle(if (live != null) min(8_000L, 1_000L * errorStreak) else min(30_000L, 2_000L * errorStreak))
+        }
+    }
+
+    /** 直播的一步：有够切一段的新音频就处理，没有就等下一个分片。 */
+    private suspend fun stepLive(live: LiveSource, position: Long) {
+        val newest = live.newest()
+        if (newest == null) {
+            idle(live.pollInMs)
+            return
+        }
+        val behind = (newest - position).toLong()
+        if (!liveNoted) {
+            liveNoted = true
+            val lag = Clock.System.now().toEpochMilliseconds() - newest.toLong()
+            diag.event("live", "播放器接上：落后最新音频 ${(behind / 1000.0).fixed(1)} s（这个台最新的音频比真实时间晚 ${(lag / 1000.0).fixed(0)} s）")
+        }
+        if (behind < LIVE_TOO_CLOSE_MS && !tooCloseNoted) {
+            tooCloseNoted = true
+            diag.event("live", "播放位置只落后 ${(behind / 1000.0).fixed(1)} s，字幕会来不及")
+        }
+        dropOld(position)
+        val scene = sceneAt(position)
+        if (now() - scene.songsAt > LIVE_SONGS_MS) {
+            scene.songsAt = now()
+            scope.launch { addSongs(scene) }
+        }
+        val run = runFor(position)
+        diag.live = behind to (run.end - position).toLong()
+        if (newest - run.end > LIVE_MIN_AUDIO_MS) {
+            if (run.end < position && status !is EngineStatus.Failed) setStatus(EngineStatus.Working)
+            processWindow(run)
+            return
+        }
+        setStatus(EngineStatus.Live)
+        pumpTranslation()
+        idle(live.pollInMs)
+    }
+
+    /** 直播一开就是几个小时，过去的字幕只留 [LIVE_KEEP_MS]。 */
+    private fun dropOld(position: Long) {
+        val oldest = position - LIVE_KEEP_MS
+        if ((chunks.firstOrNull()?.end ?: Long.MAX_VALUE) >= oldest) return
+        cues = cues.filter { it.end >= oldest }
+        chunks = chunks.filter { it.end >= oldest }
+        runs.removeAll { it.end < oldest }
     }
 
     private suspend fun processWindow(run: Run) {
         windowBusy = true
         try {
-            val fetchStart = run.end - if (run.forcedEnd) 1500 else 0
+            // 直播一次只处理十几秒，太短，算不准「比平时安静多少」：往前多看一截。
+            val fetchStart = run.end - if (live != null) LIVE_CONTEXT_MS else if (run.forcedEnd) 1500 else 0
+            suspend fun waitForAudio() = idle(live?.pollInMs ?: 5_000)
             val next = runs.firstOrNull { it !== run && it.start > run.end }
             val limit = min(next?.start ?: Double.POSITIVE_INFINITY, source.programEnd.toDouble())
             val windowEnd = min(run.end + if (run.fresh) FIRST_WINDOW_MS else WINDOW_MS, limit)
@@ -358,7 +463,7 @@ internal class SubtitleEngine(
             val range = source.fetchRange(fetchStart, windowEnd)
             if (range == null) {
                 // 正在播的节目追到直播点附近了，等一会儿再拉。
-                idle(5_000)
+                waitForAudio()
                 return
             }
             val origin = range.frames.first().t
@@ -371,14 +476,14 @@ internal class SubtitleEngine(
             if (!reachedLimit) {
                 if (planned.size <= 1) {
                     // 窗口太短切不出段（追到直播点）：等更多音频。
-                    idle(5_000)
+                    waitForAudio()
                     return
                 }
                 // 最后一段的结尾是窗口边界，不是停顿，留给下一窗。
                 planned = planned.dropLast(1)
             }
 
-            val works = screenMusic(planned, classify(pcm, duration), origin)
+            val works = screenMusic(planned, classify(pcm, duration, from = if (live != null) planned.first().start else 0.0), origin)
             transcribe(works.filterNot { it.music }, range)
 
             // 有一段没转成（断网、限流、服务出错）：从那一段起整个退回去，过一会从那里重来，不留空档。
@@ -419,11 +524,17 @@ internal class SubtitleEngine(
         return pcm
     }
 
-    private suspend fun classify(pcm: FloatArray, duration: Double): List<YamnetWindow>? {
+    /** 从 [from] 秒往后分类（直播往前多看的那一截已经分过了）。 */
+    private suspend fun classify(pcm: FloatArray, duration: Double, from: Double): List<YamnetWindow>? {
         val yamnet = model ?: return null
         val started = now()
         return try {
-            yamnet.classify(pcm).also { diag.classify += duration to now() - started }
+            val windows = if (from <= 0) yamnet.classify(pcm) else {
+                yamnet.classify(pcm.copyOfRange((from * PCM_RATE).toInt().coerceAtMost(pcm.size), pcm.size))
+                    .map { YamnetWindow(it.t + from, it.speech, it.music) }
+            }
+            diag.classify += duration - from to now() - started
+            windows
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -516,7 +627,7 @@ internal class SubtitleEngine(
         val added = mutableListOf<Cue>()
         sentences.forEachIndexed { i, sentence ->
             val to = if (i == sentences.lastIndex) work.speechEnd else from + span * weights[i] / total
-            val ja = glossary.applyCorrections(cleanFillers(sentence))
+            val ja = sceneAt(from.toLong()).glossary.applyCorrections(cleanFillers(sentence))
             if (ja.isNotEmpty()) added += Cue(id = nextCueId++, start = from.toLong(), end = to.toLong(), jaRaw = sentence, ja = ja)
             from = to
         }
@@ -541,13 +652,14 @@ internal class SubtitleEngine(
             if (inflight > 0 && !urgent) return
             val moreComing = windowBusy || status == EngineStatus.Working
             if (!urgent && pending.last().end - first.start < BATCH_MS && moreComing) return
-            val batch = pending.take(24).takeWhile { it.start - first.start < BATCH_MS }
+            val scene = sceneAt(first.start)
+            val batch = pending.take(24).takeWhile { it.start - first.start < BATCH_MS && sceneAt(it.start) === scene }
             // 先标成「翻译中」，下一轮不会重复取到。
             updateCues(batch.map { it.id }) { it.copy(zhState = ZhState.Streaming) }
             inflight++
             scope.launch {
                 try {
-                    translate(batch)
+                    translate(batch, scene)
                 } finally {
                     inflight--
                 }
@@ -560,13 +672,14 @@ internal class SubtitleEngine(
         cues = cues.map { if (it.id in ids) change(it) else it }
     }
 
-    private suspend fun translate(batch: List<Cue>) {
+    private suspend fun translate(batch: List<Cue>, scene: Scene) {
         val ids = batch.map { it.id }
         val lines = batch.map { it.jaRaw }
-        val context = cues.filter { it.end <= batch.first().start + 1 && it.zhState == ZhState.Done && it.zh != null }
+        // 上一档节目的话对这一档没有帮助。
+        val context = cues.filter { it.start >= scene.start && it.end <= batch.first().start + 1 && it.zhState == ZhState.Done && it.zh != null }
             .takeLast(6)
             .map { ContextLine(it.jaRaw, it.zh.orEmpty()) }
-        val prompt = buildPrompt(options.stationName, options.program.title, glossary, context, lines)
+        val prompt = buildPrompt(options.stationName, scene.program.title, scene.glossary, context, lines)
         val chars = lines.sumOf { it.length }
         diag.event(SubtitleDiagnostics.TRANSLATE, "发出 ${batch.size} 行（$chars 字），第一句离播放位置 ${((batch.first().start - (position() ?: batch.first().start)) / 1000.0).fixed(0)} s")
 
@@ -588,7 +701,7 @@ internal class SubtitleEngine(
             updateCues(ids) { it.copy(zhState = if (it.zh != null) ZhState.Done else ZhState.Failed) }
             diag.event(SubtitleDiagnostics.TRANSLATE, "完成：首字 ${result.firstTextMs ?: -1} ms，全部 ${result.totalMs} ms")
             diag.translations += SubtitleDiagnostics.Translation(batch.size, result.firstTextMs, result.totalMs, result.usage)
-            learnTerms(result.content, lines)
+            learnTerms(scene.glossary, result.content, lines)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
@@ -610,7 +723,7 @@ internal class SubtitleEngine(
         publish()
     }
 
-    private fun learnTerms(content: String, lines: List<String>) {
+    private fun learnTerms(glossary: Glossary, content: String, lines: List<String>) {
         val notes = absorbGlossaryNotes(content, glossary, lines.joinToString("\n"))
         fun log(what: String, items: List<String>) {
             if (items.isNotEmpty()) diag.glossaryNotes += "$what ${items.joinToString("、")}"
@@ -619,7 +732,9 @@ internal class SubtitleEngine(
         log("更正", notes.corrected)
         log("更正没改日文（只统一译法）", notes.ignoredCorrections)
         log("满 $MAX_NEW_TERMS 个，没收", notes.full)
-        if (notes.corrected.isNotEmpty()) cues = cues.map { it.copy(ja = glossary.applyCorrections(cleanFillers(it.jaRaw))) }
+        if (notes.corrected.isNotEmpty()) {
+            cues = cues.map { if (sceneAt(it.start).glossary === glossary) it.copy(ja = glossary.applyCorrections(cleanFillers(it.jaRaw))) else it }
+        }
     }
 
     private companion object {
@@ -631,6 +746,17 @@ internal class SubtitleEngine(
         /** 连着这么多段被转写服务拒绝（4xx），就当是设置不对，停下来提示。 */
         const val MAX_REJECTED = 3
         const val POSITION_MARGIN_MS = 10 * 60_000L
+
+        /** 直播：没处理的音频超过这么多才动手切。停顿在 8–15 秒之间找，要看到 15 秒才知道哪个最好；硬切时后面还要重叠 1.5 秒。 */
+        const val LIVE_MIN_AUDIO_MS = 16_500
+        const val LIVE_CONTEXT_MS = 20_000
+
+        /** 播放器离最新的分片比这还近，字幕就赶不上了。 */
+        const val LIVE_TOO_CLOSE_MS = 18_000
+        const val LIVE_KEEP_MS = 10 * 60_000L
+
+        /** 直播时隔这么久重新取一次 ON AIR 曲，更新术语表。 */
+        const val LIVE_SONGS_MS = 3 * 60_000L
     }
 }
 

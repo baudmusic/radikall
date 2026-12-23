@@ -26,12 +26,13 @@ import java.net.URLEncoder
  * - URL 里带 `.m3u8` 的（master）会改写里面的地址，让下一级的 medialist 也走代理；
  * - 其它（medialist、分片）原样转发。medialist 里的分片地址不改写，VLC 直接去 smartstream 拉分片，分片不需要请求头。
  * - 上游的状态码原样带回去（以前一律回 200，会话失效后的 404 在 VLC 看来是一份坏掉的列表）。
- * - 每份经过这里的播放列表（master 和 medialist）都交给 [onPlaylist] 看一眼，播放器用它读出 `EXT-X-PROGRAM-DATE-TIME`。
+ * - 每份经过这里的播放列表（master 和 medialist）都先交给 [onPlaylist]，VLC 拿到的是它返回的那份：
+ *   播放器用它读出 `EXT-X-PROGRAM-DATE-TIME`，开直播字幕时还要去掉最新的几个分片（见 [oldestSegments]）。
  */
 class LocalHlsProxy(
     private val httpClient: HttpClient,
     private val getHeaders: () -> Map<String, String>,
-    private val onPlaylist: (url: String, text: String) -> Unit = { _, _ -> },
+    private val onPlaylist: (url: String, text: String) -> String = { _, text -> text },
 ) {
     private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
     var port: Int = 0
@@ -61,8 +62,7 @@ class LocalHlsProxy(
                     val contentType = response.contentType()
 
                     if (decodedUrl.contains(".m3u8")) {
-                        val playlist = response.bodyAsText()
-                        onPlaylist(decodedUrl, playlist)
+                        val playlist = onPlaylist(decodedUrl, response.bodyAsText())
                         val rewritten = rewritePlaylist(playlist = playlist, currentUrl = decodedUrl)
                         call.respondText(
                             text = rewritten,
@@ -70,8 +70,7 @@ class LocalHlsProxy(
                             status = response.status,
                         )
                     } else if (contentType != null && contentType.isHlsPlaylist()) {
-                        val playlist = response.bodyAsText()
-                        onPlaylist(decodedUrl, playlist)
+                        val playlist = onPlaylist(decodedUrl, response.bodyAsText())
                         call.respondText(
                             text = playlist,
                             contentType = contentType,

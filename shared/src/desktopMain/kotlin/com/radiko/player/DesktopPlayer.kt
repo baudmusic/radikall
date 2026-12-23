@@ -29,7 +29,9 @@ import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
  * 位置：VLC 不认 `EXT-X-PROGRAM-DATE-TIME`，所以用「会话起点 + VLC 已播时长」来算。
  * 起点优先取代理看到的第一份 medialist 里第一个分片的 PROGRAM-DATE-TIME（radiko 的窗口从包含 seek 的那个
  * 5 秒分片开头开始，追正在播的节目时还会早得更多），取不到再用请求里的 seek 时刻。
- * 窗口用 l=15（3 个分片），VLC 从窗口开头开始放，开头不会被跳过（已用真实流实测）。
+ * 窗口用 l=15（3 个分片），VLC 从窗口开头开始放，开头不会被跳过（已用真实流实测）。窗口更长时 VLC 会自己挑靠后的位置
+ * （12-23 实测：30 秒的窗口只落后 18–20 秒），所以直播要晚一点播时（直播字幕），只给它看最旧的 3 个分片：
+ * 它的表现和平时一样，只是整个晚了一截。
  */
 class DesktopRadikoPlayer(
     httpClient: HttpClient,
@@ -172,19 +174,20 @@ class DesktopRadikoPlayer(
         if (ended) endedEvents.tryEmit(Unit) else failureEvents.tryEmit(Unit)
     }
 
-    /** 代理转发的每份播放列表：从 master 记下 medialist 地址，从第一份 medialist 读出起点时刻。 */
-    private fun onPlaylist(url: String, text: String) {
-        val current = session ?: return
+    /** 代理转发的每份播放列表：从 master 记下 medialist 地址，从第一份 medialist 读出起点时刻。返回交给 VLC 的那份。 */
+    private fun onPlaylist(url: String, text: String): String {
+        val current = session ?: return text
         if (url == current.request.streamUrl) {
             current.mediaPlaylistUrls = text.lineSequence()
                 .map { it.trim() }
                 .filter { it.isNotEmpty() && !it.startsWith("#") }
                 .map { java.net.URI(url).resolve(it).toString() }
                 .toSet()
-            return
+            return text
         }
-        if (current.anchor != null || url !in current.mediaPlaylistUrls) return
-        current.anchor = firstProgramDateTime(text)
+        if (url !in current.mediaPlaylistUrls) return text
+        if (current.anchor == null) current.anchor = firstProgramDateTime(text)
+        return if (current.request.timefree == null) oldestSegments(text, WINDOW_SEGMENTS) else text
     }
 
     /**
@@ -219,6 +222,9 @@ class DesktopRadikoPlayer(
     private companion object {
         const val POLL_INTERVAL_MS = 500L
 
+        /** VLC 会从开头放的窗口：3 个分片，也就是 l=15。 */
+        const val WINDOW_SEGMENTS = 3
+
         /** 开播缓冲、偶尔卡一下都在这之内；超过就当会话断了。 */
         const val STALL_TIMEOUT_MS = 20_000L
     }
@@ -234,6 +240,13 @@ internal fun firstProgramDateTime(playlist: String): Instant? {
     return runCatching {
         Instant.fromEpochMilliseconds(OffsetDateTime.parse(value).toInstant().toEpochMilli())
     }.getOrNull()
+}
+
+/** 只留列表里最旧的 [count] 个分片；本来就不多于这么多时原样返回。 */
+internal fun oldestSegments(playlist: String, count: Int): String {
+    val lines = playlist.lines()
+    val segments = lines.indices.filter { lines[it].isNotBlank() && !lines[it].startsWith("#") }
+    return if (segments.size <= count) playlist else lines.take(segments[count - 1] + 1).joinToString("\n", postfix = "\n")
 }
 
 private const val PROGRAM_DATE_TIME_TAG = "#EXT-X-PROGRAM-DATE-TIME:"

@@ -80,12 +80,14 @@ private fun SubtitleSnapshot.viewAt(position: Long): SubtitleView {
 }
 
 /**
- * 播放页上的字幕（回听、打开了字幕时才有），放在舞台下面、简介上面，和 Web 端一样：
+ * 播放页上的字幕（回听、打开了字幕时才有；直播时要在播放页上另外打开，见 [LiveSubtitlePrompt]），放在舞台下面、简介上面，和 Web 端一样：
  * 日文小字在上、中文大字在下，前一句淡一点留在上面；跳过的音乐段显示「♪」，还没转写到的地方显示「正在转写」。
  * 没有色块，和简介、日志一样用细线分隔。在屏幕上、又在播放时保持常亮。
+ *
+ * @param onClose 「关闭字幕」。不传就关掉设置里的开关；直播时只关这一次的直播字幕。
  */
 @Composable
-internal fun SubtitlePanel(isPlaying: Boolean, modifier: Modifier = Modifier) {
+internal fun SubtitlePanel(isPlaying: Boolean, modifier: Modifier = Modifier, onClose: (() -> Unit)? = null) {
     val controller = remember { RadikoAppGraph.subtitleController }
     val repository = remember { RadikoAppGraph.subtitleSettings }
     val settings by repository.state.collectAsState()
@@ -113,13 +115,7 @@ internal fun SubtitlePanel(isPlaying: Boolean, modifier: Modifier = Modifier) {
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(copy.panelTitle, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink)
-            Text(
-                text = "Beta",
-                style = playerTextStyle(11, FontWeight.Medium, lineHeight = 1.3f),
-                color = palette.accent,
-                modifier = Modifier.border(1.dp, palette.accent, RoundedCornerShape(9.dp)).padding(horizontal = 7.dp, vertical = 1.dp),
-            )
+            PanelTitle(copy.panelTitle)
             Text(
                 text = translateProblem?.let { copy.translateProblem(copy.problem(it)) } ?: status.label(copy),
                 style = playerTextStyle(12),
@@ -129,7 +125,7 @@ internal fun SubtitlePanel(isPlaying: Boolean, modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f),
             )
             PanelLink(copy.diagnostics, highlighted = diagnosticsOpen) { diagnosticsOpen = !diagnosticsOpen }
-            PanelLink(copy.close) { repository.update { it.copy(enabled = false) } }
+            PanelLink(copy.close) { if (onClose != null) onClose() else repository.update { it.copy(enabled = false) } }
         }
 
         // 高度留够两行，换句时下面的内容不跳。
@@ -167,6 +163,38 @@ internal fun SubtitlePanel(isPlaying: Boolean, modifier: Modifier = Modifier) {
         }
         HorizontalDivider(thickness = 1.dp, color = palette.line, modifier = Modifier.padding(top = 18.dp))
     }
+}
+
+/**
+ * 直播时字幕不自动开：声音要跟着再晚一点，而且直播一开就是几个小时，费用一直在走。在这里点一下才开，只管这次启动。
+ */
+@Composable
+internal fun LiveSubtitlePrompt(modifier: Modifier = Modifier, onOpen: () -> Unit) {
+    val copy = subtitleStrings()
+    val palette = radikoPalette()
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { PanelTitle(copy.liveTitle) }
+                Text(copy.liveNote, style = playerTextStyle(13, lineHeight = 1.6f), color = palette.ink2)
+            }
+            SettingsButton(copy.liveOpen, onOpen)
+        }
+        HorizontalDivider(thickness = 1.dp, color = palette.line, modifier = Modifier.padding(top = 18.dp))
+    }
+}
+
+/** 标题和旁边的「Beta」。放在调用方的 Row 里。 */
+@Composable
+private fun PanelTitle(text: String) {
+    val palette = radikoPalette()
+    Text(text, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink)
+    Text(
+        text = "Beta",
+        style = playerTextStyle(11, FontWeight.Medium, lineHeight = 1.3f),
+        color = palette.accent,
+        modifier = Modifier.border(1.dp, palette.accent, RoundedCornerShape(9.dp)).padding(horizontal = 7.dp, vertical = 1.dp),
+    )
 }
 
 /** 几行摘要、「复制诊断报告」、要不要显示日文。 */
@@ -239,6 +267,7 @@ private fun EngineStatus?.label(copy: SubtitleStrings): String = when (this) {
     null, EngineStatus.Starting -> copy.starting
     EngineStatus.Working -> copy.working
     is EngineStatus.Ahead -> copy.ahead("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}")
+    EngineStatus.Live -> copy.live
     EngineStatus.Paused -> copy.paused
     EngineStatus.Done -> copy.done
     is EngineStatus.Failed -> copy.problem(problem)

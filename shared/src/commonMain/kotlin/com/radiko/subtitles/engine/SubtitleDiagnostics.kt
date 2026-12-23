@@ -45,6 +45,9 @@ internal class SubtitleDiagnostics(private val asr: Provider, private val mt: Pr
     /** 现在提前处理多远（毫秒），有没有处理到节目结尾。 */
     var lead: Pair<Long, Boolean>? = null
 
+    /** 直播：播放位置落后最新音频多少、字幕处理到播放位置后多少（毫秒）。 */
+    var live: Pair<Long, Long>? = null
+
     private val jumps = mutableListOf<Jump>()
 
     /** 翻译事件最多（每批两条），单独存、只留最近的；开头的 start / screen 不会被它们挤掉。 */
@@ -80,6 +83,7 @@ internal class SubtitleDiagnostics(private val asr: Provider, private val mt: Pr
     fun summary(): List<String> = buildList {
         modelError?.let { add("音乐识别失败：$it") }
         if (classify.isNotEmpty()) add("音乐识别：每分钟音频 ${ms(perMinute(classify))}；解码每分钟音频 ${ms(perMinute(decodes))}")
+        live?.let { (behind, ahead) -> add("直播：落后最新音频 ${behind / 1000} s，字幕已到播放位置后 ${ahead / 1000} s") }
         add("转写 ${asrDone.size} 段，中位 ${ms(median(asrDone.map { it.ms }))}；翻译 ${translations.size} 批，首字中位 ${ms(median(translations.mapNotNull { it.firstTextMs }))}")
         val ja = jumps.mapNotNull { it.jaMs }
         if (ja.isNotEmpty()) add("换位置后首句：日文中位 ${ms(median(ja))}，中文中位 ${ms(median(jumps.mapNotNull { it.zhMs }))}（${jumps.size} 次）")
@@ -90,7 +94,7 @@ internal class SubtitleDiagnostics(private val asr: Provider, private val mt: Pr
     }
 
     fun report(glossary: Glossary): String = buildString {
-        appendLine("Radikall 字幕诊断 · $startedAt · 运行 ${elapsed() / 1000} s")
+        appendLine("Radikall 字幕诊断 · 开始于 $startedAt · 运行 ${elapsed() / 1000} s")
         appendLine("App: ${PlatformRuntimeInfo.versionName} · ${PlatformEnvironment.platformType} · ${subtitleDeviceInfo()}")
         appendLine("节目: $program")
         appendLine("转写: ${asr.label}")
@@ -104,6 +108,7 @@ internal class SubtitleDiagnostics(private val asr: Provider, private val mt: Pr
         appendLine("[转写] ${asrDone.size} 段，${asrSec.fixed(0)} s 音频（$asrCost），上传 ${mb(asrDone.sumOf { it.bytes })}，往返中位 ${ms(median(asrDone.map { it.ms }))}")
         appendLine("  音乐段：YAMNet 跳过 $musicSkipped，两头剪掉 ${trimmedSec.fixed(0)} s，非日语丢弃 $nonJapanese，未经音乐识别就送转写 $unscreened；说话段 $speech")
         lead?.let { (now, done) -> appendLine("  提前处理：现在提前 ${(now / 60_000.0).fixed(1)} 分钟${if (done) "，已处理到节目结尾" else ""}") }
+        live?.let { (behind, ahead) -> appendLine("  直播：播放位置落后最新音频 ${(behind / 1000.0).fixed(1)} s，字幕处理到播放位置后 ${(ahead / 1000.0).fixed(1)} s") }
         asrErrors.takeLast(5).forEach { appendLine("  错误：$it") }
         val usages = translations.mapNotNull { it.usage }
         val total = ChatUsage(usages.sumOf { it.input }, usages.sumOf { it.cached }, usages.sumOf { it.output })

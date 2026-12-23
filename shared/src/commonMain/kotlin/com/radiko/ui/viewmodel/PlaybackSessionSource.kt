@@ -21,7 +21,8 @@ internal interface PlaybackSessionSource {
     /** 丢掉这个地区缓存的令牌，下次重新认证。 */
     fun invalidateSession(areaId: String)
 
-    suspend fun liveStreamUrl(stationId: String): String
+    /** [windowSeconds]：比最新的分片晚多少秒开始播。 */
+    suspend fun liveStreamUrl(stationId: String, windowSeconds: Int): String
 
     /** [ft]、[to]、[seek] 都是东京时间 yyyyMMddHHmmss。 */
     suspend fun timefreeStreamUrl(stationId: String, ft: String, to: String, seek: String): String
@@ -41,8 +42,8 @@ internal class RadikoPlaybackSessionSource(
 
     override fun invalidateSession(areaId: String) = tokenManager.invalidate(areaId)
 
-    override suspend fun liveStreamUrl(stationId: String): String =
-        streamUrlResolver.buildLiveStreamUrl(stationId)
+    override suspend fun liveStreamUrl(stationId: String, windowSeconds: Int): String =
+        streamUrlResolver.buildLiveStreamUrl(stationId, windowSeconds)
 
     override suspend fun timefreeStreamUrl(stationId: String, ft: String, to: String, seek: String): String =
         streamUrlResolver.buildTimefreeStreamUrl(stationId = stationId, ft = ft, to = to, seek = seek)

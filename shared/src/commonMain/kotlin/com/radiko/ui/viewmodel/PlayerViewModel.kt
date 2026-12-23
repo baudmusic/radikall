@@ -18,6 +18,7 @@ import com.radiko.station.ProgramEntry
 import com.radiko.station.Station
 import com.radiko.station.StationRegistry
 import com.radiko.stream.StreamUrlResolver
+import com.radiko.subtitles.LIVE_DELAY_SEC
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -119,6 +120,14 @@ class PlayerViewModel internal constructor(
     )
     val state: StateFlow<PlayerState> = _state.asStateFlow()
 
+    private val _livePosition = MutableStateFlow<Instant?>(null)
+
+    /** 听直播时正在放的真实播出时刻，大约每秒更新一次；回听、停着、正在换会话时是 null。直播字幕按它对时间。 */
+    val livePosition: StateFlow<Instant?> = _livePosition.asStateFlow()
+
+    /** 直播要不要晚一点播，见 [setLiveDelayed]。 */
+    private var liveDelayed = false
+
     private var activePlayJob: Job? = null
     private var programRefreshJob: Job? = null
     private var sleepTimerJob: Job? = null
@@ -135,6 +144,10 @@ class PlayerViewModel internal constructor(
      * 新会话交给播放器之前，旧会话还在放、还在报旧位置，收了进度条会先跳回去再跳过来。
      */
     private var playerHasSession = false
+        set(value) {
+            field = value
+            if (!value) _livePosition.value = null
+        }
 
     /** 移动网络确认框点「继续」后要做的事。 */
     private var pendingPlayback: (() -> Unit)? = null
@@ -176,8 +189,12 @@ class PlayerViewModel internal constructor(
         }
         scope.launch {
             radioPlayer.playbackDateTime.collect { at ->
-                if (at != null && playerHasSession && activeTarget is PlaybackTarget.Timefree) {
-                    updateTimefreePosition(at)
+                if (at != null && playerHasSession) {
+                    when (activeTarget) {
+                        is PlaybackTarget.Timefree -> updateTimefreePosition(at)
+                        is PlaybackTarget.Live -> _livePosition.value = at
+                        null -> Unit
+                    }
                 }
             }
         }
@@ -374,6 +391,16 @@ class PlayerViewModel internal constructor(
         }
     }
 
+    /**
+     * 直播要不要晚 [LIVE_DELAY_SEC] 秒播：开着直播字幕时要，转写和翻译才赶得上声音。
+     * 改的时候正在听直播就重新接流（声音断一两秒）；换台、重连也按它来。
+     */
+    fun setLiveDelayed(delayed: Boolean) {
+        if (liveDelayed == delayed) return
+        liveDelayed = delayed
+        (activeTarget as? PlaybackTarget.Live)?.let { startSession(it) }
+    }
+
     /** 回到直播（顶栏的「● 回到直播」，或者进度条拖到最右边）。已经在听直播时什么都不做。 */
     fun returnToLive() {
         val current = _state.value
@@ -527,7 +554,7 @@ class PlayerViewModel internal constructor(
                 )
                 val program = when (target) {
                     is PlaybackTarget.Live -> {
-                        val streamUrl = sessions.liveStreamUrl(station.id)
+                        val streamUrl = sessions.liveStreamUrl(station.id, if (liveDelayed) LIVE_DELAY_SEC else LIVE_WINDOW_SEC)
                         radioPlayer.play(
                             StreamPlaybackRequest(
                                 station = station,
@@ -797,6 +824,9 @@ class PlayerViewModel internal constructor(
 
         /** 距上次失败超过这么久，说明中间已经好好放了一阵，重连次数重新算。 */
         const val RECOVERY_RESET_AFTER_MS = 2 * 60_000L
+
+        /** 平时听直播要的窗口（3 个分片）。播放器从窗口开头放，也就是比最新的分片晚这么多秒。 */
+        const val LIVE_WINDOW_SEC = 15
 
         /**
          * 回听最多追到「现在」之前多久。正在播的节目，radiko 的回听流只给到大约这么近；

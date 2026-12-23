@@ -104,7 +104,8 @@ class PlayerViewModelTest {
             invalidated += areaId
         }
 
-        override suspend fun liveStreamUrl(stationId: String) = "live://$stationId"
+        override suspend fun liveStreamUrl(stationId: String, windowSeconds: Int) =
+            if (windowSeconds == 15) "live://$stationId" else "live://$stationId?l=$windowSeconds"
 
         override suspend fun timefreeStreamUrl(stationId: String, ft: String, to: String, seek: String) =
             "tf://$stationId?ft=$ft&to=$to&seek=$seek"
@@ -666,6 +667,53 @@ class PlayerViewModelTest {
         runCurrent()
         assertEquals(requestsBefore + 1, player.requests.size)
         assertEquals(pastStart + 10.minutes + 5.seconds, player.requests.last().timefree?.seekAt)
+    }
+
+    /** 开直播字幕：重新接流，窗口加长到 30 秒；换台照旧；新的流出声之前没有位置（旧的流还在报，不能给字幕用）。 */
+    @Test
+    fun liveSubtitlesDelayTheLiveStream() = vmTest {
+        vm.setLiveDelayed(true)
+        runCurrent()
+        assertTrue(player.requests.isEmpty(), "没在播就只记着")
+        vm.setLiveDelayed(false)
+
+        vm.playStation("TBS")
+        runCurrent()
+        val sounding = now() - 40.seconds
+        player.startSounding(sounding)
+        runCurrent()
+        assertEquals(sounding, vm.livePosition.value)
+
+        vm.setLiveDelayed(true)
+        assertNull(vm.livePosition.value)
+        player.dateTime.value = sounding + 1.seconds
+        runCurrent()
+        assertEquals("live://TBS?l=30", player.requests.last().streamUrl)
+        assertNull(vm.livePosition.value)
+        player.startSounding(sounding - 15.seconds)
+        runCurrent()
+        assertEquals(sounding - 15.seconds, vm.livePosition.value)
+
+        vm.playStation("QRR")
+        runCurrent()
+        assertEquals("live://QRR?l=30", player.requests.last().streamUrl)
+        player.failures.tryEmit(Unit)
+        runCurrent()
+        advance(3.seconds)
+        assertEquals("live://QRR?l=30", player.requests.last().streamUrl)
+
+        vm.playTimefree(past, autoPlay = true)
+        runCurrent()
+        player.startSounding()
+        runCurrent()
+        assertNull(vm.livePosition.value)
+        val requests = player.requests.size
+        vm.setLiveDelayed(false)
+        runCurrent()
+        assertEquals(requests, player.requests.size, "回听时不重新接流")
+        vm.returnToLive()
+        runCurrent()
+        assertEquals("live://TBS", player.requests.last().streamUrl)
     }
 
     @Test

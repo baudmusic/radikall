@@ -5,12 +5,16 @@ import com.radiko.auth.TokenManager
 import com.radiko.platform.PlatformEnvironment
 import com.radiko.platform.PlatformType
 import com.radiko.program.ProgramRepository
+import com.radiko.program.NowOnAirRepository
 import com.radiko.program.parseTokyoCompactTimestamp
+import com.radiko.program.programAt
 import com.radiko.station.ProgramEntry
 import com.radiko.station.Station
 import com.radiko.stream.StreamUrlResolver
 import com.radiko.subtitles.engine.EngineOptions
 import com.radiko.subtitles.engine.KeyCheck
+import com.radiko.subtitles.engine.LiveMaster
+import com.radiko.subtitles.engine.LiveSource
 import com.radiko.subtitles.engine.MasterRequest
 import com.radiko.subtitles.engine.SelfTestResult
 import com.radiko.subtitles.engine.SubtitleApi
@@ -47,6 +51,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import org.jetbrains.compose.resources.ExperimentalResourceApi
 import radiko_app.shared.generated.resources.Res
@@ -55,20 +60,28 @@ import radiko_app.shared.generated.resources.Res
 val subtitlesSupported: Boolean = PlatformEnvironment.platformType != PlatformType.IOS
 
 /**
- * 什么时候开字幕引擎：打开了字幕、正在回听、转写和翻译都有能用的服务时，按「这一档节目 + 服务设置」建一个；
- * 任何一项不满足就停掉，换节目或改设置就换一个（术语表也随之重来）。
+ * 什么时候开字幕引擎：打开了字幕、转写和翻译都有能用的服务时，
+ * - 回听：自动开，按「这一档节目 + 服务设置」建一个；
+ * - 直播：在播放页上点了才开（[setLive]），按「这个台 + 服务设置」建一个。
+ * 任何一项不满足就停掉，换节目（直播是换台）或改设置就换一个（术语表也随之重来）。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SubtitleController internal constructor(
     private val playerState: StateFlow<PlayerState>,
+    /** 直播正在放的真实播出时刻，和「晚一点播」的开关（见 PlayerViewModel）。 */
+    private val livePosition: StateFlow<Instant?>,
+    private val delayLive: (Boolean) -> Unit,
     private val settings: SubtitleSettingsRepository,
     private val usage: SubtitleUsageRepository,
     private val http: HttpClient,
     private val programs: ProgramRepository,
+    private val nowOnAir: NowOnAirRepository,
     private val master: (Station) -> TimefreeMaster,
+    private val liveMaster: (Station) -> LiveMaster,
     private val main: CoroutineDispatcher = Dispatchers.Main,
 ) {
-    private data class Target(val station: Station, val program: ProgramEntry, val asr: Provider, val mt: Provider)
+    /** [program] 是回听的那一档；直播是 null。 */
+    private data class Target(val station: Station, val program: ProgramEntry?, val asr: Provider, val mt: Provider)
 
     private val scope = CoroutineScope(SupervisorJob() + main)
     private val api by lazy { SubtitleApi(http) }
@@ -77,6 +90,13 @@ class SubtitleController internal constructor(
 
     /** App 现在看不看得见（见 [setVisible]）。 */
     val visible: StateFlow<Boolean> = _visible.asStateFlow()
+    private val _live = MutableStateFlow(false)
+
+    /**
+     * 直播字幕开着没有。要在播放页上点了才开，只管这次启动：声音要跟着再晚一点，而且直播一开就是几个小时，费用一直在走。
+     */
+    val live: StateFlow<Boolean> = _live.asStateFlow()
+    private val playerPageOpen = MutableStateFlow(false)
     private val engine = MutableStateFlow<SubtitleEngine?>(null)
     private var started = false
 
@@ -87,14 +107,36 @@ class SubtitleController internal constructor(
     fun start() {
         if (started || !subtitlesSupported) return
         started = true
-        scope.launch { playerState.collect(clock::observe) }
         scope.launch {
-            combine(playerState.map { it.replaying() }.distinctUntilChanged(), settings.state) { replaying, current ->
+            combine(playerState, livePosition) { state, _ -> state }.collect { state ->
+                // 直播的位置现取：换会话时它先变成 null，不能再用上面那一份旧的。
+                clock.observe((state.mode as? PlaybackMode.Timefree)?.position ?: livePosition.value, state.isPlaying)
+            }
+        }
+        // 在设置里关掉字幕、清掉 key 时，声音也回到平时的位置。
+        scope.launch { combine(settings.state, _live) { current, on -> on && current.isReady }.distinctUntilChanged().collect { delayLive(it) } }
+        scope.launch {
+            combine(playerState.map { it.listening() }.distinctUntilChanged(), settings.state, _live) { listening, current, liveOn ->
                 val providers = current.providers()
-                if (replaying == null || !current.enabled || providers.asr == null || providers.mt == null) null
-                else Target(replaying.first, replaying.second, providers.asr, providers.mt)
+                if (listening == null || !current.enabled || providers.asr == null || providers.mt == null) null
+                else if (listening.second == null && !liveOn) null
+                else Target(listening.first, listening.second, providers.asr, providers.mt)
             }.distinctUntilChanged().collectLatest { target -> if (target != null) run(target) }
         }
+    }
+
+    /** 打开、关闭直播字幕。正在听直播时会重新接流：打开时退回去一点，关掉时回到平时的位置。 */
+    fun setLive(on: Boolean) {
+        if (_live.value == on) return
+        // 先让播放器重新接流，再开引擎：不然引擎会拿旧的流的位置开始处理。
+        delayLive(on && settings.state.value.isReady)
+        clock.observe(livePosition.value, playing = false)
+        _live.value = on
+    }
+
+    /** 播放页打开没有。直播时收起播放页就看不到字幕了，先停着，回来再接着转写。 */
+    fun setPlayerPageOpen(open: Boolean) {
+        playerPageOpen.value = open
     }
 
     /** App 退到后台、窗口最小化或收进托盘时传 false：看不到字幕就不转写，回来再补。 */
@@ -103,8 +145,13 @@ class SubtitleController internal constructor(
     }
 
     private suspend fun run(target: Target) {
-        val (station, program) = target
-        val diag = SubtitleDiagnostics(target.asr, target.mt, "${program.stationId} ${program.startAt}–${program.endAt}「${program.title}」")
+        val station = target.station
+        val isLive = target.program == null
+        val program = target.program
+            ?: liveProgramAt(station, Clock.System.now())
+            // 节目表还没到：先用台名顶着。
+            ?: ProgramEntry(station.id, station.name, "", null, "", "", null, null, null)
+        val diag = SubtitleDiagnostics(target.asr, target.mt, "${program.stationId} ${if (isLive) "直播 " else ""}${program.startAt}–${program.endAt}「${program.title}」")
         val current = SubtitleEngine(
             options = EngineOptions(
                 asr = target.asr,
@@ -113,14 +160,15 @@ class SubtitleController internal constructor(
                 stationName = station.name,
                 position = clock::now,
                 loadModel = ::musicModel,
-                fetchSongs = {
-                    val from = parseTokyoCompactTimestamp(program.startAt)
-                    val to = parseTokyoCompactTimestamp(program.endAt)
-                    if (from == null || to == null) emptyList() else programs.fetchSongs(program.stationId, from, to)
+                fetchSongs = { current ->
+                    val from = parseTokyoCompactTimestamp(current.startAt)
+                    val to = parseTokyoCompactTimestamp(current.endAt)
+                    if (from == null || to == null) emptyList() else programs.fetchSongs(current.stationId, from, to)
                 },
+                liveProgramAt = { ms -> liveProgramAt(station, Instant.fromEpochMilliseconds(ms)) },
             ),
             api = api,
-            source = TimefreeSource(program, http, master(station), diag),
+            source = if (isLive) LiveSource(http, liveMaster(station), diag) else TimefreeSource(program, http, master(station), diag),
             usage = usage,
             diag = diag,
         )
@@ -128,13 +176,19 @@ class SubtitleController internal constructor(
         current.start()
         try {
             // 换位置时播放器要重建会话，中间有一两秒不出声（转圈）：这也算在播，字幕马上从新位置开始处理。
-            combine(playerState.map { it.isPlaying || it.isLoading }.distinctUntilChanged(), visible) { playing, seen -> playing to seen }
+            combine(playerState.map { it.isPlaying || it.isLoading }.distinctUntilChanged(), visible, playerPageOpen) { playing, seen, open ->
+                playing to (seen && (open || !isLive))
+            }
                 .collect { (playing, seen) -> current.setActive(playing, seen) }
         } finally {
             engine.value = null
             current.stop()
         }
     }
+
+    private fun liveProgramAt(station: Station, at: Instant): ProgramEntry? =
+        nowOnAir.programAt(station.id, at)
+            ?: playerState.value.takeIf { it.currentStation?.id == station.id }?.currentProgram?.let { listOf(it).programAt(at) }
 
     /** 播放器正在播的真实播出时刻（毫秒）。播放器约每秒报一次，中间按时间推算，字幕才跟得准。 */
     internal fun position(): Long? = clock.now()?.toEpochMilliseconds()
@@ -165,9 +219,33 @@ class SubtitleController internal constructor(
     }.also { model = it }
 }
 
-private fun PlayerState.replaying(): Pair<Station, ProgramEntry>? {
-    val program = (mode as? PlaybackMode.Timefree)?.program ?: return null
-    return currentStation?.let { it to program }
+/** 字幕打开了，转写和翻译也都有能用的服务。 */
+internal val SubtitleSettings.isReady: Boolean get() = enabled && providers().ready
+
+/** 在听哪个台、回听哪一档（直播是 null）。 */
+private fun PlayerState.listening(): Pair<Station, ProgramEntry?>? =
+    currentStation?.let { it to (mode as? PlaybackMode.Timefree)?.program }
+
+/** 用播放页同一个令牌拼直播的 master 地址，会话另开一个，不影响正在放的声音。 */
+internal fun liveMaster(
+    station: Station,
+    tokens: TokenManager,
+    urls: StreamUrlResolver,
+    preferredAreaId: () -> String,
+    main: CoroutineDispatcher = Dispatchers.Main,
+): LiveMaster {
+    var session: AuthSession? = null
+    return LiveMaster { windowSeconds, renew ->
+        val auth = withContext(main) {
+            if (renew) session?.let { tokens.invalidate(it.areaId) }
+            tokens.getSessionForStation(station, preferredAreaId())
+        }
+        session = auth
+        MasterRequest(
+            url = urls.buildLiveStreamUrl(station.id, windowSeconds = windowSeconds),
+            headers = mapOf("X-Radiko-AuthToken" to auth.token, "X-Radiko-AreaId" to auth.areaId),
+        )
+    }
 }
 
 /** 用播放页同一个令牌（[TokenManager] 里缓存着）拼回听的 master 地址，会话另开一个，不影响正在放的声音。 */
@@ -201,13 +279,12 @@ internal class PlaybackClock(private val time: TimeSource = TimeSource.Monotonic
     @Volatile
     private var anchor: Anchor? = null
 
-    fun observe(state: PlayerState) {
-        val position = (state.mode as? PlaybackMode.Timefree)?.position
+    fun observe(position: Instant?, playing: Boolean) {
         val previous = anchor
         if (position == null) {
             anchor = null
-        } else if (previous == null || previous.position != position || previous.running != state.isPlaying) {
-            anchor = Anchor(position, time.markNow(), state.isPlaying)
+        } else if (previous == null || previous.position != position || previous.running != playing) {
+            anchor = Anchor(position, time.markNow(), playing)
         }
     }
 

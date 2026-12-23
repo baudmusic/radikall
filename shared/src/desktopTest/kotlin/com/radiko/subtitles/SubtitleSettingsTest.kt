@@ -1,9 +1,6 @@
 package com.radiko.subtitles
 
 import com.radiko.subtitles.engine.ChatUsage
-import com.radiko.ui.viewmodel.PlaybackMode
-import com.radiko.ui.viewmodel.PlayerState
-import com.radiko.station.ProgramEntry
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -79,24 +76,22 @@ class SubtitleSettingsTest {
     fun positionIsExtrapolatedBetweenPlayerReports() {
         val time = TestTimeSource()
         val clock = PlaybackClock(time)
-        val program = ProgramEntry("TBS", "", "", null, "20261222010000", "20261222030000", null, null, null)
         val at = Instant.parse("2026-12-22T01:30:00+09:00")
-        val state = PlayerState(isPlaying = true, mode = PlaybackMode.Timefree(program, at))
         assertNull(clock.now())
-        clock.observe(state)
+        clock.observe(at, playing = true)
         time += 0.6.seconds
         assertEquals(at + 0.6.seconds, clock.now())
-        // 别的字段变了、位置没变：不重新起算。
-        clock.observe(state.copy(error = "x"))
+        // 位置没变：不重新起算。
+        clock.observe(at, playing = true)
         time += 0.3.seconds
         assertEquals(at + 0.9.seconds, clock.now())
         // 播放器卡住：最多往前推 2 秒。暂停：停在报的位置。
         time += 30.seconds
         assertEquals(at + 2.seconds, clock.now())
-        clock.observe(state.copy(isPlaying = false))
+        clock.observe(at, playing = false)
         time += 5.seconds
         assertEquals(at, clock.now())
-        clock.observe(state.copy(mode = PlaybackMode.Live))
+        clock.observe(null, playing = true)
         assertNull(clock.now())
     }
 }

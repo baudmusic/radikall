@@ -36,8 +36,15 @@ class StreamUrlResolver(
             fallbackUrl = timefreeFallbackUrl,
         )
 
+    /**
+     * 直播的 master 播放列表地址。
+     *
+     * @param windowSeconds 窗口长度（参数 `l`），15–300 都行。radiko 的媒体列表里写着 `EXT-X-START:TIME-OFFSET=0`，播放器从窗口开头放，
+     * 所以窗口多长就比最新的分片晚多少：平时 15，开直播字幕时 [com.radiko.subtitles.LIVE_DELAY_SEC]。
+     */
     suspend fun buildLiveStreamUrl(
         stationId: String,
+        windowSeconds: Int = 15,
         connectionType: String = "b",
     ): String {
         val baseUrl = getLivePlaylistUrl(stationId)
@@ -45,7 +52,7 @@ class StreamUrlResolver(
             parameters.append("station_id", stationId)
             parameters.append("lsid", DeviceSpoofing.randomHex(32))
             parameters.append("type", connectionType)
-            parameters.append("l", "15")
+            parameters.append("l", windowSeconds.toString())
         }.buildString()
     }
 
