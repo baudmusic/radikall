@@ -71,7 +71,9 @@ import {
   buildPlaybackCandidates,
   cleanupAudio,
   playAudioElement,
+  jumpWithinBuffer,
   playbackDateMillis,
+  skipToTarget,
   usesNativeHls,
   UnsupportedPlaybackError,
 } from "./player";
@@ -832,6 +834,18 @@ export default function App() {
       return;
     }
 
+    // 正在听这一档、要去的地方又已经缓冲好了：直接跳，马上就响，不用重新接流。
+    const current = replayRef.current;
+    if (
+      autoPlay && playback.isPlaying && !playback.isLoading && !audio.paused
+      && current != null && current.program.stationId === program.stationId && current.program.startAt === program.startAt
+      && jumpWithinBuffer(audio, hlsRef.current, positionMillis)
+    ) {
+      replayPositionRef.current = positionMillis;
+      setPlayback((previous) => ({ ...previous, replay: { program, positionMillis } }));
+      return;
+    }
+
     const requestId = ++playbackAttemptRef.current;
     replayPositionRef.current = positionMillis;
     const previousSession = replaySessionRef.current;
@@ -891,6 +905,8 @@ export default function App() {
       if (!played) {
         return;
       }
+      // radiko 的分片 5 秒一个，接上以后从要去的地方前面几秒开始：补上差的这一点。
+      skipToTarget(audio, hlsRef.current, positionMillis);
 
       const resolvedAreaId = session.resolvedAreaId;
       playbackAreaRef.current = resolvedAreaId;

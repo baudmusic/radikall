@@ -165,6 +165,37 @@ export function playbackDateMillis(audio: HTMLAudioElement, hls: Hls | null): nu
   return start.getTime() + audio.currentTime * 1000;
 }
 
+/** 比要去的地方早不到这么多就不管了，听不出来。 */
+const CLOSE_ENOUGH_MS = 300;
+/** 接流以后最多往前补这么多：一个分片 5 秒，再多就是别的原因了。 */
+const MAX_SKIP_MS = 8_000;
+
+/** 目标时刻已经缓冲好了就直接跳过去，返回 true；没有就什么都不做。 */
+export function jumpWithinBuffer(audio: HTMLAudioElement, hls: Hls | null, targetMillis: number): boolean {
+  const position = playbackDateMillis(audio, hls);
+  if (position == null) {
+    return false;
+  }
+  const time = audio.currentTime + (targetMillis - position) / 1000;
+  for (let i = 0; i < audio.buffered.length; i += 1) {
+    // 结尾留一点，免得跳过去就断。
+    if (time >= audio.buffered.start(i) + 0.1 && time <= audio.buffered.end(i) - 1.5) {
+      audio.currentTime = time;
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 刚接上流时，把「分片开头」到「真正要去的地方」差的几秒跳过去。 */
+export function skipToTarget(audio: HTMLAudioElement, hls: Hls | null, targetMillis: number): void {
+  const position = playbackDateMillis(audio, hls);
+  const behind = position == null ? 0 : targetMillis - position;
+  if (behind > CLOSE_ENOUGH_MS && behind < MAX_SKIP_MS) {
+    audio.currentTime += behind / 1000;
+  }
+}
+
 export function playAudioElement(audio: HTMLAudioElement): Promise<void> {
   return audio.play();
 }
