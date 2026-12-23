@@ -32,6 +32,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -63,6 +64,8 @@ class LiveSubtitleTest {
         /** 第几次取媒体列表时地址过期。 */
         private val expiredListCall: Int = -1,
         private val expiredTokens: Set<String> = emptySet(),
+        /** 第几次转写卡住不回应。 */
+        private val stuckAsr: (Int) -> Boolean = { false },
     ) {
         val masterCalls = AtomicInteger()
         val listCalls = AtomicInteger()
@@ -106,7 +109,9 @@ class LiveSubtitleTest {
                     respond(TestAudio.adts(List(SEGMENT_FRAMES) { TestAudio.frames[(index * SEGMENT_FRAMES + it) % TestAudio.frames.size] }))
                 }
                 path.endsWith("/audio/transcriptions") -> {
-                    val random = Random(asrCalls.incrementAndGet())
+                    val call = asrCalls.incrementAndGet()
+                    if (stuckAsr(call)) delay(60_000)
+                    val random = Random(call)
                     fun sentence() = String(CharArray(14) { "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわ".random(random) }) + "。"
                     respond("""{"text":"${sentence()}${sentence()}"}""")
                 }
@@ -180,6 +185,25 @@ class LiveSubtitleTest {
     fun renewsAnExpiredToken() = run(World({ single }, expiredTokens = setOf("token1"))) {
         until("字幕") { it.at(1).cue?.zh != null }
         assertEquals(2, masterCalls.get())
+    }
+
+    /** 转写服务碰到某些声音会卡住 20–30 秒：切成两半重发，后面的不用跟着等。 */
+    @Test
+    fun splitsAPieceTheServiceGetsStuckOn() = run(World({ single }, stuckAsr = { it == 1 })) {
+        until("切开以后") { snapshot -> (1..18).all { snapshot.at(it).cue?.zh != null } }
+        assertTrue((Clock.System.now() - began).inWholeSeconds < 10)
+        val report = engine.report()
+        assertTrue("两半先回来" in report, report)
+    }
+
+    /** 切成两半也有一半卡住：只有那一截没有字幕，8 秒后接着往后走。 */
+    @Test
+    fun givesUpOnTheHalfThatStaysStuck() = run(World({ single }, stuckAsr = { it == 1 || it == 4 })) {
+        val done = until("放弃一截以后") { snapshot -> snapshot.at(18).cue?.zh != null }
+        assertTrue((Clock.System.now() - began).inWholeSeconds < 16)
+        assertTrue((1..18).any { done.at(it).failed } && (1..18).count { done.at(it).cue != null } >= 9, engine.report())
+        assertTrue((1..18).all { done.at(it).failed || done.at(it).cue != null })
+        assertTrue("有一截没等到，不要了" in engine.report())
     }
 
     /** 换节目：两档的句子不混在一批里翻，后一档用自己的节目名，也不带上一档的前文。 */

@@ -18,12 +18,17 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.Clock
@@ -173,17 +178,48 @@ internal class SubtitleEngine(
     }
 
     /** 切出来还没收尾的一段（时间都是毫秒）。 */
-    private class Work(val plan: PlannedChunk, val music: Boolean, val sendStart: Double, val sendEnd: Double, val speechStart: Double, val speechEnd: Double, val origin: Double) {
+    private class Work(val plan: PlannedChunk, val music: Boolean, val sendStart: Double, val sendEnd: Double, speechStart: Double, speechEnd: Double, val origin: Double) {
+        var speechStart = speechStart
+            private set
+        var speechEnd = speechEnd
+            private set
         val ownStart = origin + plan.ownStart * 1000
         val ownEnd = origin + plan.ownEnd * 1000
 
         /** 开头被剪过就没有和上一段重叠的那截了，不用去重。 */
-        val overlapsPrevious = plan.forcedStart && sendStart == origin + plan.start * 1000
+        var overlapsPrevious = plan.forcedStart && sendStart == origin + plan.start * 1000
+            private set
         var text = ""
         var rejected = false
         var failure: ApiError? = null
 
-        fun span(kind: ChunkKind) = ChunkSpan(ownStart.toLong(), ownEnd.toLong(), speechStart.toLong(), speechEnd.toLong(), kind)
+        /** 切成两半重发、只回来一半时，没回来的那一截。 */
+        private var lost: Pair<Double, Double>? = null
+
+        /** 切成两半重发的结果，没回来的是 null。只回来一半时，句子只分到回来的那一截里；都没回来就当服务不收。 */
+        fun keep(head: String?, tail: String?, middle: Double) {
+            text = head.orEmpty() + tail.orEmpty()
+            when {
+                head == null && tail == null -> rejected = true
+                head == null -> {
+                    lost = ownStart to middle
+                    speechStart = middle
+                    overlapsPrevious = false
+                }
+                tail == null -> {
+                    lost = middle to ownEnd
+                    speechEnd = middle
+                }
+            }
+        }
+
+        fun spans(kind: ChunkKind): List<ChunkSpan> {
+            fun span(from: Double, to: Double, of: ChunkKind) =
+                ChunkSpan(from.toLong(), to.toLong(), max(from, speechStart).toLong(), min(to, speechEnd).toLong(), of)
+            val (from, to) = lost ?: return listOf(span(ownStart, ownEnd, kind))
+            val kept = if (from == ownStart) span(to, ownEnd, kind) else span(ownStart, from, kind)
+            return listOf(kept, span(from, to, ChunkKind.Failed))
+        }
     }
 
     /** 一档节目和它的术语表。回听只有一个；直播换档就换。[songsAt] 是上次取 ON AIR 曲的时间。 */
@@ -432,7 +468,7 @@ internal class SubtitleEngine(
         val run = runFor(position)
         diag.live = behind to (run.end - position).toLong()
         if (newest - run.end > LIVE_MIN_AUDIO_MS) {
-            if (run.end < position && status !is EngineStatus.Failed) setStatus(EngineStatus.Working)
+            if (run.end <= position && status !is EngineStatus.Failed) setStatus(EngineStatus.Working)
             processWindow(run)
             return
         }
@@ -570,14 +606,9 @@ internal class SubtitleEngine(
 
     private suspend fun transcribe(works: List<Work>, range: RangeAudio) {
         mapLimit(works, ASR_CONCURRENCY) { work ->
-            val m4a = muxM4a(range.config, range.frames.filter { it.t >= work.sendStart - 1 && it.t < work.sendEnd })
-            val seconds = (work.sendEnd - work.sendStart) / 1000
             try {
-                val result = api.transcribe(options.asr, m4a)
-                work.text = result.text
+                listen(work, range)
                 rejectedInRow = 0
-                diag.asrDone += SubtitleDiagnostics.Asr(result.ms, m4a.size, seconds)
-                usage.recordAsr(options.asr.custom, seconds)
             } catch (error: ApiError) {
                 diag.asrErrors += error.message.orEmpty()
                 val refused = problemOf(error).kind == ProblemKind.Rejected
@@ -588,23 +619,88 @@ internal class SubtitleEngine(
         }
     }
 
+    /**
+     * 转写一段。Qwen3-ASR 碰到某些声音会卡住：一直重复到输出上限才回应，要 20–30 秒，结果还缺一大截
+     * （12-23 安卓真机碰到，电脑上用同一段音频重现）。同一段切成两半再发多半 1 秒多就回来，字也全，
+     * 所以 [SPLIT_AFTER_MS] 还没回应就把两半也发出去，谁先回来用谁。
+     * 马上要听到的（直播，或者回听时离播放位置近）等不起，到 [GIVE_UP_MS] 还没回来的就不要了；离得远就慢慢等。
+     * 自定义的服务快慢说不准，不这样做。
+     */
+    private suspend fun listen(work: Work, range: RangeAudio): Unit = coroutineScope {
+        suspend fun ask(from: Double, to: Double): Result<String> = try {
+            Result.success(request(range, from, to))
+        } catch (error: ApiError) {
+            Result.failure(error)
+        }
+        val whole = async { ask(work.sendStart, work.sendEnd) }
+        val prompt = if (options.asr.custom) whole.await() else withTimeoutOrNull(SPLIT_AFTER_MS) { whole.await() }
+        if (prompt != null) {
+            work.text = prompt.getOrThrow()
+            return@coroutineScope
+        }
+
+        val started = now()
+        val middle = (work.sendStart + work.sendEnd) / 2
+        val halves = listOf(async { ask(work.sendStart, middle) }, async { ask(middle, work.sendEnd) })
+        // 两半都成了才算数；有一半出错就是 null，等整段的。
+        val joined = async { halves.awaitAll().takeIf { parts -> parts.all { it.isSuccess } }?.joinToString("") { it.getOrThrow() } }
+        suspend fun firstAnswer(): Result<String> {
+            val first = select<Result<String>?> {
+                whole.onAwait { it }
+                joined.onAwait { text -> text?.let { Result.success(it) } }
+            }
+            // 两半没成就等整段；整段报错（断网之类）不用再等两半，照常退回去重试。
+            return first ?: whole.await()
+        }
+        val urgent = live != null || work.sendStart - (position() ?: 0) < URGENT_MS
+        val answer = if (!urgent) firstAnswer() else withTimeoutOrNull(GIVE_UP_MS - SPLIT_AFTER_MS) { firstAnswer() }
+        if (answer != null) {
+            work.text = answer.getOrThrow()
+        } else {
+            val (head, tail) = halves.map { half -> if (half.isCompleted) half.await().getOrNull() else null }
+            work.keep(head, tail, middle)
+        }
+        val outcome = when {
+            answer == null -> "有一截没等到，不要了"
+            joined.isCompleted -> "两半先回来"
+            else -> "整段先回来"
+        }
+        diag.event("asr", "${clock(work.sendStart.toLong())} 那段 ${(SPLIT_AFTER_MS / 1000.0).fixed(1)} 秒没有回应，切成两半重发：又过了 ${now() - started} ms，$outcome")
+        coroutineContext.cancelChildren()
+    }
+
+    private suspend fun request(range: RangeAudio, from: Double, to: Double): String {
+        val m4a = muxM4a(range.config, range.frames.filter { it.t >= from - 1 && it.t < to })
+        val seconds = (to - from) / 1000
+        val result = try {
+            api.transcribe(options.asr, m4a)
+        } catch (error: CancellationException) {
+            // 不等了，但服务那边多半照样算钱。
+            usage.recordAsr(options.asr.custom, seconds)
+            throw error
+        }
+        diag.asrDone += SubtitleDiagnostics.Asr(result.ms, m4a.size, seconds)
+        usage.recordAsr(options.asr.custom, seconds)
+        return result.text
+    }
+
     /** 按顺序收尾：非日语丢弃、硬切处去重、分句、估时间。 */
     private fun finish(run: Run, works: List<Work>) {
         val spans = mutableListOf<ChunkSpan>()
         for (work in works) {
             if (work.music || work.rejected) {
-                spans += work.span(if (work.music) ChunkKind.Music else ChunkKind.Failed)
+                spans += work.spans(if (work.music) ChunkKind.Music else ChunkKind.Failed)
                 run.lastText = ""
                 continue
             }
             var text = work.text
             if (isNonJapanese(text)) {
-                spans += work.span(ChunkKind.Music)
+                spans += work.spans(ChunkKind.Music)
                 diag.nonJapanese++
                 run.lastText = ""
                 continue
             }
-            spans += work.span(ChunkKind.Speech)
+            spans += work.spans(ChunkKind.Speech)
             if (work.overlapsPrevious && run.lastText.isNotEmpty()) {
                 val repeated = seamMatchLen(run.lastText.takeLast(80), text)
                 if (repeated > 0) text = text.substring(cutNormalized(text, repeated))
@@ -648,7 +744,7 @@ internal class SubtitleEngine(
             val position = position() ?: 0
             val pending = cues.filter { it.zhState == ZhState.Pending && it.end >= position - 5_000 }
             val first = pending.firstOrNull() ?: return
-            val urgent = first.start - position < 30_000
+            val urgent = first.start - position < URGENT_MS
             if (inflight > 0 && !urgent) return
             val moreComing = windowBusy || status == EngineStatus.Working
             if (!urgent && pending.last().end - first.start < BATCH_MS && moreComing) return
@@ -746,6 +842,15 @@ internal class SubtitleEngine(
         /** 连着这么多段被转写服务拒绝（4xx），就当是设置不对，停下来提示。 */
         const val MAX_REJECTED = 3
         const val POSITION_MARGIN_MS = 10 * 60_000L
+
+        /** 转写一般不到 1 秒。超过这么久还没回应，就当是卡住了，切成两半重发。断网时第三次重试在第 3 秒，要比它晚，免得白切。 */
+        const val SPLIT_AFTER_MS = 3_500L
+
+        /** 离播放位置不到这么远的算急的。 */
+        const val URGENT_MS = 30_000
+
+        /** 急的一段从发出去算起最多等这么久。 */
+        const val GIVE_UP_MS = 8_000L
 
         /** 直播：没处理的音频超过这么多才动手切。停顿在 8–15 秒之间找，要看到 15 秒才知道哪个最好；硬切时后面还要重叠 1.5 秒。 */
         const val LIVE_MIN_AUDIO_MS = 16_500
