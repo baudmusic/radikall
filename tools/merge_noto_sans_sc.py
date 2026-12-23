@@ -5,13 +5,15 @@
 （Windows 上是微软雅黑），同一行里字形和粗细忽大忽小。Noto Sans SC 和 Noto Sans JP 是同一套设计
 （同一个 1000 单位的字身、同样的字重），把缺的字从 SC 里按同样的字重取出来补进去，整行就是一种字。
 
-只补界面文案（Kotlin / TypeScript 源码里出现的字），每个字重只多几百 KB。以后文案里加了新字，
-重新跑一遍就行（已经补过的字会跳过）。韩文（Hangul）Google Fonts 版的 Noto Sans SC 里没有，照旧用系统字体。
+补两部分，每个字重只多几百 KB：
+- 界面文案：Kotlin / TypeScript 源码里出现的字，三个字重都补；
+- 字幕译文：什么字都可能出现，补 GB2312 的 6763 个简体字，只补字幕用到的 Regular 和 Medium。
+以后文案里加了新字，重新跑一遍就行（已经补过的字会跳过）。韩文（Hangul）Google Fonts 版的 Noto Sans SC 里没有，照旧用系统字体。
 
 用法：
     python tools/merge_noto_sans_sc.py <NotoSansSC[wght].ttf 的路径>
 
-字体来源：https://github.com/google/fonts/tree/main/ofl/notosanssc （SIL Open Font License 1.1，见 licenses/OFL-Noto-Sans.txt）。
+字体来源：https://github.com/google/fonts/tree/main/ofl/notosanssc ，Windows 11 自带的 C:/Windows/Fonts/NotoSansSC-VF.ttf 也是它（SIL Open Font License 1.1，见 licenses/OFL-Noto-Sans.txt）。
 需要 fontTools（pip install fonttools）。改的是 shared/src/commonMain/composeResources/font/ 下的三个文件，
 并把结果复制到 webApp/public/fonts/。
 """
@@ -31,6 +33,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMPOSE_FONT_DIR = os.path.join(ROOT, 'shared', 'src', 'commonMain', 'composeResources', 'font')
 WEB_FONT_DIR = os.path.join(ROOT, 'webApp', 'public', 'fonts')
 WEIGHTS = {'regular': 400, 'medium': 500, 'bold': 700}
+SUBTITLE_WEIGHTS = {'regular', 'medium'}
+# 搜索用的简繁、日中对照表，不是界面文案，里面有两千多个冷僻字。
+NOT_UI_TEXT = {'SearchLexiconData.kt', 'lexiconData.ts'}
 SOURCE_GLOBS = [
     ('shared', 'src', '**', '*.kt'),
     ('desktopApp', 'src', '**', '*.kt'),
@@ -46,8 +51,22 @@ def ui_codepoints() -> set[int]:
     codepoints = set()
     for parts in SOURCE_GLOBS:
         for path in glob.glob(os.path.join(ROOT, *parts), recursive=True):
+            if os.path.basename(path) in NOT_UI_TEXT:
+                continue
             with open(path, encoding='utf-8') as handle:
                 codepoints.update(ord(ch) for ch in handle.read() if ord(ch) >= 0x2E80)
+    return codepoints
+
+
+def subtitle_codepoints() -> set[int]:
+    """GB2312 的 6763 个汉字。只收最常用的一级字不够：「嗯」「啥」「咦」这些口语字在二级里。"""
+    codepoints = set()
+    for high in range(0xB0, 0xF8):
+        for low in range(0xA1, 0xFF):
+            try:
+                codepoints.add(ord(bytes([high, low]).decode('gb2312')))
+            except UnicodeDecodeError:
+                pass  # 0xD7FA–0xD7FE 没有字
     return codepoints
 
 
@@ -108,8 +127,9 @@ def main() -> None:
     parser.add_argument('noto_sans_sc', help='NotoSansSC[wght].ttf（Google Fonts 的可变字体）')
     args = parser.parse_args()
 
-    wanted = ui_codepoints()
+    ui = ui_codepoints()
     for name, weight in WEIGHTS.items():
+        wanted = ui | subtitle_codepoints() if name in SUBTITLE_WEIGHTS else ui
         file_name = f'noto_sans_jp_{name}.ttf'
         jp_path = os.path.join(COMPOSE_FONT_DIR, file_name)
         jp = TTFont(jp_path)
