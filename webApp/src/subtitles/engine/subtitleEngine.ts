@@ -23,7 +23,7 @@ import { Diagnostics } from "./diagnostics";
 import { LiveSource } from "./live";
 import type { Onset } from "./onsets";
 import { ApiError, streamChat, transcribe } from "./siliconflow";
-import { HALLUCINATIONS, cleanFillers, cutNormalized, nonJapanese, norm, seamMatchLen, splitSentences } from "./text";
+import { HALLUCINATIONS, cleanFillers, cutNormalized, nonJapanese, norm, seamMatchLen, splitSentences, squashRepeats } from "./text";
 import { TimefreeSource, mapLimit, type AudioSource } from "./timefree";
 import { Glossary, MAX_NEW_TERMS, absorbGlossaryNotes, buildPrompt, parseTranslations } from "./translator";
 import { directRouteBlocked } from "../../audioRoute";
@@ -31,7 +31,7 @@ import { setSubtitleTurn } from "../../translate/turn";
 import { providerLabel, type Provider } from "../providers";
 import { recordAsr, recordChat } from "../usage";
 import { GIVE_UP_MS, SPLIT_AFTER_MS, listen, type Heard } from "./listen";
-import { scriptCoverage, scriptLines, segmentScript, tightenChunk, type ScriptLine } from "./transcript";
+import { cleanScript, scriptCoverage, scriptLines, segmentScript, type CleanScript, type ScriptLine } from "./transcript";
 import { YamnetClient, scoreRange, trimMusicEdges, type ChunkMusicScore, type YamnetWindow } from "./yamnet";
 
 import { LEAD_MAX_MS, LEAD_MIN_MS, leadFor, ListenTracker } from "./lead";
@@ -50,6 +50,8 @@ const ASR_CONCURRENCY = 3;
 const SCRIPT_MIN_COVERAGE = 0.4;
 /** 能转写时，官方逐字稿最多等这么久；等不到这一窗先转写，下一窗再看。 */
 const SCRIPT_WAIT_MS = 4_000;
+/** 官方稿卡住的地方在一段说话里超过这么久，这一段改送转写。 */
+const STUCK_WORTH_MS = 1_500;
 /** 离播放位置不到这么远的算急的。 */
 const URGENT_MS = 30_000;
 /** 两段音乐隔得这么近就当是同一首。 */
@@ -220,6 +222,8 @@ export class SubtitleEngine {
   private script: TranscriptChunk[] | null | undefined = undefined;
   /** 逐字稿重新断好的一行行。 */
   private scriptText: ScriptLine[] = [];
+  /** 官方逐字稿卡住、没写下来的几段时间：有转写的 key 时，说话的部分送转写补上。 */
+  private scriptStuck: CleanScript["stuck"] = [];
   private scriptLoading: Promise<void> = Promise.resolve();
 
   private readonly source: AudioSource;
@@ -309,9 +313,11 @@ export class SubtitleEngine {
     try {
       const { stationId, startAt } = this.options.program;
       const chunks = await fetchTranscript(stationId, startAt, this.abort.signal);
-      this.script = chunks?.map(tightenChunk).filter((chunk) => chunk.text !== "") ?? null;
+      const clean = chunks == null ? null : cleanScript(chunks);
+      this.script = clean?.chunks ?? null;
+      this.scriptStuck = clean?.stuck ?? [];
       this.scriptText = segmentScript(this.script ?? []);
-      this.diag.event("script", this.script == null ? "没有官方逐字稿，全部送转写" : `官方逐字稿 ${this.script.length} 小段，${Math.round(performance.now() - t0)} ms`);
+      this.diag.event("script", this.script == null ? "没有官方逐字稿，全部送转写" : `官方逐字稿 ${this.script.length} 小段${this.scriptStuck.length > 0 ? `，卡住 ${this.scriptStuck.length} 处` : ""}，${Math.round(performance.now() - t0)} ms`);
     } catch (error) {
       this.script = null;
       if (!this.stopped) this.diag.event("script", `取官方逐字稿失败：${(error as Error).message}`);
@@ -820,7 +826,8 @@ export class SubtitleEngine {
       if (script != null) {
         for (const view of views) {
           if (view.state !== "queued") continue;
-          view.scripted = this.options.asr == null || scriptCoverage(script, view.speechStart, view.speechEnd) >= SCRIPT_MIN_COVERAGE;
+          const missed = this.scriptStuck.some((range) => Math.min(range.end, view.speechEnd) - Math.max(range.start, view.speechStart) > STUCK_WORTH_MS);
+          view.scripted = this.options.asr == null || (!missed && scriptCoverage(script, view.speechStart, view.speechEnd) >= SCRIPT_MIN_COVERAGE);
         }
       }
 
@@ -853,7 +860,7 @@ export class SubtitleEngine {
             urgent: () => live != null || view.sendStart - (this.position() ?? 0) < URGENT_MS,
             signal,
           });
-          view.rawText = heard.text;
+          view.rawText = squashRepeats(heard.text);
           view.asrMs = performance.now() - t0;
           this.rejected = 0;
           if (heard.split != null) this.noteSplit(view, heard);

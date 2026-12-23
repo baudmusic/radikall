@@ -4,6 +4,7 @@
  * 官方稿在一段说话里缺了一大块时，这一段照旧送转写。
  */
 import type { TranscriptChunk } from "../../chapters/radikoContent";
+import { REPEATS, squashRepeats } from "./text";
 
 export interface ScriptLine {
   start: number;
@@ -29,6 +30,59 @@ export function tightenChunk(chunk: TranscriptChunk): TranscriptChunk {
   const sec = (chunk.end - chunk.start) / 1000;
   if (sec <= 6 || text.length / sec >= MIN_CHARS_PER_SEC) return { ...chunk, text };
   return { ...chunk, text, start: chunk.end - Math.max(2_500, (text.length / USUAL_CHARS_PER_SEC) * 1000) };
+}
+
+/** 重复到这么长，就是听写模型卡住了：那段时间里说的话它没写下来，不是真喊了这么多遍。 */
+const STUCK_CHARS = 40;
+/** 连着这么多小段一模一样，也是卡住了。 */
+const STUCK_CHUNKS = 4;
+
+export interface CleanScript {
+  chunks: TranscriptChunk[];
+  /** 官方稿卡住、没写下来的几段时间。 */
+  stuck: { start: number; end: number }[];
+}
+
+/**
+ * 官方稿在播放前的整理：去掉编出来的话，把卡住的地方拆开。
+ * 卡住的一小段往往有几十秒、上千个字，前后各有几句真话：前面的从这段开头算，后面的贴着这段结尾，中间空出来。
+ */
+export function cleanScript(chunks: readonly TranscriptChunk[]): CleanScript {
+  const out: TranscriptChunk[] = [];
+  const stuck: CleanScript["stuck"] = [];
+  const keep = (chunk: TranscriptChunk) => {
+    const tight = tightenChunk(chunk);
+    if (tight.text !== "") out.push(tight);
+  };
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i];
+    let last = i;
+    while (last + 1 < chunks.length && chunks[last + 1].text === chunk.text) last++;
+    if (last - i + 1 >= STUCK_CHUNKS) {
+      keep({ ...chunk, text: squashRepeats(chunk.text) });
+      stuck.push({ start: chunk.end, end: chunks[last].end });
+      i = last;
+      continue;
+    }
+    const loops = [...chunk.text.matchAll(REPEATS)].filter((match) => match[0].length >= STUCK_CHARS);
+    if (loops.length === 0) {
+      keep({ ...chunk, text: squashRepeats(chunk.text) });
+      continue;
+    }
+    const first = loops[0];
+    const final = loops[loops.length - 1];
+    const head = squashRepeats(chunk.text.slice(0, first.index) + first[0]).trim();
+    const tail = squashRepeats(chunk.text.slice((final.index ?? 0) + final[0].length)).trim();
+    const length = chunk.end - chunk.start;
+    const need = ((head.length + tail.length) / USUAL_CHARS_PER_SEC) * 1000;
+    const pace = need > length ? length / need : 1;
+    const headEnd = chunk.start + (head.length / USUAL_CHARS_PER_SEC) * 1000 * pace;
+    const tailStart = chunk.end - (tail.length / USUAL_CHARS_PER_SEC) * 1000 * pace;
+    keep({ ...chunk, end: headEnd, text: head });
+    keep({ ...chunk, start: tailStart, text: tail });
+    if (tailStart > headEnd) stuck.push({ start: headEnd, end: tailStart });
+  }
+  return { chunks: out, stuck };
 }
 
 /** [from, to) 里有多大一部分是官方稿写到的（0–1）。 */
@@ -87,11 +141,35 @@ export function segmentScript(chunks: readonly TranscriptChunk[]): ScriptLine[] 
   return lines;
 }
 
+/**
+ * 手机上的浏览器（Android Chrome、Brave）常常没带日文词典，一串平假名不管多长都算一个词，
+ * 「わわわ…」后面的话全被当成一个词，几十秒的话挤在一行里（12-24 用户手机上的花澤香菜）。
+ */
 function wordBoundaries(text: string): Set<number> | null {
   // 工程用的 TypeScript 类型库里还没有 Intl.Segmenter；老浏览器没有时就不看词的边界。
   const Segmenter = (Intl as unknown as { Segmenter?: new (locale: string, options: { granularity: "word" }) => { segment(input: string): Iterable<{ index: number }> } }).Segmenter;
   if (Segmenter == null) return null;
-  return new Set([...new Segmenter("ja", { granularity: "word" }).segment(text)].map((item) => item.index));
+  const segmenter = new Segmenter("ja", { granularity: "word" });
+  withDictionary ??= [...segmenter.segment("そうなんですけど")].length > 1;
+  return withDictionary ? new Set([...segmenter.segment(text)].map((item) => item.index)) : guessBoundaries(text);
+}
+
+let withDictionary: boolean | null = null;
+
+/**
+ * 没有词典时自己找能断的地方：假名后面换成汉字、片假名、英文的位置（「お願い」「ご飯」的お、ご后面不算），标点后面，
+ * 还有句尾、分句的说法后面。不在汉字和后面的假名之间断：那里多半是送假名（「お願｜いします」）。
+ */
+function guessBoundaries(text: string): Set<number> {
+  const found = new Set<number>();
+  for (let at = 1; at < text.length; at++) {
+    const before = text.slice(Math.max(0, at - 8), at);
+    const after = text.slice(at, at + 4);
+    const newWord = /^[\p{Script=Han}\p{Script=Katakana}A-Za-z0-9]/u.test(after) && /\p{Script=Hiragana}$/u.test(before) && !/(?:^|[^\p{Script=Hiragana}]|[はがをにでとも])[おご]$/u.test(before);
+    const said = (SENTENCE_END.test(before) || CLAUSE_END.test(before)) && /(?:です|ます|ました|ません|でした|けど|から|ので|よね|ですね|ますね|だよ|[。、！？!?])$/u.test(before) && !CONTINUES.test(after);
+    if (newWord || said || /[。、！？!?\s]$/u.test(before)) found.add(at);
+  }
+  return found;
 }
 
 function breakLines(text: string, times: readonly number[], joints: ReadonlyMap<number, number>): ScriptLine[] {
@@ -117,14 +195,19 @@ function breakLines(text: string, times: readonly number[], joints: ReadonlyMap<
     if (rest <= LINE.ideal && !long) break;
     let best = -1;
     let bestScore = -Infinity;
-    for (let at = from + LINE.min; at <= Math.min(from + LINE.max, text.length - LINE.min); at++) {
-      if (words != null && !words.has(at)) continue;
-      if (times[at] - times[from] > LINE.maxMs && best >= 0) break;
-      const value = score(from, at);
-      if (value > bestScore) {
-        bestScore = value;
-        best = at;
+    // 先只在词的边界上找；一处都没有时哪里都能断，不能让后面的话全挤进这一行。
+    for (const anywhere of [false, true]) {
+      for (let at = from + LINE.min; at <= Math.min(from + LINE.max, text.length - LINE.min); at++) {
+        if (!anywhere && words != null && !words.has(at)) continue;
+        const ms = times[at] - times[from];
+        if (ms > LINE.maxMs && (best >= 0 || (!anywhere && ms > LINE.maxMs * 1.4))) break;
+        const value = score(from, at);
+        if (value > bestScore) {
+          bestScore = value;
+          best = at;
+        }
       }
+      if (best >= 0) break;
     }
     // 剩下的本来就够短，又没有像样的断点：整段留着。
     if (best < 0 || (rest <= LINE.max && !long && bestScore < 0.6)) break;
