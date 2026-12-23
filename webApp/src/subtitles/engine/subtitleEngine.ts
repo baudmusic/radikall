@@ -24,6 +24,7 @@ import { Glossary, MAX_NEW_TERMS, absorbGlossaryNotes, buildPrompt, parseTransla
 import { directRouteBlocked } from "../../audioRoute";
 import { providerLabel, type Provider } from "../providers";
 import { recordAsr, recordChat } from "../usage";
+import { GIVE_UP_MS, SPLIT_AFTER_MS, listen, type Heard } from "./listen";
 import { YamnetClient, scoreRange, trimMusicEdges, type ChunkMusicScore, type YamnetWindow } from "./yamnet";
 
 import { LEAD_MAX_MS, LEAD_MIN_MS, leadFor, ListenTracker } from "./lead";
@@ -38,6 +39,8 @@ const WINDOW_MS = 60_000;
 const LEAD_WHILE_MODEL_LOADING_MS = 45_000;
 const BATCH_MS = 40_000;
 const ASR_CONCURRENCY = 3;
+/** 离播放位置不到这么远的算急的。 */
+const URGENT_MS = 30_000;
 
 /**
  * 直播：没处理的音频超过这么多才动手切。停顿在 8–15 秒之间找，要看到 15 秒才知道哪个最好；硬切时后面还要重叠 1.5 秒。
@@ -542,7 +545,7 @@ export class SubtitleEngine {
       const run = this.runFor(position);
       this.diag.live = { behindMs: behind, aheadMs: run.end - position };
       if (newest - run.end > LIVE_MIN_AUDIO_MS) {
-        if (this.status.phase !== "model" && run.end < position) this.setStatus({ phase: "working" });
+        if (this.status.phase !== "model" && run.end <= position) this.setStatus({ phase: "working" });
         await this.processWindow(run);
         return;
       }
@@ -666,17 +669,37 @@ export class SubtitleEngine {
       // 说话段并发送转写。
       const asr = this.options.asr;
       const failures = new Map<ChunkView, unknown>();
+      /** 切成两半重发以后，有一半没等到的段。 */
+      const cuts = new Map<ChunkView, Heard>();
       await mapLimit(views.filter((v) => v.state === "queued"), ASR_CONCURRENCY, async (view) => {
         view.state = "asr";
-        const frames = range.frames.filter((f) => f.t >= view.sendStart - 1 && f.t < view.sendEnd);
-        const m4a = muxM4a(range.config, frames);
+        const ask = async (from: number, to: number, stop: AbortSignal): Promise<string> => {
+          const m4a = muxM4a(range.config, range.frames.filter((f) => f.t >= from - 1 && f.t < to));
+          const audioSec = (to - from) / 1000;
+          try {
+            const result = await transcribe(asr, m4a, stop);
+            this.diag.asr.push({ ms: result.ms, bytes: m4a.length, audioSec });
+            recordAsr(asr.custom, audioSec);
+            return result.text;
+          } catch (error) {
+            // 不等了，但服务那边多半照样算钱。
+            if (stop.aborted) recordAsr(asr.custom, audioSec);
+            throw error;
+          }
+        };
+        const t0 = performance.now();
         try {
-          const result = await transcribe(asr, m4a, signal);
-          view.rawText = result.text;
-          view.asrMs = result.ms;
+          const heard = await listen(ask, view.sendStart, view.sendEnd, {
+            split: !asr.custom,
+            urgent: () => live != null || view.sendStart - (this.position() ?? 0) < URGENT_MS,
+            signal,
+          });
+          view.rawText = heard.text;
+          view.asrMs = performance.now() - t0;
           this.rejected = 0;
-          this.diag.asr.push({ ms: result.ms, bytes: m4a.length, audioSec: (view.sendEnd - view.sendStart) / 1000 });
-          recordAsr(asr.custom, (view.sendEnd - view.sendStart) / 1000);
+          if (heard.split != null) this.noteSplit(view, heard);
+          if (heard.lost === "all") view.state = "error";
+          else if (heard.lost != null) cuts.set(view, heard);
         } catch (error) {
           if (signal.aborted) throw error;
           view.state = "error";
@@ -706,6 +729,8 @@ export class SubtitleEngine {
           run.lastText = "";
           continue;
         }
+        const cut = cuts.get(view);
+        if (cut != null) this.cutLost(view, cut);
         let text = view.rawText ?? "";
         if (nonJapanese(text).flag) {
           view.state = "music";
@@ -760,6 +785,27 @@ export class SubtitleEngine {
     } finally {
       this.windowBusy = false;
     }
+  }
+
+  private noteSplit(view: ChunkView, heard: Heard): void {
+    const at = new Date(view.sendStart).toLocaleTimeString("ja-JP", { timeZone: "Asia/Tokyo" });
+    const outcome = heard.split === "halves" ? "两半先回来" : heard.split === "whole" ? "整段先回来" : `等满 ${GIVE_UP_MS / 1000} 秒，有一截没等到，不要了`;
+    this.diag.event("asr", `${at} 那段 ${SPLIT_AFTER_MS / 1000} 秒没有回应，切成两半重发：共用了 ${Math.round(view.asrMs ?? 0)} ms，${outcome}`);
+  }
+
+  /** 切成两半以后只回来一半：没等到的那一截单独记成没转成，这一段缩到回来的那一半，句子才不会分到没有字的地方。 */
+  private cutLost(view: ChunkView, { lost, middle }: Heard): void {
+    const gone: ChunkView = { ...view, id: this.nextChunkId++, state: "error", rawText: undefined, forcedStart: false };
+    if (lost === "head") {
+      gone.end = gone.ownEnd = gone.sendEnd = gone.speechEnd = middle;
+      view.start = view.ownStart = view.sendStart = view.speechStart = middle;
+      view.forcedStart = false;
+    } else {
+      gone.start = gone.ownStart = gone.sendStart = gone.speechStart = middle;
+      view.end = view.ownEnd = view.sendEnd = view.speechEnd = middle;
+    }
+    this.chunks.push(gone);
+    this.chunks.sort((a, b) => a.start - b.start);
   }
 
   /** 一段的句子按字数比例分到这段说话的时间范围里（Qwen3-ASR 没有时间戳；两头剪过的段只分到剩下的那一截）。 */
