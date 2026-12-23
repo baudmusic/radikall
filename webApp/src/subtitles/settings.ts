@@ -11,12 +11,15 @@ export interface CustomEndpoint {
   model: string;
 }
 
+export type SubtitleTextSize = "small" | "medium" | "large";
+
 export interface SubtitleSettings {
   enabled: boolean;
   /** 硅基流动国内站的 key（默认的转写和翻译都用它）。 */
   apiKey: string;
   /** 显示日文原文（关掉只显示中文）。 */
   showJapanese: boolean;
+  textSize: SubtitleTextSize;
   /** 高级：自定义转写（填了就不用硅基流动的 Qwen3-ASR）。 */
   customAsr: CustomEndpoint;
   /** 高级：自定义翻译（填了就不用硅基流动的 DeepSeek）。 */
@@ -25,7 +28,7 @@ export interface SubtitleSettings {
 
 const STORAGE_KEY = "radikall.subtitles.v1";
 const EMPTY_ENDPOINT: CustomEndpoint = { baseUrl: "", apiKey: "", model: "" };
-const DEFAULTS: SubtitleSettings = { enabled: false, apiKey: "", showJapanese: true, customAsr: EMPTY_ENDPOINT, customMt: EMPTY_ENDPOINT };
+const DEFAULTS: SubtitleSettings = { enabled: false, apiKey: "", showJapanese: true, textSize: "medium", customAsr: EMPTY_ENDPOINT, customMt: EMPTY_ENDPOINT };
 
 function loadEndpoint(value: unknown): CustomEndpoint {
   const v = (value ?? {}) as Partial<CustomEndpoint>;
@@ -42,6 +45,7 @@ function load(): SubtitleSettings {
       enabled: parsed.enabled === true,
       apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : "",
       showJapanese: parsed.showJapanese !== false,
+      textSize: parsed.textSize === "small" || parsed.textSize === "large" ? parsed.textSize : "medium",
       customAsr: loadEndpoint(parsed.customAsr),
       customMt: loadEndpoint(parsed.customMt),
     };

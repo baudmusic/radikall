@@ -1,0 +1,190 @@
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { SongArt } from "../nowPlaying/RecentSongStrip";
+import type { LanguageCode, OnAirSong } from "../types";
+import { subtitleCopy, type SubtitleCopy } from "./copy";
+import type { Cue, EngineStatus, MusicSpan, ProblemKind, SubtitleEngine } from "./engine/subtitleEngine";
+import { LyricFlow } from "./LyricFlow";
+import { MusicScore } from "./score/MusicScore";
+import { useSubtitleSettings } from "./settings";
+import { useScreenWake } from "./useScreenWake";
+import type { SubtitleEngineState } from "./useSubtitleEngine";
+
+/** 播放页上的字幕要用的东西，几种大小（播放页里、手机整页、桌面大字幕）都一样。 */
+export interface SubtitleSource {
+  language: LanguageCode;
+  state: SubtitleEngineState;
+  getPosition: () => number | null;
+  /** 正在播放：这时字幕在屏幕上就保持常亮，动画也走。 */
+  isPlaying: boolean;
+  /** 正在接流：这时没出声不算暂停。 */
+  isLoading: boolean;
+  live: boolean;
+  /** 这段音乐是哪首歌（播出日志里的），不知道时为 null。 */
+  songFor: (span: MusicSpan, position: number) => { song: OnAirSong; startAt: number } | null;
+  /** 跳到某一刻听；直播时为 null。 */
+  onSeek: ((atMillis: number) => void) | null;
+  onClose: () => void;
+  onOpenSettings: () => void;
+}
+
+/** inline：播放页里的一小块；page：手机整页；wide：桌面右栏；column：窗口矮时桌面中间那一栏。 */
+export type BoardSize = "inline" | "page" | "wide" | "column";
+
+const noopSubscribe = () => () => undefined;
+/** 歌快到时提前这么久换场，空心方块先从右边走来。 */
+const MUSIC_AHEAD_MS = 1_800;
+/** 一句说完这么久还没有下一句，就不再当它是「现在这一句」。 */
+const STALE_MS = 15_000;
+/** 换场的淡出要这么久，这段时间动画先留着。 */
+const LEAVE_MS = 700;
+
+/** 引擎有变化时重新渲染。 */
+export function useEngineVersion(engine: SubtitleEngine | null): number {
+  const subscribe = useMemo(() => (engine == null ? noopSubscribe : engine.subscribe.bind(engine)), [engine]);
+  return useSyncExternalStore(subscribe, () => engine?.version ?? 0);
+}
+
+/** 大字显示什么：有译文用译文；没有翻译服务、或者翻译出了问题时用日文顶上，不留空白。 */
+function mainTextOf(engine: SubtitleEngine | null): (cue: Cue, current: boolean) => { text: string; japanese: boolean } {
+  const down = engine != null && (!engine.translating || engine.translateProblem != null);
+  return (cue, current) => {
+    if (cue.zh != null) return { text: cue.zh, japanese: false };
+    return down || cue.zhState === "error" || cue.zhState === "off" ? { text: cue.ja, japanese: true } : { text: current ? "…" : "\u00a0", japanese: false };
+  };
+}
+
+const clock = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+
+/** 字幕本身：说话时像歌词一样往上走，放歌时换成五音谱和歌名，还没好时是标志的五个方块。 */
+export function SubtitleBoard({ source, size }: { source: SubtitleSource; size: BoardSize }) {
+  const { language, state, getPosition, isPlaying, live, songFor, onSeek } = source;
+  const copy = subtitleCopy(language);
+  const settings = useSubtitleSettings();
+  const { engine } = state;
+  useScreenWake(engine != null && isPlaying, (text) => engine?.note("screen", text));
+  const version = useEngineVersion(engine);
+  const [position, setPosition] = useState<number | null>(() => getPosition());
+  useEffect(() => {
+    setPosition(getPosition());
+    const timer = window.setInterval(() => setPosition(getPosition()), 200);
+    return () => window.clearInterval(timer);
+  }, [getPosition]);
+
+  const cues = engine?.cues ?? [];
+  let index = -1;
+  if (position != null) {
+    for (let i = 0; i < cues.length && cues[i].start <= position; i++) index = i;
+    if (index >= 0 && position - cues[index].end > STALE_MS) index = -1;
+  }
+  const lookup = engine == null || position == null ? null : engine.lookup(position);
+  const span = engine == null || position == null || lookup?.cue != null ? null : engine.musicAt(position, MUSIC_AHEAD_MS);
+  const problem = subtitleProblem(copy, state, engine);
+  // 停着没播：字幕要播起来才准备，不要一直转着说「马上就来」。
+  const idle = !isPlaying && !source.isLoading;
+  const mode = span != null ? "music" : index >= 0 || (lookup?.covered && cues.length > 0) ? "talk" : "wait";
+
+  // 歌停了以后动画多留一会儿，等它淡出。
+  const [lastSpan, setLastSpan] = useState<{ span: MusicSpan; found: ReturnType<SubtitleSource["songFor"]> } | null>(null);
+  const found = span == null || position == null ? null : songFor(span, position);
+  const songKey = found == null ? "" : `${found.startAt}|${found.song.title}`;
+  useEffect(() => {
+    if (span != null) {
+      setLastSpan({ span, found });
+      return;
+    }
+    const timer = window.setTimeout(() => setLastSpan(null), LEAVE_MS);
+    return () => window.clearTimeout(timer);
+    // span 每次取到的是同一段的新对象，按开头和歌名比较。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [span?.start, songKey, span == null]);
+
+  // 还没轮到第一句（刚打开、前面是停顿）时，先把下一句放在位置上、淡着。
+  const upcoming = index >= 0 ? index : position == null ? -1 : cues.findIndex((cue) => cue.start > position) - 1;
+  const song = lastSpan?.found ?? null;
+  return (
+    <div className="subtitle-board" data-size={size} data-mode={mode} data-text={settings.textSize}>
+      <div className="subtitle-talk" aria-live="polite" aria-hidden={mode !== "talk"}>
+        {engine != null && cues.length > 0 ? (
+          <LyricFlow
+            copy={copy}
+            cues={cues}
+            currentIndex={upcoming}
+            version={version}
+            mainText={mainTextOf(engine)}
+            showJapanese={settings.showJapanese}
+            scrollable={size !== "inline"}
+            offset={size === "inline" ? 0.16 : size === "wide" ? 0.34 : 0.28}
+            clockOf={size === "wide" ? (cue) => clock.format(cue.start) : undefined}
+            onSeek={onSeek == null ? null : (cue) => onSeek(cue.start)}
+          />
+        ) : null}
+      </div>
+      {lastSpan != null && engine != null ? (
+        <div className="subtitle-music">
+          <MusicScore engine={engine} getPosition={getPosition} isPlaying={isPlaying} mode={live ? "live" : "replay"} rows={size === "inline" || size === "column" ? 5 : 10} />
+          {song != null ? (
+            <div key={song.song.title} className="subtitle-song appear">
+              <SongArt song={song.song} className="subtitle-song-art" />
+              <div className="subtitle-song-copy">
+                <div className="clip1 subtitle-song-title">{song.song.title}</div>
+                <div className="clip1 subtitle-song-artist">{song.song.artist}</div>
+              </div>
+              {onSeek != null ? (
+                <button type="button" className="subtitle-pill" onClick={() => onSeek(song.startAt)}>{copy.fromStart}</button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      {mode === "wait" ? (
+        <div className="subtitle-wait appear">
+          {idle || (problem != null && !problem.retrying) ? null : <LogoLoader label={copy.preparing} />}
+          <p>{problem?.text ?? (idle ? copy.idle : waitText(copy, engine?.status ?? null))}</p>
+        </div>
+      ) : null}
+      {mode !== "wait" && problem != null ? (
+        <div className="subtitle-note appear">
+          <span>{problem.text}</span>
+          {engine != null && engine.translateProblem != null ? (
+            <button type="button" className="subtitle-link" onClick={() => engine.retryTranslation()}>{copy.retry}</button>
+          ) : null}
+        </div>
+      ) : null}
+      {engine != null && !engine.translating && problem == null && mode === "talk" ? (
+        <button type="button" className="subtitle-link subtitle-addkey" onClick={source.onOpenSettings}>{copy.addKey} ›</button>
+      ) : null}
+    </div>
+  );
+}
+
+/** 标志的五个方块（长、短、短、长、长）依次点亮。 */
+function LogoLoader({ label }: { label: string }) {
+  return (
+    <div className="logo-loader" role="img" aria-label={label}>
+      <i /><i /><i /><i /><i />
+    </div>
+  );
+}
+
+function waitText(copy: SubtitleCopy, status: EngineStatus | null): string {
+  if (status?.phase === "model") return copy.status.model(Math.round((status.progress ?? 0) * 100));
+  return copy.preparing;
+}
+
+/** 要告诉用户的问题；正常时为 null（正常时什么状态都不写）。retrying：会自己再试。 */
+function subtitleProblem(copy: SubtitleCopy, state: SubtitleEngineState, engine: SubtitleEngine | null): { text: string; retrying: boolean } | null {
+  if (state.loadError != null) return { text: state.loadError, retrying: false };
+  if (engine == null) return null;
+  const { status, translateProblem } = engine;
+  if (status.phase === "error") {
+    const kind = status.error ?? "other";
+    return { text: describeProblem(copy, kind, status.detail), retrying: kind === "network" || kind === "limit" || kind === "other" };
+  }
+  if (translateProblem != null) return { text: copy.translateProblem(describeProblem(copy, translateProblem.kind, translateProblem.detail)), retrying: false };
+  return null;
+}
+
+/** 服务拒绝时把它的原话也带上（多半写着是模型名不对还是别的），其他几种一句话就说清了。 */
+export function describeProblem(copy: SubtitleCopy, kind: ProblemKind, detail?: string): string {
+  return kind === "rejected" && detail ? `${copy.errors.rejected}（${detail.replace(/^\w*Error: /, "")}）` : copy.errors[kind];
+}

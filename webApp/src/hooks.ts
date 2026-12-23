@@ -40,6 +40,20 @@ function useElementSize<T extends Element>(dimension: "width" | "height"): [numb
   return [size, setElement];
 }
 
+/** 开关一层界面：关的时候先留 durationMs 把退场动画放完再拿掉。 */
+export function usePresence(open: boolean, durationMs: number): { mounted: boolean; closing: boolean } {
+  const [mounted, setMounted] = useState(open);
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setMounted(false), durationMs);
+    return () => window.clearTimeout(timer);
+  }, [open, durationMs]);
+  return { mounted: open || mounted, closing: !open };
+}
+
 /** CSS 媒体查询当前是否成立，随窗口变化更新（播放页、节目表按 980px 切换手机 / 桌面布局）。 */
 export function useMediaQuery(query: string): boolean {
   const [matches, setMatches] = useState(() => typeof window !== "undefined" && window.matchMedia(query).matches);

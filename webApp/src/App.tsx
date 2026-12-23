@@ -42,7 +42,7 @@ import { StationSection } from "./StationSection";
 import { subtitleCopy, subtitleDisclaimer } from "./subtitles/copy";
 import { updateSubtitleSettings, useSubtitleSettings } from "./subtitles/settings";
 import { LIVE_DELAY_SEC, withLiveDelay } from "./subtitles/liveDelay";
-import { LiveSubtitlePrompt, SubtitlePanel } from "./subtitles/SubtitlePanel";
+import { LiveSubtitlePrompt } from "./subtitles/SubtitlePanel";
 import { customReady, resolveProviders } from "./subtitles/providers";
 import { SubtitleAdvanced, SubtitleKeyField, SubtitleModels, SubtitleSpending, SubtitleTestField, useYamnetCached } from "./subtitles/SubtitleSettings";
 import { useSubtitleEngine } from "./subtitles/useSubtitleEngine";
@@ -381,6 +381,13 @@ export default function App() {
     getPlayerSession: () => replaySessionRef.current,
   });
   const yamnetCached = useYamnetCached(overlay === "settings");
+  /** 手机上把字幕放大成一整页。 */
+  const [subtitlePage, setSubtitlePage] = useState(false);
+  const subtitlePageOpen = subtitlePage && overlay === "now-playing" && subtitleSettings.enabled && (playback.replay != null || liveSubtitlesOn);
+  useEffect(() => {
+    // 收起了播放页、关了字幕、回到直播：下次打开时从播放页开始，不直接停在整页字幕上。
+    if (subtitlePage && !subtitlePageOpen) setSubtitlePage(false);
+  }, [subtitlePage, subtitlePageOpen]);
 
   useEffect(() => {
     currentAreaRef.current = selectedAreaId;
@@ -606,6 +613,12 @@ export default function App() {
 
   function showSettings(): void {
     startTransition(() => openOverlay("settings"));
+  }
+
+  /** 从播放页的「填好 key，看中文字幕」过来：打开设置，滚到字幕那一节。 */
+  function openSubtitleSettings(): void {
+    showSettings();
+    window.setTimeout(() => document.getElementById("settings-subtitles")?.scrollIntoView({ block: "start" }), 420);
   }
 
   function showNowPlaying(): void {
@@ -1212,6 +1225,20 @@ export default function App() {
   // 节目详情开着时也压一条历史记录：手机的返回键先关详情，不离开当前分区。用界面关掉时把这条退掉（那次 popstate 不处理）。
   const detailHistoryRef = useRef(false);
   const skipPopRef = useRef(false);
+  // 整页字幕也一样：返回键先回到播放页。
+  const subtitleHistoryRef = useRef(false);
+  useEffect(() => {
+    if (subtitlePageOpen && !subtitleHistoryRef.current) {
+      subtitleHistoryRef.current = true;
+      window.history.pushState({ radikallSubtitles: true }, "");
+    } else if (!subtitlePageOpen && subtitleHistoryRef.current) {
+      subtitleHistoryRef.current = false;
+      if ((window.history.state as { radikallSubtitles?: boolean } | null)?.radikallSubtitles) {
+        skipPopRef.current = true;
+        window.history.back();
+      }
+    }
+  }, [subtitlePageOpen]);
   const detailOpen = detailTarget != null;
   useEffect(() => {
     if (detailOpen && !detailHistoryRef.current) {
@@ -1240,6 +1267,11 @@ export default function App() {
     const handlePop = () => {
       if (skipPopRef.current) {
         skipPopRef.current = false;
+        return;
+      }
+      if (subtitleHistoryRef.current) {
+        subtitleHistoryRef.current = false;
+        setSubtitlePage(false);
         return;
       }
       if (detailHistoryRef.current) {
@@ -1956,9 +1988,6 @@ export default function App() {
                       label={scopy.switchTitle}
                       checked={subtitleSettings.enabled}
                       onChange={(checked) => {
-                        if (checked && !subtitlesReady) {
-                          return;
-                        }
                         updateSubtitleSettings({ enabled: checked });
                       }}
                     />
@@ -2084,19 +2113,27 @@ export default function App() {
                 }
               }}
               favorites={playerFavorites}
-              subtitlePanel={detailIsCurrent && playback.replay != null && subtitleSettings.enabled ? (
-                <SubtitlePanel language={language} state={subtitleState} getPosition={getPlaybackPosition} isPlaying={playback.isPlaying} />
-              ) : detailIsCurrent && liveSubtitlesOn ? (
-                <SubtitlePanel
-                  language={language}
-                  state={subtitleState}
-                  getPosition={getLivePosition}
-                  isPlaying={playback.isPlaying}
-                  onClose={() => switchLiveSubtitles(false)}
-                />
-              ) : detailIsCurrent && liveSubtitlesAllowed ? (
+              subtitles={detailIsCurrent && subtitleSettings.enabled && (playback.replay != null || liveSubtitlesOn)
+                ? {
+                    source: {
+                      language,
+                      state: subtitleState,
+                      getPosition: playback.replay != null ? getPlaybackPosition : getLivePosition,
+                      isPlaying: playback.isPlaying,
+                      isLoading: playback.isLoading,
+                      live: playback.replay == null,
+                      // 直播时只关这一次的直播字幕，回听时关掉设置里的开关。
+                      onClose: () => (playback.replay != null ? updateSubtitleSettings({ enabled: false }) : switchLiveSubtitles(false)),
+                      onOpenSettings: openSubtitleSettings,
+                    },
+                    pageOpen: subtitlePageOpen,
+                    setPageOpen: setSubtitlePage,
+                  }
+                : null}
+              subtitlePrompt={detailIsCurrent && liveSubtitlesAllowed && !liveSubtitlesOn ? (
                 <LiveSubtitlePrompt language={language} onOpen={() => switchLiveSubtitles(true)} />
               ) : null}
+              chapterTranslator={subtitleSettings.enabled ? subtitleProviders.mt : null}
               tourDemo={tour.active?.id === "scrub"}
               onTourDone={tour.done}
             />

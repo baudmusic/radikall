@@ -9,6 +9,8 @@ export interface ProgressScrubberProps {
   available: number;
   /** 歌曲开始的位置（0–1），画成进度条上方的小刻度。 */
   ticks: readonly number[];
+  /** 章节的分界（0–1）：进度条在这些地方断开 2px，一段就是一章。 */
+  breaks?: readonly number[];
   leftLabel: string;
   rightLabel: string;
   label: string;
@@ -32,6 +34,7 @@ export function ProgressScrubber({
   position,
   available,
   ticks,
+  breaks,
   leftLabel,
   rightLabel,
   label,
@@ -122,9 +125,11 @@ export function ProgressScrubber({
         onPointerCancel={() => setDragFraction(null)}
         onKeyDown={handleKeyDown}
       >
-        <div className="scrubber-track" />
-        <div className="scrubber-avail" style={{ width: percent(available) }} />
-        <div className="scrubber-fill" style={{ width: percent(shown) }} />
+        <div className="scrubber-bar" style={breakMask(breaks)}>
+          <div className="scrubber-track" />
+          <div className="scrubber-avail" style={{ width: percent(available) }} />
+          <div className="scrubber-fill" style={{ width: percent(shown) }} />
+        </div>
         {ticks.map((tick, index) => (
           <div key={`${tick}-${index}`} className="scrubber-tick" style={{ left: percent(tick) }} />
         ))}
@@ -159,6 +164,19 @@ export function ProgressScrubber({
       </div>
     </div>
   );
+}
+
+/** 在每个分界处挖掉 2px：底、已播出、已播放三层一起断开。 */
+function breakMask(breaks: readonly number[] | undefined): CSSProperties | undefined {
+  if (breaks == null || breaks.length === 0) {
+    return undefined;
+  }
+  const stops = breaks.flatMap((at) => {
+    const p = percent(at);
+    return [`#000 calc(${p} - 1px)`, `#0000 calc(${p} - 1px)`, `#0000 calc(${p} + 1px)`, `#000 calc(${p} + 1px)`];
+  });
+  const mask = `linear-gradient(90deg, ${stops.join(", ")})`;
+  return { maskImage: mask, WebkitMaskImage: mask };
 }
 
 function percent(fraction: number): string {

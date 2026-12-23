@@ -3,7 +3,9 @@
  *
  * 一轮循环处理播放位置往后的一个窗口（第一窗 24 s，之后 60 s）：
  *   拉分片 → ADTS 换成 m4a → decodeAudioData（16 kHz）→ 找停顿切 8–15 s 的段 → YAMNet 判断唱歌 / 纯音乐（跳过）
- *   → 其余的段并发送 Qwen3-ASR → 按顺序：非日语丢弃、硬切处去重、分句、按字数估时间 → 进翻译队列（约 40 s 一批）。
+ *   → 说话的段：回听先用 radiko 官方的逐字稿（transcript.ts，时间准、不花钱），稿子里没有的才并发送 Qwen3-ASR → 按顺序：非日语丢弃、硬切处去重、分句、按字数估时间 → 进翻译队列（约 40 s 一批）。
+ * 唱歌、放音乐的段顺手算出每个音什么时候响（onsets.ts），播放页上的「五音谱」照它画。
+ * 没填 key 时也能开：官方逐字稿显示日文，不翻译。
  * 只提前处理到播放位置往后 5 分钟；暂停、页面隐藏时停下，回来再补。拖动到没处理过的地方，从新位置开一段新的。
  *
  * 直播（v2，spec 第 5 节）用同一条流水线：播放器落后最新的分片 30 秒，这里有新分片就处理（live.ts），攒够一段就切。
@@ -11,12 +13,14 @@
  */
 import { api } from "../../api/client";
 import { parseTokyoCompactTimestamp } from "../../broadcastDay";
+import { fetchTranscript, type TranscriptChunk } from "../../chapters/radikoContent";
 import type { LiveSessionResponse, ProgramEntry, TimefreeSessionResponse } from "../../types";
 import { LIVE_DELAY_SEC } from "../liveDelay";
 import { muxAdts, muxM4a, type AacFrame } from "./aac";
 import { decodeMono16k, findPauses, frameLoudness, planPauseChunks, type DecodeResult } from "./audio";
 import { Diagnostics } from "./diagnostics";
 import { LiveSource } from "./live";
+import { detectOnsets, type Onset } from "./onsets";
 import { ApiError, streamChat, transcribe } from "./siliconflow";
 import { HALLUCINATIONS, cleanFillers, cutNormalized, nonJapanese, norm, seamMatchLen, splitSentences } from "./text";
 import { TimefreeSource, mapLimit, type AudioSource } from "./timefree";
@@ -25,6 +29,7 @@ import { directRouteBlocked } from "../../audioRoute";
 import { providerLabel, type Provider } from "../providers";
 import { recordAsr, recordChat } from "../usage";
 import { GIVE_UP_MS, SPLIT_AFTER_MS, listen, type Heard } from "./listen";
+import { scriptCoverage, scriptLines, segmentScript, tightenChunk, type ScriptLine } from "./transcript";
 import { YamnetClient, scoreRange, trimMusicEdges, type ChunkMusicScore, type YamnetWindow } from "./yamnet";
 
 import { LEAD_MAX_MS, LEAD_MIN_MS, leadFor, ListenTracker } from "./lead";
@@ -39,8 +44,14 @@ const WINDOW_MS = 60_000;
 const LEAD_WHILE_MODEL_LOADING_MS = 45_000;
 const BATCH_MS = 40_000;
 const ASR_CONCURRENCY = 3;
+/** 一段说话里官方逐字稿写到的不到这么多，就当稿子缺了，照旧送转写。 */
+const SCRIPT_MIN_COVERAGE = 0.4;
+/** 能转写时，官方逐字稿最多等这么久；等不到这一窗先转写，下一窗再看。 */
+const SCRIPT_WAIT_MS = 4_000;
 /** 离播放位置不到这么远的算急的。 */
 const URGENT_MS = 30_000;
+/** 两段音乐隔得这么近就当是同一首。 */
+const MUSIC_JOIN_MS = 2_500;
 
 /**
  * 直播：没处理的音频超过这么多才动手切。停顿在 8–15 秒之间找，要看到 15 秒才知道哪个最好；硬切时后面还要重叠 1.5 秒。
@@ -76,9 +87,9 @@ interface Scene {
 }
 
 export interface EngineOptions {
-  /** 转写、翻译各用哪家（默认都是硅基流动国内站；见 ../providers.ts）。 */
-  asr: Provider;
-  mt: Provider;
+  /** 转写、翻译各用哪家（默认都是硅基流动国内站；见 ../providers.ts）。没填 key 时是 null：只有官方逐字稿的日文。 */
+  asr: Provider | null;
+  mt: Provider | null;
   /** 回听的那一档；直播时是打开字幕那一刻的节目，换档以后按 live.getProgram。 */
   program: ProgramEntry;
   /** 有这一项就是直播。 */
@@ -100,7 +111,8 @@ export interface Cue {
   /** 显示用：清理口头语、按术语表更正过。 */
   ja: string;
   zh: string | null;
-  zhState: "pending" | "streaming" | "done" | "error";
+  /** off：没有翻译服务，只显示日文。 */
+  zhState: "pending" | "streaming" | "done" | "error" | "off";
   /** 翻译请求失败过几次（服务拒绝 2 次就不再试，只显示日文；断网、限流不算在内，一直试到播过去）。 */
   zhTries: number;
   chunkId: number;
@@ -120,6 +132,8 @@ export interface ChunkView {
   forcedStart: boolean;
   state: "queued" | "asr" | "speech" | "music" | "empty" | "error";
   reason?: "yamnet" | "non-japanese";
+  /** 用的是官方逐字稿，没有送转写。 */
+  scripted?: boolean;
   music: ChunkMusicScore | null;
   rawText?: string;
   dupText?: string;
@@ -139,8 +153,8 @@ export interface EngineStatus {
   detail?: string;
 }
 
-/** key 无效 / 余额不足 / 限流 / 服务拒绝（模型名填错之类，重试也没用）/ 网络 / 其他。 */
-export type ProblemKind = "key" | "balance" | "limit" | "rejected" | "network" | "other";
+/** 没填 key 又没有官方逐字稿 / key 无效 / 余额不足 / 限流 / 服务拒绝（模型名填错之类，重试也没用）/ 网络 / 其他。 */
+export type ProblemKind = "nokey" | "key" | "balance" | "limit" | "rejected" | "network" | "other";
 
 function problemKind(error: unknown): ProblemKind {
   if (!(error instanceof ApiError)) return "other";
@@ -166,6 +180,12 @@ interface Run {
   lastText: string;
 }
 
+/** 一段连着的音乐。 */
+export interface MusicSpan {
+  start: number;
+  end: number;
+}
+
 export interface CueLookup {
   cue: Cue | null;
   previous: Cue | null;
@@ -185,6 +205,15 @@ export class SubtitleEngine {
   cues: Cue[] = [];
   chunks: ChunkView[] = [];
   version = 0;
+  /** 音乐段里的音，按时间排好；onsetVersion 变了说明有新的。 */
+  onsets: Onset[] = [];
+  onsetVersion = 0;
+  private spans: MusicSpan[] = [];
+  /** 官方逐字稿：undefined 还没取到，null 没有。 */
+  private script: TranscriptChunk[] | null | undefined = undefined;
+  /** 逐字稿重新断好的一行行。 */
+  private scriptText: ScriptLine[] = [];
+  private scriptLoading: Promise<void> = Promise.resolve();
 
   private readonly source: AudioSource;
   /** 直播时和 source 是同一个。 */
@@ -234,8 +263,8 @@ export class SubtitleEngine {
   };
 
   constructor(private readonly options: EngineOptions) {
-    this.diag.customAsr = options.asr.custom;
-    this.diag.customMt = options.mt.custom;
+    this.diag.customAsr = options.asr?.custom ?? false;
+    this.diag.customMt = options.mt?.custom ?? false;
     this.live = options.live == null ? null : new LiveSource(options.program.stationId, options.preferredAreaId, this.diag, options.live.getSession);
     this.source = this.live ?? new TimefreeSource(options.program, options.preferredAreaId, this.diag, options.getPlayerSession);
     // 回听的一档从头管到尾；直播的按节目表的起止，没有节目表时也先用着。
@@ -253,8 +282,28 @@ export class SubtitleEngine {
     this.diag.event("start", `${this.options.program.stationId} ${this.live != null ? "直播 " : ""}${this.options.program.startAt}「${this.options.program.title}」`);
     // 直播要等新的流出声再下载模型（见 loop）：第一次有 4 MB，网慢时会和播放器抢，声音就断得更久。
     if (this.live == null) this.loadModel();
+    this.scriptLoading = this.loadScript();
     void this.seedGlossaryWithSongs(this.scenes[0]);
     void this.loop();
+  }
+
+  private async loadScript(): Promise<void> {
+    if (this.live != null) {
+      this.script = null;
+      return;
+    }
+    const t0 = performance.now();
+    try {
+      const { stationId, startAt } = this.options.program;
+      const chunks = await fetchTranscript(stationId, startAt, this.abort.signal);
+      this.script = chunks?.map(tightenChunk).filter((chunk) => chunk.text !== "") ?? null;
+      this.scriptText = segmentScript(this.script ?? []);
+      this.diag.event("script", this.script == null ? "没有官方逐字稿，全部送转写" : `官方逐字稿 ${this.script.length} 小段，${Math.round(performance.now() - t0)} ms`);
+    } catch (error) {
+      this.script = null;
+      if (!this.stopped) this.diag.event("script", `取官方逐字稿失败：${(error as Error).message}`);
+    }
+    this.wake();
   }
 
   private loadModel(): void {
@@ -286,6 +335,19 @@ export class SubtitleEngine {
     document.removeEventListener("visibilitychange", this.onVisibility);
     if (this.memoryTimer != null) window.clearInterval(this.memoryTimer);
     this.wake();
+  }
+
+  /** 翻译出了问题时，用户点了「重试」：不等间隔，马上再试；被拒绝过的也重来。 */
+  retryTranslation(): void {
+    const position = this.position() ?? 0;
+    for (const cue of this.cues) {
+      if (cue.zhState === "error" && cue.zh == null && cue.end >= position - 5_000) {
+        cue.zhState = "pending";
+        cue.zhTries = 0;
+      }
+    }
+    this.mtRetryAt = 0;
+    this.pumpTranslation();
   }
 
   setPlaying(playing: boolean): void {
@@ -327,12 +389,23 @@ export class SubtitleEngine {
     return { cue: current, previous, music: chunk?.state === "music" || inTrimmedMusic ? chunk : null, covered, failed: chunk?.state === "error" };
   }
 
+  /** 播放位置所在（或者 aheadMs 以内就要开始）的那段音乐。 */
+  musicAt(position: number, aheadMs = 0): MusicSpan | null {
+    return this.spans.find((span) => position + aheadMs >= span.start && position < span.end) ?? null;
+  }
+
+  /** 有没有在翻译（没填 key 时只有日文）。 */
+  get translating(): boolean {
+    return this.options.mt != null;
+  }
+
   report(): string {
     return this.diag.report({
       // 播放器起播时直连不通会记下来（audioRoute.ts）；字幕自己拉分片时换路另有 route 事件。
       audioRoute: directRouteBlocked() ? "经 Worker（起播时直连不通）" : "直连 radiko",
-      asr: providerLabel(this.options.asr),
-      mt: providerLabel(this.options.mt),
+      script: this.script == null ? "没有官方逐字稿" : `官方逐字稿 ${this.script.length} 小段`,
+      asr: this.options.asr == null ? "没有" : providerLabel(this.options.asr),
+      mt: this.options.mt == null ? "没有（只显示日文）" : providerLabel(this.options.mt),
       program: this.scenes.map(({ program }) => `${program.stationId} ${this.live != null ? "直播 " : ""}${program.startAt}–${program.endAt}「${program.title}」`).join(" → "),
       glossary: this.glossary.entries.map((e) => `${e.ja}${e.reading ? `(${e.reading})` : ""}[${e.note}]`).join("、"),
       // 只被提过一次、还没收进术语表的新名字（再出现一次才收）。
@@ -444,6 +517,16 @@ export class SubtitleEngine {
   }
 
   private async loop(): Promise<void> {
+    // 没填 key 时字幕全靠官方逐字稿，等它有了结果再开始。
+    if (this.options.asr == null) {
+      await this.scriptLoading;
+      if (this.stopped) return;
+      if (this.script == null) {
+        this.halted = true;
+        this.setStatus({ phase: "error", error: "nokey" });
+        return;
+      }
+    }
     while (!this.stopped && !this.halted) {
       if (!this.playing || document.visibilityState === "hidden") {
         this.listening.pause();
@@ -561,6 +644,33 @@ export class SubtitleEngine {
     this.cues = this.cues.filter((cue) => cue.end >= oldest);
     this.chunks = this.chunks.filter((chunk) => chunk.end >= oldest);
     this.runs = this.runs.filter((run) => run.end >= oldest);
+    this.spans = this.spans.filter((span) => span.end >= oldest);
+    this.onsets = this.onsets.filter((onset) => onset.at >= oldest);
+  }
+
+  /** 记下一段音乐，并算出里面的音。pcm 从 origin 开始。 */
+  private async addMusic(ranges: readonly MusicSpan[], pcm: Float32Array, origin: number): Promise<void> {
+    // 先并成一整段一整段再算：一首歌里各段的强弱才是同一把尺子。
+    const joined: MusicSpan[] = [];
+    for (const range of [...ranges].filter((item) => item.end > item.start).sort((a, b) => a.start - b.start)) {
+      const last = joined[joined.length - 1];
+      if (last != null && range.start - last.end < MUSIC_JOIN_MS) last.end = Math.max(last.end, range.end);
+      else joined.push({ ...range });
+    }
+    for (const range of joined) {
+      const spans: MusicSpan[] = [];
+      for (const span of [...this.spans, { ...range }].sort((a, b) => a.start - b.start)) {
+        const last = spans[spans.length - 1];
+        if (last != null && span.start - last.end < MUSIC_JOIN_MS) last.end = Math.max(last.end, span.end);
+        else spans.push({ ...span });
+      }
+      this.spans = spans;
+      this.notify();
+      const found = await detectOnsets(pcm, (range.start - origin) / 1000, (range.end - origin) / 1000, origin);
+      if (this.stopped) return;
+      this.onsets = [...this.onsets.filter((onset) => onset.at < range.start || onset.at >= range.end), ...found].sort((a, b) => a.at - b.at);
+      this.onsetVersion++;
+    }
   }
 
   private async decode(frames: readonly AacFrame[], config: Parameters<typeof muxM4a>[0]): Promise<DecodeResult> {
@@ -665,13 +775,29 @@ export class SubtitleEngine {
       this.chunks.push(...views);
       this.chunks.sort((a, b) => a.start - b.start);
       this.notify();
+      // 歌的段，加上被两头剪掉的那几截。不等它算完，字幕照常往下走。
+      const music = views.flatMap((view) => view.state === "music"
+        ? [{ start: view.ownStart, end: view.ownEnd }]
+        : [{ start: view.ownStart, end: view.speechStart }, { start: view.speechEnd, end: view.ownEnd }].filter((range) => range.end - range.start > 1_500));
+      if (music.length > 0) void this.addMusic(music, decoded.pcm, origin);
+
+      // 官方逐字稿写到的段不送转写。
+      if (this.script === undefined && this.options.asr != null) await Promise.race([this.scriptLoading, sleep(SCRIPT_WAIT_MS)]);
+      const script = this.script ?? null;
+      if (script != null) {
+        for (const view of views) {
+          if (view.state !== "queued") continue;
+          view.scripted = this.options.asr == null || scriptCoverage(script, view.speechStart, view.speechEnd) >= SCRIPT_MIN_COVERAGE;
+        }
+      }
 
       // 说话段并发送转写。
       const asr = this.options.asr;
       const failures = new Map<ChunkView, unknown>();
       /** 切成两半重发以后，有一半没等到的段。 */
       const cuts = new Map<ChunkView, Heard>();
-      await mapLimit(views.filter((v) => v.state === "queued"), ASR_CONCURRENCY, async (view) => {
+      await mapLimit(asr == null ? [] : views.filter((v) => v.state === "queued" && !v.scripted), ASR_CONCURRENCY, async (view) => {
+        if (asr == null) return;
         view.state = "asr";
         const ask = async (from: number, to: number, stop: AbortSignal): Promise<string> => {
           const m4a = muxM4a(range.config, range.frames.filter((f) => f.t >= from - 1 && f.t < to));
@@ -731,12 +857,27 @@ export class SubtitleEngine {
         }
         const cut = cuts.get(view);
         if (cut != null) this.cutLost(view, cut);
-        let text = view.rawText ?? "";
+        const lines = view.scripted && script != null ? scriptLines(this.scriptText, view.speechStart, view.speechEnd) : null;
+        let text = lines != null ? lines.map((line) => line.text).join("") : view.rawText ?? "";
         if (nonJapanese(text).flag) {
           view.state = "music";
           view.reason = "non-japanese";
           this.diag.music.nonJapanese++;
           run.lastText = "";
+          void this.addMusic([{ start: view.ownStart, end: view.ownEnd }], decoded.pcm, origin);
+          continue;
+        }
+        if (lines != null) {
+          run.lastText = "";
+          const kept = lines.filter((line) => !HALLUCINATIONS.test(line.text));
+          view.state = kept.length > 0 ? "speech" : "empty";
+          this.diag.script.views++;
+          this.diag.script.sec += (view.speechEnd - view.speechStart) / 1000;
+          if (kept.length > 0) {
+            this.diag.music.speech++;
+            if (view.music == null) this.diag.music.unscreened++;
+            this.pushCues(view, kept);
+          }
           continue;
         }
         // 开头被剪过就没有和上一段重叠的那截了，不用去重。
@@ -814,15 +955,21 @@ export class SubtitleEngine {
     const total = weights.reduce((a, b) => a + b, 0);
     const span = view.speechEnd - view.speechStart;
     let t = view.speechStart;
+    this.pushCues(view, sentences.map((text, i) => {
+      const start = t;
+      t = i === sentences.length - 1 ? view.speechEnd : t + (span * weights[i]) / total;
+      return { start, end: t, text };
+    }));
+  }
+
+  /** 时间已经定好的几句，加进字幕。 */
+  private pushCues(view: ChunkView, lines: readonly { start: number; end: number; text: string }[]): void {
     const added: Cue[] = [];
-    sentences.forEach((sentence, i) => {
-      const end = i === sentences.length - 1 ? view.speechEnd : t + (span * weights[i]) / total;
-      const ja = this.sceneAt(t).glossary.applyCorrections(cleanFillers(sentence));
-      if (ja !== "") {
-        added.push({ id: this.nextCueId++, start: t, end, jaRaw: sentence, ja, zh: null, zhState: "pending", zhTries: 0, chunkId: view.id });
-      }
-      t = end;
-    });
+    for (const { start, end, text } of lines) {
+      const ja = this.sceneAt(start).glossary.applyCorrections(cleanFillers(text));
+      if (ja === "") continue;
+      added.push({ id: this.nextCueId++, start, end, jaRaw: text, ja, zh: null, zhState: this.options.mt == null ? "off" : "pending", zhTries: 0, chunkId: view.id });
+    }
     if (added.length === 0) return;
     this.cues.push(...added);
     this.cues.sort((a, b) => a.start - b.start);
@@ -851,7 +998,7 @@ export class SubtitleEngine {
    * 播放位置附近又出现没翻的句子（刚拖动过、或者刚开字幕），另开一个请求先翻它们，不排队。
    */
   private pumpTranslation(): void {
-    if (performance.now() < this.mtRetryAt) return;
+    if (this.options.mt == null || performance.now() < this.mtRetryAt) return;
     while (!this.stopped && this.inflight < 2) {
       const position = this.position() ?? 0;
       const pending = this.cues.filter((c) => c.zhState === "pending" && c.end >= position - 5_000);
@@ -878,8 +1025,9 @@ export class SubtitleEngine {
   }
 
   private async translateBatch(batch: Cue[]): Promise<void> {
-    for (const cue of batch) cue.zhState = "streaming";
     const { stationName, mt } = this.options;
+    if (mt == null) return;
+    for (const cue of batch) cue.zhState = "streaming";
     const { program, glossary } = this.sceneAt(batch[0].start);
     const prompt = buildPrompt(stationName, program, glossary, this.contextBefore(batch[0].start), batch.map((c) => ({ ja: c.jaRaw })));
     const sourceChars = batch.reduce((n, c) => n + c.jaRaw.length, 0);

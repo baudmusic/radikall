@@ -1,70 +1,190 @@
 /**
- * 播放页上的字幕（回听、打开了字幕时才有；直播时要在播放页上另外打开，见 LiveSubtitlePrompt）。日文小字在上、中文大字在下，前一句淡一点留在上面；
- * 跳过的音乐段显示「♪」，还没转写到的地方显示「正在转写」。位置每 200 ms 读一次播放器的 PROGRAM-DATE-TIME。
+ * 播放页上的字幕（canvas 第八轮）：
+ * - SubtitlePanel：播放页里的一块。标题行写这一段在聊什么，右边放大和 ⋯。
+ * - SubtitlePage：手机上放大以后占满一页，舞台收成一条（由播放页传进来）。
+ * - SubtitleWide：桌面右栏切到「字幕」。
+ * - LiveSubtitlePrompt：直播时要自己打开。
  */
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LanguageCode } from "../types";
 import { subtitleCopy } from "./copy";
-import type { CueLookup, EngineStatus, ProblemKind, SubtitleEngine } from "./engine/subtitleEngine";
-import { subtitlesReady } from "./providers";
-import { updateSubtitleSettings, useSubtitleSettings } from "./settings";
-import { useScreenWake } from "./useScreenWake";
-import type { SubtitleEngineState } from "./useSubtitleEngine";
+import { updateSubtitleSettings, useSubtitleSettings, type SubtitleTextSize } from "./settings";
+import { SubtitleBoard, useEngineVersion, type SubtitleSource } from "./SubtitleBoard";
 
-const noopSubscribe = () => () => undefined;
-/** 一句结束后、下一句还没到时，最多再留这么久（不闪）。 */
-const HOLD_MS = 1500;
+/** 这一段是谁、在聊什么（来自章节）；没有章节时标题行只写「字幕」。 */
+export interface SubtitleTopic {
+  who: string;
+  title: string;
+  imageUrl: string | null;
+}
 
-export function SubtitlePanel({
-  language,
-  state,
-  getPosition,
-  isPlaying,
-  onClose,
-}: {
-  language: LanguageCode;
-  state: SubtitleEngineState;
-  getPosition: () => number | null;
-  /** 正在播放：这时字幕面板在屏幕上就保持常亮。 */
-  isPlaying: boolean;
-  /** 「关闭字幕」。默认是关掉设置里的开关；直播时只关这一次的直播字幕。 */
-  onClose?: () => void;
-}) {
-  const copy = subtitleCopy(language);
+const TEXT_SIZES: readonly SubtitleTextSize[] = ["small", "medium", "large"];
+
+export function SubtitlePanel({ source, topic, onExpand }: { source: SubtitleSource; topic: SubtitleTopic | null; onExpand: () => void }) {
+  const copy = subtitleCopy(source.language);
+  return (
+    <section className="subtitle-panel" aria-label={copy.panelTitle}>
+      <header className="subtitle-head">
+        <TopicLine topic={topic} fallback={copy.panelTitle} />
+        <button type="button" className="subtitle-icon" aria-label={copy.expand} title={copy.expand} onClick={onExpand}>
+          <ExpandIcon />
+        </button>
+        <SubtitleMenu source={source} />
+      </header>
+      <SubtitleBoard source={source} size="inline" />
+    </section>
+  );
+}
+
+function TopicLine({ topic, fallback }: { topic: SubtitleTopic | null; fallback: string }) {
+  if (topic == null) return <h2 className="subtitle-topic"><strong>{fallback}</strong></h2>;
+  return (
+    <h2 key={topic.title} className="subtitle-topic clip1 appear">
+      <strong>{topic.who}</strong>
+      <span>{topic.title}</span>
+    </h2>
+  );
+}
+
+export function SubtitlePage({ source, topic, stage }: { source: SubtitleSource; topic: SubtitleTopic | null; stage: ReactNode }) {
+  const copy = subtitleCopy(source.language);
   const settings = useSubtitleSettings();
-  const { engine } = state;
-  useScreenWake(engine != null && isPlaying, (text) => engine?.note("screen", text));
-  const subscribe = useMemo(() => (engine == null ? noopSubscribe : engine.subscribe.bind(engine)), [engine]);
-  const version = useSyncExternalStore(subscribe, () => engine?.version ?? 0);
-  const [position, setPosition] = useState<number | null>(() => getPosition());
+  return (
+    // 这一页自己滚，不要触发播放页的「下拉收起」。
+    <div className="subtitle-page" data-no-sheet-drag="" role="dialog" aria-label={copy.panelTitle}>
+      {stage}
+      {topic != null ? (
+        <div key={topic.title} className="subtitle-page-topic appear">
+          {topic.imageUrl != null ? <span className="log-face"><img src={topic.imageUrl} alt="" referrerPolicy="no-referrer" /></span> : null}
+          <div>
+            <strong className="clip1">{topic.who}</strong>
+            <span className="clip1">{topic.title}</span>
+          </div>
+        </div>
+      ) : null}
+      <SubtitleBoard source={source} size="page" />
+      <footer className="subtitle-page-foot">
+        <button type="button" className="subtitle-pill" aria-pressed={settings.showJapanese} onClick={() => updateSubtitleSettings({ showJapanese: !settings.showJapanese })}>
+          {copy.japaneseText}
+        </button>
+        <TextSizePill language={source.language} />
+        <span />
+        <SubtitleMenu source={source} up brief />
+      </footer>
+    </div>
+  );
+}
+
+/** 桌面右栏：放在「时间轴 / 字幕」切换的下面，右上角是选项。 */
+export function SubtitleWide({ source, head, foot, compact }: {
+  source: SubtitleSource;
+  head: ReactNode;
+  foot: ReactNode;
+  /** 窗口矮、栏又窄时：字小一点，选项收进 ⋯。 */
+  compact: boolean;
+}) {
+  const copy = subtitleCopy(source.language);
+  const settings = useSubtitleSettings();
+  return (
+    <section className="log subtitle-wide" aria-label={copy.panelTitle}>
+      <div className="log-head">
+        {head}
+        <div className="subtitle-wide-options">
+          {compact ? null : (
+            <>
+              <button type="button" className="subtitle-pill" aria-pressed={settings.showJapanese} onClick={() => updateSubtitleSettings({ showJapanese: !settings.showJapanese })}>
+                {copy.japaneseText}
+              </button>
+              <TextSizePill language={source.language} />
+            </>
+          )}
+          <SubtitleMenu source={source} brief={!compact} />
+        </div>
+      </div>
+      <SubtitleBoard source={source} size={compact ? "column" : "wide"} />
+      {foot}
+    </section>
+  );
+}
+
+function nextSize(size: SubtitleTextSize): SubtitleTextSize {
+  return TEXT_SIZES[(TEXT_SIZES.indexOf(size) + 1) % TEXT_SIZES.length];
+}
+
+function TextSizePill({ language }: { language: LanguageCode }) {
+  const copy = subtitleCopy(language);
+  const { textSize } = useSubtitleSettings();
+  return (
+    <button type="button" className="subtitle-pill" onClick={() => updateSubtitleSettings({ textSize: nextSize(textSize) })}>
+      {copy.textSize} {copy.textSizes[textSize]}
+    </button>
+  );
+}
+
+/** ⋯：日文原文、字号、诊断、关闭字幕。平时用不到的都收在这里；旁边已经有前两个按钮时（brief）不再重复。 */
+function SubtitleMenu({ source, up = false, brief = false }: { source: SubtitleSource; up?: boolean; brief?: boolean }) {
+  const copy = subtitleCopy(source.language);
+  const settings = useSubtitleSettings();
+  const [open, setOpen] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !rootRef.current?.contains(event.target)) setOpen(false);
+    };
+    // 菜单开着时 Esc 只关菜单，不收起播放页。
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.stopPropagation();
+      setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+      document.removeEventListener("keydown", escape, true);
+    };
+  }, [open]);
+  return (
+    <div ref={rootRef} className="subtitle-menu">
+      <button type="button" className="subtitle-icon" aria-label={copy.options} title={copy.options} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <MoreIcon />
+      </button>
+      {open ? (
+        <div className={`subtitle-menu-list ${up ? "up" : ""}`}>
+          {brief ? null : (
+            <>
+              <button type="button" aria-pressed={settings.showJapanese} onClick={() => updateSubtitleSettings({ showJapanese: !settings.showJapanese })}>
+                <span>{copy.japaneseText}</span>
+                {settings.showJapanese ? <CheckIcon /> : null}
+              </button>
+              <button type="button" onClick={() => updateSubtitleSettings({ textSize: nextSize(settings.textSize) })}>
+                <span>{copy.textSize}</span>
+                <em>{copy.textSizes[settings.textSize]}</em>
+              </button>
+            </>
+          )}
+          <button type="button" onClick={() => { setOpen(false); setDiagOpen(true); }}>
+            <span>{copy.diagnostics}</span>
+          </button>
+          <button type="button" onClick={() => { setOpen(false); source.onClose(); }}>
+            <span>{copy.close}</span>
+          </button>
+        </div>
+      ) : null}
+      {diagOpen ? <SubtitleDiagnostics source={source} onClose={() => setDiagOpen(false)} /> : null}
+    </div>
+  );
+}
+
+/** 诊断：出问题时看、复制给开发者。 */
+function SubtitleDiagnostics({ source, onClose }: { source: SubtitleSource; onClose: () => void }) {
+  const copy = subtitleCopy(source.language);
+  const { engine } = source.state;
+  useEngineVersion(engine);
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [reportText, setReportText] = useState<string | null>(null);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setPosition(getPosition()), 200);
-    return () => window.clearInterval(timer);
-  }, [getPosition]);
-
-  const lookup: CueLookup | null = useMemo(
-    () => (engine == null || position == null ? null : engine.lookup(position)),
-    // version 变了说明有新字幕或新译文。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [engine, position, version],
-  );
-
-  let cue = lookup?.cue ?? null;
-  let previous = lookup?.previous ?? null;
-  if (cue == null && previous != null && position != null && position - previous.end < HOLD_MS && lookup?.music == null) {
-    cue = previous;
-    previous = null;
-  }
-
-  const statusText = !subtitlesReady(settings) ? copy.needKey : describeStatus(copy, state, engine?.status ?? null);
-  const errorPhase = engine?.status.phase === "error";
-  // 转写正常、只是翻译出了问题：状态那一行改说这个，字幕先显示日文。
-  const translateProblem = errorPhase ? null : engine?.translateProblem ?? null;
-
   async function copyReport() {
     if (engine == null) return;
     const text = engine.report();
@@ -76,68 +196,25 @@ export function SubtitlePanel({
       setCopyState("failed");
     }
   }
-
   return (
-    <section className="subtitle-panel" aria-label={copy.panelTitle}>
-      <header className="subtitle-head">
-        <h2 className="section-title">
-          {copy.panelTitle}
-          <span className="subtitle-beta">{copy.beta}</span>
-        </h2>
-        <span className={`subtitle-status ${errorPhase || translateProblem != null ? "error" : ""}`}>
-          {translateProblem != null ? copy.translateProblem(describeProblem(copy, translateProblem.kind, translateProblem.detail)) : statusText}
-        </span>
-        <div className="subtitle-actions">
-          <button type="button" className="subtitle-link" aria-expanded={diagOpen} onClick={() => setDiagOpen((open) => !open)}>
-            {copy.diagnostics}
-          </button>
-          <button type="button" className="subtitle-link" onClick={onClose ?? (() => updateSubtitleSettings({ enabled: false }))}>
-            {copy.close}
-          </button>
-        </div>
+    <div className="subtitle-diag" role="dialog" aria-label={copy.diagnostics}>
+      <header>
+        <strong>{copy.diagnostics}</strong>
+        <button type="button" className="subtitle-link" onClick={onClose}>{copy.closeDiagnostics}</button>
       </header>
-
-      <div className="subtitle-stage" aria-live="polite">
-        {previous != null && previous.id !== cue?.id ? (
-          <p key={`p${previous.id}`} className="subtitle-previous">{previous.zh ?? previous.ja}</p>
-        ) : null}
-        {cue != null ? (
-          <div key={cue.id} className="subtitle-current appear">
-            {settings.showJapanese ? <p className="subtitle-ja" lang="ja">{cue.ja}</p> : null}
-            <p className="subtitle-zh" lang="zh-CN">{cue.zh ?? (cue.zhState === "error" ? "" : "…")}</p>
-          </div>
-        ) : lookup?.music != null ? (
-          <p className="subtitle-music appear">{copy.music}</p>
-        ) : engine != null && lookup != null && !lookup.covered && !errorPhase ? (
-          <p className="subtitle-waiting">{copy.waiting}</p>
-        ) : lookup?.failed ? (
-          <p className="subtitle-waiting">{copy.chunkFailed}</p>
-        ) : null}
-      </div>
-
-      {diagOpen ? (
-        <div className="subtitle-diag">
-          {engine != null ? engine.diag.summary().map((line) => <p key={line}>{line}</p>) : <p>{statusText}</p>}
-          {translateProblem != null ? <p className="subtitle-diag-error">{translateProblem.detail}</p> : null}
-          {engine?.status.detail ? <p className="subtitle-diag-error">{engine.status.detail}</p> : null}
-          <div className="subtitle-diag-actions">
-            <button type="button" className="settings-button" onClick={() => void copyReport()} disabled={engine == null}>
-              {copyState === "copied" ? copy.copied : copy.copyReport}
-            </button>
-            <label className="subtitle-check">
-              <input type="checkbox" checked={settings.showJapanese} onChange={(event) => updateSubtitleSettings({ showJapanese: event.target.checked })} />
-              {copy.showJapanese}
-            </label>
-          </div>
-          {copyState === "failed" && reportText != null ? (
-            <>
-              <p>{copy.copyFailed}</p>
-              <textarea className="subtitle-report" readOnly value={reportText} onFocus={(event) => event.currentTarget.select()} />
-            </>
-          ) : null}
-        </div>
+      {engine != null ? engine.diag.summary().map((line) => <p key={line}>{line}</p>) : <p>{source.state.loadError ?? copy.status.loading}</p>}
+      {engine?.translateProblem != null ? <p className="subtitle-diag-error">{engine.translateProblem.detail}</p> : null}
+      {engine?.status.detail ? <p className="subtitle-diag-error">{engine.status.detail}</p> : null}
+      <button type="button" className="settings-button" onClick={() => void copyReport()} disabled={engine == null}>
+        {copyState === "copied" ? copy.copied : copy.copyReport}
+      </button>
+      {copyState === "failed" && reportText != null ? (
+        <>
+          <p>{copy.copyFailed}</p>
+          <textarea className="subtitle-report" readOnly value={reportText} onFocus={(event) => event.currentTarget.select()} />
+        </>
       ) : null}
-    </section>
+    </div>
   );
 }
 
@@ -149,51 +226,37 @@ export function LiveSubtitlePrompt({ language, onOpen }: { language: LanguageCod
   const copy = subtitleCopy(language);
   return (
     <section className="subtitle-panel subtitle-live-prompt" aria-label={copy.liveTitle}>
-      <div>
-        <h2 className="section-title">
-          {copy.liveTitle}
-          <span className="subtitle-beta">{copy.beta}</span>
-        </h2>
-        <p>{copy.liveNote}</p>
-      </div>
-      <button type="button" className="settings-button" onClick={onOpen}>
-        {copy.liveOpen}
-      </button>
+      <h2>{copy.liveTitle}</h2>
+      <p>{copy.liveNote}</p>
+      <button type="button" className="subtitle-pill strong" onClick={onOpen}>{copy.liveOpen}</button>
     </section>
   );
 }
 
-function describeStatus(copy: ReturnType<typeof subtitleCopy>, state: SubtitleEngineState, status: EngineStatus | null): string {
-  if (state.loadError != null) return state.loadError;
-  if (state.loading || status == null) return copy.status.loading;
-  switch (status.phase) {
-    case "starting":
-      return copy.status.starting;
-    case "model":
-      return copy.status.model(Math.round((status.progress ?? 0) * 100));
-    case "working":
-      return copy.status.working;
-    case "live":
-      return copy.status.live;
-    case "ahead":
-      return copy.status.ahead(formatAhead(status.aheadMs ?? 0));
-    case "paused":
-      return copy.status.paused;
-    case "done":
-      return copy.status.done;
-    case "error":
-      return describeProblem(copy, status.error ?? "other", status.detail);
-    default:
-      return "";
-  }
+const line = { fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" } as const;
+
+function ExpandIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" {...line}>
+      <path d="M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6" />
+    </svg>
+  );
 }
 
-/** 服务拒绝时把它的原话也带上（多半写着是模型名不对还是别的），其他几种一句话就说清了。 */
-function describeProblem(copy: ReturnType<typeof subtitleCopy>, kind: ProblemKind, detail?: string): string {
-  return kind === "rejected" && detail ? `${copy.errors.rejected}（${detail.replace(/^\w*Error: /, "")}）` : copy.errors[kind];
+function MoreIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+      <circle cx="5.5" cy="12" r="1.7" />
+      <circle cx="12" cy="12" r="1.7" />
+      <circle cx="18.5" cy="12" r="1.7" />
+    </svg>
+  );
 }
 
-function formatAhead(ms: number): string {
-  const seconds = Math.round(ms / 1000);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+function CheckIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" {...line} strokeWidth={2}>
+      <path d="M5 12.5l4.5 4.5L19 7.5" />
+    </svg>
+  );
 }

@@ -2162,6 +2162,12 @@ a {
   cursor: grabbing;
 }
 
+/* 底、已播出、已播放三层：有章节时用遮罩在每章的分界处断开 2px。 */
+.scrubber-bar {
+  position: absolute;
+  inset: 0;
+}
+
 .scrubber-track,
 .scrubber-avail,
 .scrubber-fill {
@@ -2567,6 +2573,215 @@ a {
 
 .log-song.active .log-dot {
   background: var(--replay);
+}
+
+/* 节目时间轴（回听、有官方章节时）：谈话的行。圆点和歌一样大，正在听的那段是韓紅花，往下长的线是听到哪里。 */
+.log-part .log-time {
+  padding-top: 13px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.log-part .log-dot {
+  left: calc(var(--rail-x) - 2px);
+  top: 20px;
+  width: 5px;
+  height: 5px;
+  background: var(--ink-2);
+  transition: background-color 240ms var(--ease);
+}
+
+.log-part.active .log-time {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.log-part.active .log-dot {
+  left: calc(var(--rail-x) - 5px);
+  top: 17px;
+  width: 11px;
+  height: 11px;
+  background: var(--accent);
+}
+
+.log-part-progress {
+  position: absolute;
+  left: calc(var(--rail-x) - 0.5px);
+  top: 20px;
+  width: 2px;
+  background: var(--accent);
+  transition: height 1s linear;
+}
+
+.log-part .log-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 11px 0;
+}
+
+.log-part .log-play {
+  margin-top: -3px;
+}
+
+.log-part-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.log-part-open {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+button.log-part-open {
+  cursor: pointer;
+}
+
+.log-part-title {
+  display: block;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-wrap: pretty;
+  transition: color 240ms var(--ease);
+}
+
+button.log-part-open:hover .log-part-title {
+  color: var(--accent);
+}
+
+.log-part.brief .log-part-title {
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--ink-2);
+}
+
+.log-part-summary {
+  display: block;
+  margin-top: 3px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.log-part-meta,
+.log-part-who {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.log-part-meta {
+  margin-top: 5px;
+}
+
+/* 人物照多半是半身或全身，脸在上面三分之一：从那里放大一点，小圆里才看得清是谁。 */
+.log-face {
+  flex: none;
+  display: block;
+  width: 22px;
+  height: 22px;
+  overflow: hidden;
+  border-radius: 50%;
+}
+
+.log-face img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 0;
+  transform: scale(1.9);
+  transform-origin: 50% 24%;
+}
+
+.log-note {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* 只看谈话 / 只看歌：细框里选中的一格是韓紅花细框（和设置页的分段一样）。 */
+.log-filter {
+  flex: none;
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: 17px;
+}
+
+.log-filter button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 13px;
+  cursor: pointer;
+  transition: border-color 240ms var(--ease), color 240ms var(--ease);
+}
+
+.log-filter button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* 桌面右栏的「时间轴 / 字幕」：和顶栏的分区一样，红点标当前。 */
+.log-tabs {
+  display: flex;
+  gap: 30px;
+}
+
+.log-tabs button {
+  position: relative;
+  height: 32px;
+  padding: 0 0 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 17px;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.log-tabs button::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 13px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: scale(0);
+  transition: transform 320ms var(--ease-spring);
+}
+
+.log-tabs button:hover {
+  color: var(--accent);
+}
+
+.log-tabs button[aria-selected="true"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.log-tabs button[aria-selected="true"]::before {
+  transform: none;
 }
 
 .log-count {
@@ -3310,6 +3525,23 @@ a {
   .log.columns .log-count,
   .log.columns .log-program-play {
     margin-top: 0;
+  }
+
+  .log.columns .log-part .log-body {
+    align-items: start;
+    padding: 9px 0;
+  }
+
+  .log.columns .log-part-who,
+  .log.columns .log-part-length {
+    padding-top: 1px;
+    font-size: 13px;
+    line-height: 22px;
+    color: var(--ink-2);
+  }
+
+  .log.columns .log-part .log-play {
+    margin-top: -4px;
   }
 }
 
@@ -8040,142 +8272,865 @@ button.schedule-row:hover .schedule-play {
 }
 
 /*
- * 字幕（beta，回听时）：放在舞台卡片下面、简介上面。没有色块，和简介、日志一样用细线分隔。
- * 日文小字在上、中文大字在下；前一句留在上面、淡一点。高度留够两行，换句时不跳。
+ * 字幕（canvas 第八轮）。说话时像歌词一样往上走：现在这一句墨色大字，前后的淡一点；
+ * 放歌时换成五音谱和歌名；还没好时是标志的五个方块依次点亮。没有灰底，和简介、日志一样用细线分隔。
  */
 .subtitle-panel {
-  padding-bottom: 18px;
+  padding-bottom: 14px;
   margin-bottom: 18px;
   border-bottom: 1px solid var(--line);
 }
 
 .subtitle-head {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-}
-
-.subtitle-beta {
-  margin-left: 8px;
-  padding: 1px 7px;
-  border: 1px solid var(--accent);
-  border-radius: 9px;
-  color: var(--accent);
-  font-size: 11px;
-  font-weight: 500;
-  vertical-align: 2px;
-}
-
-/* 直播时的入口：一行说明，右边一个细框按钮。 */
-.subtitle-live-prompt {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  gap: 4px;
+  min-height: 32px;
 }
 
-.subtitle-live-prompt p {
-  margin: 6px 0 0;
-  color: var(--ink-2);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.subtitle-live-prompt .settings-button {
-  flex: none;
-}
-
-.subtitle-status {
+.subtitle-topic {
   flex: 1;
   min-width: 0;
+  margin: 0;
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: 13px;
+  font-weight: 400;
 }
 
-.subtitle-status.error {
+.subtitle-topic strong {
+  margin-right: 8px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.subtitle-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: color 240ms var(--ease), transform 320ms var(--ease);
+}
+
+.subtitle-menu:last-child > .subtitle-icon {
+  margin-right: -8px;
+}
+
+.subtitle-icon:hover,
+.subtitle-icon[aria-expanded="true"] {
   color: var(--accent);
 }
 
-.subtitle-actions {
-  display: flex;
-  gap: 14px;
+.subtitle-icon:active {
+  transform: scale(0.9);
+  transition-duration: 120ms;
 }
 
 .subtitle-link {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--ink-2);
+  color: var(--info);
   font: inherit;
-  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: opacity 240ms var(--ease);
+}
+
+.subtitle-link:hover {
+  opacity: 0.72;
+}
+
+.subtitle-pill {
+  flex: none;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 17px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 240ms var(--ease), color 240ms var(--ease), transform 320ms var(--ease);
+}
+
+.subtitle-pill:hover,
+.subtitle-pill[aria-pressed="true"] {
+  border-color: var(--info);
+  color: var(--info);
+}
+
+.subtitle-pill:active {
+  transform: scale(0.95);
+  transition-duration: 120ms;
+}
+
+.subtitle-pill.strong {
+  height: 40px;
+  padding: 0 20px;
+  border-color: var(--ink);
+  border-radius: 20px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* ⋯ 菜单 */
+.subtitle-menu {
+  position: relative;
+  flex: none;
+}
+
+.subtitle-menu-list {
+  position: absolute;
+  right: -4px;
+  top: 40px;
+  z-index: 12;
+  width: 208px;
+  padding: 4px 0;
+  border-radius: 12px;
+  background: var(--page);
+  box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-soft);
+  transform-origin: 100% 0;
+  animation: subtitle-menu-in 240ms var(--ease);
+}
+
+.subtitle-menu-list.up {
+  top: auto;
+  bottom: 40px;
+  transform-origin: 100% 100%;
+}
+
+@keyframes subtitle-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+.subtitle-menu-list button {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 44px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
   cursor: pointer;
   transition: color 240ms var(--ease);
 }
 
-.subtitle-link:hover,
-.subtitle-link[aria-expanded="true"] {
+.subtitle-menu-list button + button {
+  border-top: 1px solid var(--line);
+}
+
+.subtitle-menu-list button:hover {
+  color: var(--accent);
+}
+
+.subtitle-menu-list span {
+  flex: 1;
+}
+
+.subtitle-menu-list em,
+.subtitle-menu-list svg {
   color: var(--info);
-}
-
-.subtitle-stage {
-  min-height: 104px;
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.subtitle-previous {
-  margin: 0;
-  color: var(--ink-3);
   font-size: 13px;
-  line-height: 1.6;
+  font-style: normal;
+}
+
+/* 字幕本身：三种内容叠在同一块地方换场。 */
+.subtitle-board {
+  --lyric-main: 21px;
+  --lyric-ja: 13px;
+  --lyric-gap: 18px;
+  --lyric-scale: 1;
+  position: relative;
+  height: 212px;
+}
+
+.subtitle-board[data-text="small"] {
+  --lyric-scale: 0.86;
+}
+
+.subtitle-board[data-text="large"] {
+  --lyric-scale: 1.18;
+}
+
+.subtitle-board[data-size="page"] {
+  --lyric-main: 26px;
+  --lyric-ja: 14px;
+  --lyric-gap: 30px;
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+.subtitle-board[data-size="wide"] {
+  --lyric-main: 32px;
+  --lyric-ja: 16px;
+  --lyric-gap: 32px;
+  flex: 1;
+  height: auto;
+  min-height: 280px;
+}
+
+.subtitle-board[data-size="column"] {
+  --lyric-main: 22px;
+  --lyric-ja: 13px;
+  --lyric-gap: 20px;
+  flex: 1;
+  height: auto;
+  min-height: 150px;
+  margin-top: 6px;
+}
+
+.subtitle-talk,
+.subtitle-music {
+  position: absolute;
+  inset: 0;
+}
+
+/* 下面有一行小字（填 key、翻译出了问题）时，给它让出位置。 */
+.subtitle-board:has(> .subtitle-note, > .subtitle-addkey) .subtitle-talk {
+  bottom: 30px;
+}
+
+/* 手机上字幕紧跟着舞台：歌名那一行不用往下滑也看得到。 */
+.player-main:has(> .subtitle-panel:first-child) {
+  padding-top: 10px;
+}
+
+/* 放歌：话先淡出，方块再从右边走进来；歌停了，方块淡掉，话再出来。两边不叠在一起。 */
+.subtitle-talk {
+  transition: opacity 500ms var(--ease) 550ms, transform 620ms var(--ease-slide) 550ms;
+}
+
+.subtitle-board:not([data-mode="talk"]) .subtitle-talk {
+  opacity: 0;
+  transform: translateY(-12px);
+  pointer-events: none;
+  transition-delay: 0ms;
+  transition-duration: 260ms;
+}
+
+.lyric,
+.lyric-box {
+  position: relative;
+  height: 100%;
+}
+
+.lyric-box {
   overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 1;
-  -webkit-box-orient: vertical;
+  overflow-anchor: none;
+  scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(#0000, #000 12%, #000 72%, #0000);
+  mask-image: linear-gradient(#0000, #000 12%, #000 72%, #0000);
 }
 
-.subtitle-current {
-  display: grid;
-  gap: 4px;
+.lyric-box::-webkit-scrollbar {
+  display: none;
 }
 
-.subtitle-ja {
+.lyric[data-scrollable] .lyric-box {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.lyric-pad {
+  height: 60%;
+}
+
+.lyric-line {
+  display: block;
+  position: relative;
+  width: 100%;
   margin: 0;
+  padding: 0 0 var(--lyric-gap);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  opacity: 0.34;
+  transition: opacity 420ms var(--ease);
+}
+
+button.lyric-line {
+  cursor: pointer;
+}
+
+.lyric-ja,
+.lyric-main {
+  display: block;
+  transform: scale(0.9);
+  transform-origin: 0 50%;
+  transition: transform 620ms var(--ease-slide);
+}
+
+.lyric-ja {
+  color: var(--ink-2);
+  font-size: calc(var(--lyric-ja) * var(--lyric-scale));
+  line-height: 1.55;
+}
+
+.lyric-main {
+  margin-top: 2px;
+  font-size: calc(var(--lyric-main) * var(--lyric-scale));
+  font-weight: 600;
+  line-height: 1.42;
+  text-wrap: balance;
+}
+
+/* 播放页里地方小：直播识别出来的一句可能很长，日文最多两行、译文最多三行，放大以后看全部。 */
+.subtitle-board[data-size="inline"] :is(.lyric-ja, .lyric-main) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.subtitle-board[data-size="inline"] .lyric-main {
+  -webkit-line-clamp: 3;
+}
+
+.subtitle-board[data-size="inline"] .lyric-box {
+  -webkit-mask-image: linear-gradient(#0000, #000 10%, #000 88%, #0000);
+  mask-image: linear-gradient(#0000, #000 10%, #000 88%, #0000);
+}
+
+/* 用日文顶上时小一号：日文比译文长。 */
+.lyric-main:lang(ja) {
+  font-size: calc(var(--lyric-main) * var(--lyric-scale) * 0.88);
+}
+
+/* 淡入只动透明度，大小归上面的过渡管。 */
+.lyric-main.appear {
+  animation-name: lyric-fade;
+}
+
+@keyframes lyric-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.lyric-line[data-current] {
+  opacity: 1;
+}
+
+.lyric-line[data-current] :is(.lyric-ja, .lyric-main) {
+  transform: none;
+}
+
+button.lyric-line:hover {
+  opacity: 0.7;
+}
+
+button.lyric-line[data-current]:hover {
+  opacity: 1;
+}
+
+.lyric-resume {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  height: 36px;
+  margin-left: -52px;
+  width: 104px;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: var(--page);
+  color: var(--info);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.subtitle-board[data-size="wide"] .lyric-line {
+  padding-left: 104px;
+}
+
+.lyric-time {
+  position: absolute;
+  left: 14px;
+  top: 3px;
   color: var(--ink-2);
   font-size: 13px;
-  line-height: 1.6;
 }
 
-.subtitle-zh {
-  margin: 0;
-  color: var(--ink);
-  font-size: 19px;
-  font-weight: 500;
-  line-height: 1.5;
+/* 放歌 */
+.subtitle-music {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  animation: lyric-fade 420ms var(--ease) both;
 }
 
-.subtitle-music,
-.subtitle-waiting {
+.subtitle-board:not([data-mode="music"]) .subtitle-music {
+  opacity: 0;
+  transition: opacity 420ms var(--ease);
+}
+
+.music-score {
+  display: block;
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+}
+
+.subtitle-song {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+}
+
+.subtitle-song-art {
+  width: 48px;
+  height: 48px;
+  border-radius: 6px;
+}
+
+.subtitle-song-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.subtitle-song-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.subtitle-song-artist {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* 手机播放页里：方块铺满整个屏幕宽。 */
+.subtitle-board[data-size="inline"] .music-score {
+  width: calc(100% + 40px);
+  margin-inline: -20px;
+}
+
+.subtitle-board[data-size="page"] .subtitle-music {
+  gap: 34px;
+  inset: 34px 0 auto;
+  height: min(520px, 100% - 60px);
+}
+
+.subtitle-board[data-size="page"] .music-score {
+  width: calc(100% + 40px);
+  margin-inline: -20px;
+}
+
+.subtitle-board[data-size="page"] .subtitle-song-art {
+  width: 72px;
+  height: 72px;
+}
+
+.subtitle-board[data-size="page"] .subtitle-song-title {
+  font-size: 22px;
+}
+
+.subtitle-board[data-size="page"] .subtitle-song-artist {
+  font-size: 15px;
+}
+
+.subtitle-board[data-size="column"] .subtitle-music {
+  gap: 14px;
+  max-height: 260px;
+}
+
+.subtitle-board[data-size="wide"] .subtitle-music {
+  gap: 28px;
+  padding: 14px 0 20px;
+  border-radius: 16px;
+}
+
+.subtitle-board[data-size="wide"] .subtitle-song {
+  padding: 0 24px 0 14px;
+}
+
+.subtitle-board[data-size="wide"] .subtitle-song-art {
+  width: 84px;
+  height: 84px;
+}
+
+.subtitle-board[data-size="wide"] .subtitle-song-title {
+  font-size: 28px;
+}
+
+.subtitle-board[data-size="wide"] .subtitle-song-artist {
+  font-size: 16px;
+}
+
+/* 直播的浅色模式：放歌时铺 #F8F6F8；回听和深色模式就用页面本来的底色。 */
+:root:not([data-theme="dark"]) .player-page[data-mode="live"] .subtitle-board:not([data-size="page"]) .music-score {
+  background: #f8f6f8;
+}
+
+:root:not([data-theme="dark"]) .subtitle-layer[data-mode="live"]:has(.subtitle-board[data-mode="music"]) {
+  background: #f8f6f8;
+}
+
+/* 还没好、出了问题 */
+.subtitle-wait {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 16px;
+}
+
+.subtitle-board[data-size="wide"] .subtitle-wait {
+  padding-left: 104px;
+}
+
+.subtitle-wait p {
   margin: 0;
   color: var(--ink-2);
   font-size: 14px;
+  line-height: 1.6;
 }
 
+.subtitle-note,
+.subtitle-addkey {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  z-index: 1;
+  font-size: 13px;
+}
+
+.subtitle-note {
+  right: 0;
+  display: flex;
+  gap: 12px;
+  padding-top: 6px;
+  background: var(--page);
+  color: var(--ink-2);
+}
+
+.subtitle-note span {
+  flex: 1;
+}
+
+/* Radikall 的标志：长、短、短、长、长，依次点亮。 */
+.logo-loader {
+  display: flex;
+  gap: 4px;
+  height: 22px;
+}
+
+.logo-loader i {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px var(--line-hover);
+}
+
+.logo-loader i:nth-child(2),
+.logo-loader i:nth-child(3) {
+  width: 6px;
+}
+
+.logo-loader i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #fe9495;
+  transform-origin: 0 0;
+  animation: logo-loader 3.2s var(--ease-slide) infinite both;
+}
+
+.logo-loader i:nth-child(1)::after {
+  background: #ef6f76;
+}
+
+.logo-loader i:nth-child(2)::after {
+  animation-delay: 0.22s;
+}
+
+.logo-loader i:nth-child(3)::after {
+  animation-delay: 0.44s;
+}
+
+.logo-loader i:nth-child(4)::after {
+  background: #ffafa2;
+  animation-delay: 0.66s;
+}
+
+.logo-loader i:nth-child(5)::after {
+  background: #ffc9ae;
+  animation-delay: 0.88s;
+}
+
+.player-page[data-mode="live"] .logo-loader i::after {
+  background: #4072af;
+}
+
+.player-page[data-mode="live"] .logo-loader i:nth-child(1)::after {
+  background: #2b5488;
+}
+
+.player-page[data-mode="live"] .logo-loader i:nth-child(4)::after {
+  background: #7297c6;
+}
+
+.player-page[data-mode="live"] .logo-loader i:nth-child(5)::after {
+  background: #a3bbdb;
+}
+
+@keyframes logo-loader {
+  0% {
+    transform: scaleX(0);
+  }
+
+  14%,
+  72% {
+    transform: none;
+    opacity: 1;
+  }
+
+  84%,
+  100% {
+    transform: none;
+    opacity: 0;
+  }
+}
+
+/* 直播时的入口：一句话、一行说明、一个细框按钮。 */
+.subtitle-live-prompt h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.subtitle-live-prompt p {
+  margin: 4px 0 14px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+/* 手机上放大的一页：盖满屏幕，舞台收成一条。 */
+.subtitle-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  height: 100dvh;
+  min-height: 0;
+  padding: 0;
+  background: var(--page);
+  color: var(--ink);
+  transition: background-color 700ms var(--ease);
+  animation: subtitle-page-in 420ms var(--ease-slide);
+}
+
+.subtitle-layer[data-closing] {
+  opacity: 0;
+  transform: translateY(24px);
+  transition: opacity 240ms var(--ease), transform 280ms var(--ease-slide);
+}
+
+@keyframes subtitle-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(40px);
+  }
+}
+
+.subtitle-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.subtitle-stage {
+  flex: none;
+  padding: calc(10px + env(safe-area-inset-top)) 20px 12px;
+  background: var(--hero);
+  color: var(--hero-ink);
+}
+
+.subtitle-stage-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: -12px;
+}
+
+.subtitle-stage-row .player-topbar-close {
+  margin-right: -8px;
+}
+
+.subtitle-stage-row img {
+  flex: none;
+  height: 48px;
+  max-width: 84px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.subtitle-stage-copy {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--hero-ink-2);
+}
+
+.subtitle-stage-copy strong {
+  display: block;
+  color: var(--hero-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.subtitle-stage-copy span {
+  display: block;
+}
+
+.subtitle-stage .transport-play {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.subtitle-stage .scrubber {
+  margin-top: 6px;
+}
+
+.subtitle-page-topic {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.subtitle-page-topic > div {
+  min-width: 0;
+}
+
+.subtitle-page-topic .log-face {
+  width: 38px;
+  height: 38px;
+}
+
+.subtitle-page-topic strong,
+.subtitle-page-topic span {
+  display: block;
+}
+
+.subtitle-page-topic strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.subtitle-page .subtitle-board {
+  margin: 0 20px;
+}
+
+.subtitle-page-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 20px calc(18px + env(safe-area-inset-bottom));
+}
+
+.subtitle-page-foot > span {
+  flex: 1;
+}
+
+.subtitle-wide-options {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (min-width: 980px) {
+  .subtitle-panel {
+    flex: none;
+    margin: 14px 0 0;
+    padding-bottom: 10px;
+  }
+
+  .player-main > .subtitle-panel {
+    margin: 0 0 14px;
+  }
+
+  .subtitle-board[data-size="inline"] {
+    height: 168px;
+  }
+
+  .player-main:has(> .subtitle-panel:first-child) {
+    padding-top: 0;
+  }
+
+  .subtitle-board[data-size="inline"] .music-score {
+    width: 100%;
+    margin-inline: 0;
+  }
+
+  .subtitle-board[data-size="inline"] .subtitle-music {
+    gap: 14px;
+  }
+
+  .subtitle-wide .log-head {
+    align-items: center;
+  }
+}
+
+/* 诊断：盖在页面中间的一张小卡片。 */
 .subtitle-diag {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px dashed var(--line-strong);
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  z-index: 60;
+  width: min(440px, 100vw - 32px);
+  max-height: 76vh;
+  padding: 16px 18px;
+  overflow-y: auto;
+  border-radius: 14px;
+  background: var(--page);
+  box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-float);
   color: var(--ink-2);
   font-size: 12px;
   line-height: 1.7;
+  transform: translate(-50%, -50%);
+}
+
+.subtitle-diag header {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  color: var(--ink);
+  font-size: 14px;
 }
 
 .subtitle-diag p {
   margin: 0;
+}
+
+.subtitle-diag .settings-button {
+  margin-top: 12px;
 }
 
 .subtitle-diag-error {
@@ -8183,19 +9138,20 @@ button.schedule-row:hover .schedule-play {
   overflow-wrap: anywhere;
 }
 
-.subtitle-diag-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 16px;
-  margin-top: 10px;
-}
+@media (prefers-reduced-motion: reduce) {
+  .subtitle-layer,
+  .subtitle-menu-list,
+  .logo-loader i::after {
+    animation: none;
+  }
 
-.subtitle-check {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
+  .subtitle-talk,
+  .lyric-ja,
+  .lyric-main,
+  .log-part-progress {
+    transform: none !important;
+    transition-property: opacity;
+  }
 }
 
 .subtitle-report {

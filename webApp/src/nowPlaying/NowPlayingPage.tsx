@@ -1,13 +1,23 @@
-import { useMemo, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { broadcastDayKeyAt, groupByBroadcastDay, parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } from "../broadcastDay";
-import { useClock, useElementHeight, useMediaQuery } from "../hooks";
+import type { Chapter } from "../chapters/radikoContent";
+import { useChapters } from "../chapters/useChapters";
+import { useClock, useElementHeight, useMediaQuery, usePresence } from "../hooks";
 import { localizeText, t } from "../i18n";
 import type { StationCatalog } from "../stationCatalog";
+import { subtitleCopy } from "../subtitles/copy";
+import type { Provider } from "../subtitles/providers";
+import type { SubtitleSource } from "../subtitles/SubtitleBoard";
+import { SubtitlePage, SubtitlePanel, SubtitleWide, type SubtitleTopic } from "../subtitles/SubtitlePanel";
+import { haptic } from "../touchMotion";
 import type { TipId } from "../tour/useTour";
 import type { BootstrapResponse, LanguageCode, NowPlayingResponse, OnAirSong, ProgramEntry, ReplayState, StationSummary } from "../types";
 import { AboutProgram } from "./AboutProgram";
 import { BroadcastLog } from "./BroadcastLog";
 import { playerCopy } from "./copy";
+import { ChevronIcon, PauseIcon, PlayIcon, StopIcon } from "./icons";
+import { chapterTitle, chapterWho } from "./LogPart";
 import { PlayerHero, PlayerTopBar, type FavoriteToggle } from "./PlayerHero";
 import { programDescriptionBlocks } from "./programText";
 import { ProgressScrubber } from "./ProgressScrubber";
@@ -40,6 +50,18 @@ export interface PlayerFavorites {
   onToggleProgram: (program: ProgramEntry) => void;
 }
 
+export interface PlayerSubtitles {
+  source: Omit<SubtitleSource, "songFor" | "onSeek">;
+  /** 手机上的整页字幕开着。放在 App 里，因为手机的返回键要先关它。 */
+  pageOpen: boolean;
+  setPageOpen: (open: boolean) => void;
+}
+
+/** 章节里歌的时刻和播出日志能差这么多：音乐开始前后这么久以内登记的歌，就当是这一首。 */
+const SONG_BEFORE_MS = 120_000;
+const SONG_AFTER_MS = 30_000;
+const SUBTITLE_PAGE_MS = 280;
+
 export interface NowPlayingPageProps {
   language: LanguageCode;
   bootstrap: BootstrapResponse | null;
@@ -66,8 +88,12 @@ export interface NowPlayingPageProps {
   onReturnToLive: () => void;
   /** ☆ 收藏这个台 / 这档节目（第五轮）。没传时不显示。 */
   favorites?: PlayerFavorites | null;
-  /** 字幕（beta，回听时）：放在舞台卡片下面。 */
-  subtitlePanel?: ReactNode;
+  /** 字幕（beta）：放在舞台卡片下面；手机上可以放大成一页，桌面上可以切到右栏。没打开时为 null。 */
+  subtitles?: PlayerSubtitles | null;
+  /** 直播时「打开直播字幕」的那一块。 */
+  subtitlePrompt?: ReactNode;
+  /** 用来译章节标题和摘要的服务；没打开字幕、没填 key 时为 null，章节显示日文。 */
+  chapterTranslator?: Provider | null;
   /** 新版导览正在讲进度条：进度条上演示往回拖。 */
   tourDemo?: boolean;
   /** 用户自己拖了进度条 / 点了歌旁的 ▶：导览里这一条不用再教。 */
@@ -100,7 +126,9 @@ export function NowPlayingPage({
   onReplay,
   onReturnToLive,
   favorites = null,
-  subtitlePanel = null,
+  subtitles = null,
+  subtitlePrompt = null,
+  chapterTranslator = null,
   tourDemo = false,
   onTourDone,
 }: NowPlayingPageProps) {
@@ -160,6 +188,11 @@ export function NowPlayingPage({
   );
   const programSongs = replayProgram == null || replayOnAir ? liveSongs : fetchedReplaySongs ?? [];
 
+  // 回听已经播完的节目：官方章节（谈话、嘉宾、栏目），日志升级成时间轴，进度条按它分段。
+  const content = useChapters(replayProgram != null && !replayOnAir ? replayProgram : null, language, chapterTranslator);
+  const chapterAt = (epochMillis: number): Chapter | null =>
+    content.chapters?.find((chapter) => epochMillis >= chapter.start && epochMillis < chapter.end) ?? null;
+
   const start = program == null ? null : parseTokyoCompactTimestamp(program.startAt);
   const end = program == null ? null : parseTokyoCompactTimestamp(program.endAt);
   const span = start != null && end != null && end > start ? end - start : null;
@@ -209,6 +242,12 @@ export function NowPlayingPage({
           return epoch == null ? null : fractionWithin(epoch, program.startAt, program.endAt);
         })
         .filter((value): value is number => value != null);
+  const breaks = useMemo(
+    () => (content.chapters == null || start == null || span == null
+      ? undefined
+      : content.chapters.map((chapter) => (chapter.start - start) / span).filter((at) => at > 0.004 && at < 0.996)),
+    [content.chapters, span, start],
+  );
   const minutesLeft = liveProgram == null ? null : minutesUntil(nowMillis, liveProgram.endAt);
   const meta = program == null
     ? detailsLoading ? t(language, "loadingDetails") : copy.live
@@ -240,11 +279,13 @@ export function NowPlayingPage({
   const describe = (fraction: number) => {
     const at = timeAt(fraction);
     const song = songAt(at);
+    const chapter = chapterAt(at);
+    const part = chapter != null && chapter.kind !== "music" ? chapterTitle(copy, chapter, content.texts.get(chapter.id)) : null;
     const behind = replay == null || replayOnAir ? Math.max(0, Math.round((nowMillis - at) / 60_000)) : null;
     return (
       <>
         <strong className="tnum">{clockWithSeconds(tokyoCompactTimestamp(new Date(at)))}</strong>
-        {song != null ? <span className="clip1">{song.title} · {song.artist}</span> : null}
+        {part != null ? <span className="clip1">{part}</span> : song != null ? <span className="clip1">{song.title} · {song.artist}</span> : null}
         <span>
           {behind == null
             ? dayLabel(program?.startAt.slice(0, 8) ?? "", language)
@@ -253,6 +294,38 @@ export function NowPlayingPage({
       </>
     );
   };
+  // 字幕：这一段在聊什么（章节）、这段音乐是哪首歌（播出日志）、点一句跳过去。
+  const wideScreen = desktop;
+  // 窗口高时左边另有一小块字幕，右栏先放时间轴；窗口矮（笔记本）时没有地方放那一小块，字幕只在这里，所以先放字幕。
+  const [pickedTab, setRightTab] = useState<"timeline" | "subtitles" | null>(null);
+  const rightTab = pickedTab ?? (tallLayout ? "timeline" : "subtitles");
+  const showWide = wideScreen && subtitles != null && rightTab === "subtitles";
+  const songStarts = useMemo(
+    () => programSongs.flatMap((song) => {
+      const at = parseTokyoCompactTimestamp(songStamp(song) ?? "");
+      return at == null ? [] : [{ song, startAt: at }];
+    }),
+    [programSongs],
+  );
+  const songFor = useCallback<SubtitleSource["songFor"]>((music, position) => {
+    let found: { song: OnAirSong; startAt: number } | null = null;
+    for (const item of songStarts) {
+      if (item.startAt >= music.start - SONG_BEFORE_MS && item.startAt <= Math.min(music.end, position + SONG_AFTER_MS)) found = item;
+    }
+    return found;
+  }, [songStarts]);
+  const subtitleSource: SubtitleSource | null = subtitles == null ? null : {
+    ...subtitles.source,
+    songFor,
+    onSeek: subtitles.source.live || onReplay == null || program == null || start == null || end == null
+      ? null
+      : (at) => onReplay(program, Math.min(Math.max(at, start), end - 10_000), true),
+  };
+  const topicChapter = replay != null ? chapterAt(playMillis) : null;
+  const topic: SubtitleTopic | null = topicChapter == null || topicChapter.kind === "music"
+    ? null
+    : { who: chapterWho(copy, topicChapter), title: chapterTitle(copy, topicChapter, content.texts.get(topicChapter.id)), imageUrl: topicChapter.guestImageUrl };
+  const page = usePresence(subtitles != null && subtitles.pageOpen && !wideScreen, SUBTITLE_PAGE_MS);
   const skip = (seconds: number) => {
     if (onReplay == null || program == null || start == null || end == null) {
       return;
@@ -277,23 +350,26 @@ export function NowPlayingPage({
     );
   }
 
+  const scrubber = program != null ? (
+    <ProgressScrubber
+      position={position}
+      available={available}
+      ticks={ticks}
+      breaks={breaks}
+      leftLabel={leftLabel}
+      rightLabel={clockOf(program.endAt)}
+      label={copy.progressLabel}
+      valueText={leftLabel}
+      onSeek={handleSeek}
+      describe={describe}
+      demo={tourDemo}
+    />
+  ) : null;
+
   // 同一套部件，按窗口摆成三栏或方案 C（见 TALL_LAYOUT_MIN_HEIGHT）。
   const hero = (
     <PlayerHero station={station} program={program} meta={meta}>
-      {program != null ? (
-        <ProgressScrubber
-          position={position}
-          available={available}
-          ticks={ticks}
-          leftLabel={leftLabel}
-          rightLabel={clockOf(program.endAt)}
-          label={copy.progressLabel}
-          valueText={leftLabel}
-          onSeek={handleSeek}
-          describe={describe}
-          demo={tourDemo}
-        />
-      ) : null}
+      {scrubber}
       <TransportRow
         copy={copy}
         replay={replay != null}
@@ -304,7 +380,8 @@ export function NowPlayingPage({
         // 前进 30 秒只在回听时有意义（直播已经在最前面）。
         onForward={canSeek && replay != null ? () => skip(30) : null}
       />
-      {stripSong != null ? (
+      {/* 字幕开着时歌名在字幕那一块里，这里不写第二遍。 */}
+      {stripSong != null && subtitles == null ? (
         <RecentSongStrip
           song={stripSong}
           note={stripStamp == null ? null : replay != null ? copy.from(clockOf(stripStamp)) : copy.airedAt(clockOf(stripStamp))}
@@ -321,7 +398,33 @@ export function NowPlayingPage({
       }
     : null;
   const about = <AboutProgram copy={copy} blocks={descriptionBlocks} url={detailedProgram?.url ?? null} favorite={programFavorite} pending={replayDetail.loading} />;
-  const log = (
+  const subtitlePanel = subtitleSource != null
+    ? showWide || (wideScreen && !tallLayout)
+      ? null
+      : <SubtitlePanel source={subtitleSource} topic={topic} onExpand={() => (wideScreen ? setRightTab("subtitles") : subtitles?.setPageOpen(true))} />
+    : subtitlePrompt;
+  const tabs = wideScreen && subtitles != null ? (
+    <div className="log-tabs" role="tablist">
+      {(["timeline", "subtitles"] as const).map((value) => (
+        <button key={value} type="button" role="tab" aria-selected={rightTab === value} onClick={() => setRightTab(value)}>
+          {value === "subtitles" ? copy.subtitlesTab : content.chapters != null ? copy.timelineTab : copy.logTitle}
+        </button>
+      ))}
+    </div>
+  ) : null;
+  const log = showWide && subtitleSource != null ? (
+    <SubtitleWide
+      source={subtitleSource}
+      compact={!tallLayout}
+      head={tabs}
+      foot={
+        <button type="button" className="log-schedule-link" onClick={onOpenSchedule}>
+          <span>{copy.fullSchedule(todayProgramCount)}</span>
+          <ChevronIcon direction="right" size={18} />
+        </button>
+      }
+    />
+  ) : (
     <>
       {program != null ? (
         <BroadcastLog
@@ -355,7 +458,16 @@ export function NowPlayingPage({
                   onReplay(logProgram, start, true);
                 }
               }}
+          onPlayAt={onReplay == null
+            ? null
+            : (logProgram, at) => {
+                onTourDone?.("log");
+                onReplay(logProgram, at, true);
+              }}
           onOpenSchedule={onOpenSchedule}
+          content={replay != null && !replayOnAir ? content : null}
+          positionMillis={replay != null ? playMillis : null}
+          head={tabs}
         />
       ) : detailsLoading ? (
         <p className="player-helper">{t(language, "loadingDetails")}</p>
@@ -393,8 +505,53 @@ export function NowPlayingPage({
     </aside>
   ) : null;
 
+  // 手机上放大的字幕：盖满屏幕，舞台收成一条（节目图、播放键、进度条）。挂在 body 上，不跟着播放页滚。
+  const subtitlePage = page.mounted && subtitleSource != null
+    ? createPortal(
+        <div className="player-page subtitle-layer" data-mode={replay != null ? "replay" : "live"} data-closing={page.closing || undefined}>
+          <SubtitlePage
+            source={subtitleSource}
+            topic={topic}
+            stage={
+              <div className="subtitle-stage">
+                <div className="subtitle-stage-row">
+                  <button type="button" className="player-topbar-close" aria-label={subtitleCopy(language).collapse} onClick={() => subtitles?.setPageOpen(false)}>
+                    <ChevronIcon direction="down" />
+                  </button>
+                  {program?.imageUrl ? <img src={program.imageUrl} alt="" referrerPolicy="no-referrer" /> : null}
+                  <div className="subtitle-stage-copy">
+                    <strong className="clip1">{program?.title ?? station.name}</strong>
+                    <span className="clip1 tnum">
+                      {[station.name, replay != null && program != null ? `${dayLabel(program.startAt.slice(0, 8), language)} ${copy.replay}` : copy.live].join(" · ")}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={`transport-play ${isLoading ? "loading" : ""}`}
+                    data-press="round"
+                    aria-label={isLoading ? copy.loading : isPlaying ? (replay != null ? copy.pause : copy.stop) : copy.play}
+                    aria-busy={isLoading}
+                    disabled={isLoading}
+                    onClick={() => {
+                      haptic();
+                      onTogglePlay();
+                    }}
+                  >
+                    {isLoading ? <span className="transport-spinner" aria-hidden="true" /> : isPlaying ? replay != null ? <PauseIcon /> : <StopIcon /> : <PlayIcon />}
+                  </button>
+                </div>
+                {scrubber}
+              </div>
+            }
+          />
+        </div>,
+        document.body,
+      )
+    : null;
+
   return (
     <div className="player-page" data-mode={replay != null ? "replay" : "live"}>
+      {subtitlePage}
       <PlayerTopBar
         copy={copy}
         station={station}

@@ -1,10 +1,13 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { programStatusAt, tokyoCompactTimestamp } from "../broadcastDay";
+import { parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } from "../broadcastDay";
+import { buildTimeline } from "../chapters/radikoContent";
+import type { ProgramChapters } from "../chapters/useChapters";
 import { useElementHeight, useMediaQuery } from "../hooks";
 import type { LanguageCode, OnAirSong, ProgramEntry } from "../types";
 import type { PlayerCopy } from "./copy";
 import { ChevronIcon, PlayIcon } from "./icons";
+import { LogPart } from "./LogPart";
 import { SongArt } from "./RecentSongStrip";
 import { clockOf, dayLabel, songStamp } from "./time";
 import { useSongsBetween } from "./useSongsBetween";
@@ -25,6 +28,14 @@ const MAX_FOLLOWING = 20;
 /** 点歌旁边的 ▶：从这首歌开始回听这一档。为 null 时按钮画出来但不能点。 */
 export type PlaySongHandler = ((program: ProgramEntry, song: OnAirSong) => void) | null;
 
+/** 从这一档的某个时刻开始回听（时间轴里的一段谈话）。 */
+export type PlayAtHandler = ((program: ProgramEntry, atMillis: number) => void) | null;
+
+type TimelineFilter = "all" | "talk" | "songs";
+
+/** 节目播完这么久以内还没有章节：多半只是还没生成，提一句。 */
+const CHAPTERS_SOON_MS = 12 * 60 * 60_000;
+
 /** 已经播完、可以回听的节目：点节目或它右边的 ▶，从这一档开头回听。 */
 export type PlayProgramHandler = ((program: ProgramEntry) => void) | null;
 
@@ -38,6 +49,9 @@ export type PlayProgramHandler = ((program: ProgramEntry) => void) | null;
  *
  * 每首歌右边的 ▶ 跳到那首开始回听；已经播完、还能回听的节目右边也有 ▶，点节目本身也一样，从这一档开头回听。
  * 不能回听的节目（radiko 标了不能回听，或者过了回听期限）没有 ▶，它的歌的 ▶ 置灰。
+ *
+ * 回听的这一档有官方章节时，日志升级成「节目时间轴」：谈话、嘉宾、栏目和歌按时间排在一起，可以只看谈话或只看歌。
+ * 刚播完的节目还没有章节，照旧是播出日志。（NHK 没有章节，也不能回听。）
  *
  * columns：宽栏（播放页方案 C）里每行排成对齐的几列——节目名 / 歌名、主持人 / 歌手、「N 首歌」、▶，
  * 把横向空间用上；窄栏里还是「名字，下面一行主持人 / 歌手」。
@@ -56,7 +70,11 @@ export function BroadcastLog({
   todayProgramCount,
   onPlaySong,
   onPlayProgram,
+  onPlayAt,
   onOpenSchedule,
+  content = null,
+  positionMillis = null,
+  head = null,
   columns = false,
 }: {
   copy: PlayerCopy;
@@ -77,7 +95,14 @@ export function BroadcastLog({
   todayProgramCount: number;
   onPlaySong: PlaySongHandler;
   onPlayProgram: PlayProgramHandler;
+  onPlayAt: PlayAtHandler;
   onOpenSchedule: () => void;
+  /** 正在回听的这一档的章节。 */
+  content?: ProgramChapters | null;
+  /** 回听的位置（毫秒），时间轴用它标出正在听的那段。 */
+  positionMillis?: number | null;
+  /** 桌面上代替标题的「时间轴 / 字幕」切换。 */
+  head?: ReactNode;
   columns?: boolean;
 }) {
   const rowsRef = useRef<HTMLDivElement | null>(null);
@@ -95,6 +120,28 @@ export function BroadcastLog({
     }
     rows.scrollTop = Math.max(0, now.offsetTop - rows.offsetTop - (rows.clientHeight * 2) / 3);
   }, [anchor.startAt, replaying, following]);
+  const [filter, setFilter] = useState<TimelineFilter>("all");
+  /** 手动展开、收起过的段；没动过的，正在听的那段展开。 */
+  const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const chapters = replaying ? content?.chapters ?? null : null;
+  const timeline = useMemo(() => (chapters == null ? null : buildTimeline(anchorSongs, chapters)), [anchorSongs, chapters]);
+  let activeIndex = -1;
+  if (timeline != null && positionMillis != null) {
+    timeline.forEach((item, i) => {
+      if (item.start <= positionMillis) activeIndex = i;
+    });
+  }
+  const activeItem = timeline?.[activeIndex] ?? null;
+  // 桌面上日志在自己那一栏里滚：章节取到、换了一档时，滚到正在听的那段（放在靠上三分之一）。
+  const timelineKey = timeline == null ? null : anchor.startAt;
+  useLayoutEffect(() => {
+    const list = rowsRef.current;
+    const row = list?.querySelector<HTMLElement>("[aria-current=true], .log-song.active");
+    if (timelineKey == null || list == null || row == null || list.scrollHeight <= list.clientHeight) {
+      return;
+    }
+    list.scrollTop = Math.max(0, row.offsetTop - list.offsetTop - list.clientHeight / 3);
+  }, [timelineKey]);
   const index = programs.findIndex((program) => program.startAt === anchor.startAt);
   const before = !replaying && index > 0 ? [programs[index - 1]] : [];
   const after = index >= 0 ? programs.slice(index + 1, index + 1 + following) : [];
@@ -181,7 +228,7 @@ export function BroadcastLog({
       badge={replaying ? copy.replaying : null}
     />,
   );
-  for (const song of anchorSongs) {
+  const songRow = (song: OnAirSong, active: boolean) => {
     const stamp = songStamp(song) ?? "";
     dateDivider(stamp);
     rows.push(
@@ -191,11 +238,44 @@ export function BroadcastLog({
         program={anchor}
         song={song}
         stamp={stamp}
-        active={replaying && stamp === activeSongStamp}
+        active={active}
         onPlay={songHandlerFor(anchor)}
         columns={columns}
       />,
     );
+  };
+  if (timeline == null) {
+    for (const song of anchorSongs) {
+      songRow(song, replaying && songStamp(song) === activeSongStamp);
+    }
+  } else {
+    const playable = songHandlerFor(anchor) != null;
+    for (const item of timeline) {
+      if (item.kind === "song") {
+        if (filter !== "talk") songRow(item.song, item === activeItem);
+        continue;
+      }
+      if (filter === "songs") continue;
+      const { chapter } = item;
+      const stamp = tokyoCompactTimestamp(new Date(item.start));
+      const active = item === activeItem;
+      const expanded = toggled.get(chapter.id) ?? active;
+      dateDivider(stamp);
+      rows.push(
+        <LogPart
+          key={`part-${chapter.id}`}
+          copy={copy}
+          chapter={chapter}
+          text={content?.texts.get(chapter.id)}
+          stamp={stamp}
+          progress={active && positionMillis != null ? Math.min(1, (positionMillis - item.start) / (item.end - item.start)) : null}
+          expanded={expanded}
+          onToggle={() => setToggled((previous) => new Map(previous).set(chapter.id, !expanded))}
+          onPlay={playable && onPlayAt != null ? () => onPlayAt(anchor, item.start) : null}
+          columns={columns}
+        />,
+      );
+    }
   }
   if (anchorState === "current") {
     nowLine();
@@ -226,16 +306,31 @@ export function BroadcastLog({
     }
   }
 
+  const anchorEnd = parseTokyoCompactTimestamp(anchor.endAt);
+  const chaptersSoon = replaying && content != null && !content.loading && chapters == null && anchorEnd != null
+    && nowMillis >= anchorEnd && nowMillis - anchorEnd < CHAPTERS_SOON_MS;
+
   return (
     <section ref={logRef} className={`log ${columns ? "columns" : ""}`}>
       <div className="log-head">
-        <h2 className="section-title">{copy.logTitle}</h2>
-        <span className="tnum log-head-day">
-          {copy.today} {dayLabel(today, language)}
-        </span>
+        {head ?? <h2 className="section-title">{timeline != null ? copy.timelineTitle : copy.logTitle}</h2>}
+        {timeline != null ? (
+          <div className="log-filter appear" role="group" aria-label={copy.timelineFilter}>
+            {(["all", "talk", "songs"] as const).map((value) => (
+              <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>
+                {value === "all" ? copy.filterAll : value === "talk" ? copy.filterTalk : copy.filterSongs}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="tnum log-head-day">
+            {copy.today} {dayLabel(today, language)}
+          </span>
+        )}
       </div>
+      {chaptersSoon ? <p className="log-note appear">{copy.chaptersSoon}</p> : null}
       {/* 节目表取到时整块淡入（只在「没有」和「有」之间切换时，平时更新不动）。 */}
-      <div key={programs.length > 0 ? "loaded" : "empty"} ref={rowsRef} className="log-rows appear">{rows}</div>
+      <div key={programs.length === 0 ? "empty" : timeline != null ? "timeline" : "loaded"} ref={rowsRef} className="log-rows appear">{rows}</div>
       <button type="button" className="log-schedule-link" onClick={onOpenSchedule}>
         <span>{copy.fullSchedule(todayProgramCount)}</span>
         <ChevronIcon direction="right" size={18} />

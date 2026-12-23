@@ -31,6 +31,18 @@ export interface PlayerCopy {
   website: string;
   noDescription: string;
   logTitle: string;
+  /** 有官方章节时，播出日志升级成「节目时间轴」。 */
+  timelineTitle: string;
+  timelineFilter: string;
+  filterAll: string;
+  filterTalk: string;
+  filterSongs: string;
+  partKind: Record<"talk" | "guest" | "feature" | "news" | "traffic" | "other", string>;
+  playFromPart: (time: string) => string;
+  chaptersSoon: string;
+  /** 桌面右栏的「时间轴 / 字幕」切换。 */
+  timelineTab: string;
+  subtitlesTab: string;
   today: string;
   songCount: (count: number) => string;
   playFromSong: (time: string) => string;
@@ -104,6 +116,16 @@ const zhCn: PlayerCopy = {
   website: "节目网站",
   noDescription: "这档节目没有简介。",
   logTitle: "播出日志",
+  timelineTitle: "节目时间轴",
+  timelineFilter: "只看",
+  filterAll: "全部",
+  filterTalk: "谈话",
+  filterSongs: "歌曲",
+  partKind: { talk: "谈话", guest: "嘉宾", feature: "栏目", news: "新闻和天气", traffic: "路况", other: "其他" },
+  playFromPart: (t) => `从 ${t} 这段开始听`,
+  chaptersSoon: "谈话章节通常在播完几小时后出现",
+  timelineTab: "时间轴",
+  subtitlesTab: "字幕",
   today: "今天",
   songCount: (n) => `${n} 首歌`,
   playFromSong: (t) => `从 ${t} 这首开始听`,
@@ -173,6 +195,16 @@ const zhTw: PlayerCopy = {
   website: "節目網站",
   noDescription: "這個節目沒有簡介。",
   logTitle: "播出日誌",
+  timelineTitle: "節目時間軸",
+  timelineFilter: "只看",
+  filterAll: "全部",
+  filterTalk: "談話",
+  filterSongs: "歌曲",
+  partKind: { talk: "談話", guest: "來賓", feature: "單元", news: "新聞和天氣", traffic: "路況", other: "其他" },
+  playFromPart: (t) => `從 ${t} 這段開始聽`,
+  chaptersSoon: "談話章節通常在播完幾小時後出現",
+  timelineTab: "時間軸",
+  subtitlesTab: "字幕",
   today: "今天",
   songCount: (n) => `${n} 首歌`,
   playFromSong: (t) => `從 ${t} 這首開始聽`,
@@ -242,6 +274,16 @@ const en: PlayerCopy = {
   website: "Program website",
   noDescription: "No description for this program.",
   logTitle: "On-air log",
+  timelineTitle: "Timeline",
+  timelineFilter: "Show only",
+  filterAll: "All",
+  filterTalk: "Talk",
+  filterSongs: "Songs",
+  partKind: { talk: "Talk", guest: "Guest", feature: "Feature", news: "News and weather", traffic: "Traffic", other: "Other" },
+  playFromPart: (t) => `Listen from the part at ${t}`,
+  chaptersSoon: "Talk chapters usually appear a few hours after the programme ends",
+  timelineTab: "Timeline",
+  subtitlesTab: "Subtitles",
   today: "Today",
   songCount: (n) => (n === 1 ? "1 song" : `${n} songs`),
   playFromSong: (t) => `Listen from the song at ${t}`,
@@ -311,6 +353,16 @@ const ja: PlayerCopy = {
   website: "番組サイト",
   noDescription: "この番組の紹介文はありません。",
   logTitle: "オンエアログ",
+  timelineTitle: "番組タイムライン",
+  timelineFilter: "絞り込み",
+  filterAll: "すべて",
+  filterTalk: "トーク",
+  filterSongs: "曲",
+  partKind: { talk: "トーク", guest: "ゲスト", feature: "コーナー", news: "ニュース・天気", traffic: "交通情報", other: "その他" },
+  playFromPart: (t) => `${t} から聴く`,
+  chaptersSoon: "トークのチャプターは放送終了の数時間後に表示されます",
+  timelineTab: "タイムライン",
+  subtitlesTab: "字幕",
   today: "今日",
   songCount: (n) => `${n} 曲`,
   playFromSong: (t) => `${t} の曲から聴く`,
@@ -380,6 +432,16 @@ const ko: PlayerCopy = {
   website: "프로그램 사이트",
   noDescription: "이 프로그램은 소개가 없습니다.",
   logTitle: "방송 로그",
+  timelineTitle: "방송 타임라인",
+  timelineFilter: "보기",
+  filterAll: "전체",
+  filterTalk: "토크",
+  filterSongs: "노래",
+  partKind: { talk: "토크", guest: "게스트", feature: "코너", news: "뉴스와 날씨", traffic: "교통 정보", other: "기타" },
+  playFromPart: (t) => `${t}부터 듣기`,
+  chaptersSoon: "토크 챕터는 보통 방송이 끝나고 몇 시간 뒤에 나타납니다",
+  timelineTab: "타임라인",
+  subtitlesTab: "자막",
   today: "오늘",
   songCount: (n) => `${n}곡`,
   playFromSong: (t) => `${t} 곡부터 듣기`,

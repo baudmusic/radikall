@@ -52,6 +52,8 @@ export class Diagnostics {
   translations: { ttftMs: number | null; totalMs: number; lines: number; promptTokens?: number; completionTokens?: number; cacheHitTokens?: number }[] = [];
   translateErrors: string[] = [];
   music = { yamnet: 0, nonJapanese: 0, unscreened: 0, speech: 0, trimmedSec: 0 };
+  /** 直接用官方逐字稿、没送转写的段。 */
+  script = { views: 0, sec: 0 };
   firstJaMs: number | null = null;
   firstZhMs: number | null = null;
   /**
@@ -159,6 +161,7 @@ export class Diagnostics {
       lines.push(`分类：每分钟音频 ${fmtMs(perMin)}；解码中位 ${fmtMs(median(this.decodes.map((d) => d.ms)))}（${this.decodes[0]?.path ?? "—"}）`);
     }
     if (this.live != null) lines.push(`直播：落后最新音频 ${(this.live.behindMs / 1000).toFixed(0)} s，字幕已到播放位置后 ${(this.live.aheadMs / 1000).toFixed(0)} s`);
+    if (this.script.views > 0) lines.push(`官方逐字稿 ${this.script.views} 段（${Math.round(this.script.sec)} s，不花转写的钱）`);
     lines.push(`转写 ${this.asr.length} 段，中位 ${fmtMs(median(asrMs))}；翻译 ${this.translations.length} 批，首字中位 ${fmtMs(median(ttft))}`);
     const ja = this.jumps.map((j) => j.jaMs).filter((v): v is number => v != null);
     const zh = this.jumps.map((j) => j.zhMs).filter((v): v is number => v != null);
@@ -208,6 +211,7 @@ export class Diagnostics {
     push("[转写 Qwen3-ASR]");
     const asrSec = this.asr.reduce((s, a) => s + a.audioSec, 0);
     push(`  ${this.asr.length} 段，${asrSec.toFixed(0)} s 音频（${this.customAsr ? "自定义服务，不估算费用" : `约 ¥${(asrSec * ASR_YUAN_PER_SEC).toFixed(3)}`}），上传 ${fmtMB(this.asr.reduce((s, a) => s + a.bytes, 0))}，往返中位 ${fmtMs(median(this.asr.map((a) => a.ms)))}，p90 ${fmtMs(p90(this.asr.map((a) => a.ms)))}`);
+    push(`  官方逐字稿代替转写 ${this.script.views} 段，${this.script.sec.toFixed(0)} s`);
     push(`  音乐段：YAMNet 跳过 ${this.music.yamnet}，两头剪掉 ${this.music.trimmedSec.toFixed(0)} s，Qwen3 非日语丢弃 ${this.music.nonJapanese}，未经音乐识别就送转写 ${this.music.unscreened}；说话段 ${this.music.speech}`);
     if (this.lead != null) push(`  提前处理：现在提前 ${(this.lead.now / 60_000).toFixed(1)} 分钟${this.lead.done ? "，已处理到节目结尾" : ""}（换位置后从 ${(this.lead.min / 60_000).toFixed(1)} 分钟起，连续听着每分钟加 1 分钟，最多 ${(this.lead.max / 60_000).toFixed(0)} 分钟）`);
     if (this.live != null) push(`  直播：播放位置落后最新音频 ${(this.live.behindMs / 1000).toFixed(1)} s，字幕处理到播放位置后 ${(this.live.aheadMs / 1000).toFixed(1)} s`);

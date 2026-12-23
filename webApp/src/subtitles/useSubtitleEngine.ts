@@ -1,6 +1,6 @@
 /**
- * 打开字幕、正在回听（或者直播时在播放页上打开了直播字幕）、转写和翻译都有可用的服务（硅基流动 key，或高级里的自定义）时才 import 字幕引擎（单独一个 chunk）并启动；
- * 任何一项不满足就停掉。引擎按「这一档节目 + 服务设置」建，换节目或改设置就换一个（术语表也随之重来）；
+ * 打开字幕、正在回听（或者直播时在播放页上打开了直播字幕，这时转写和翻译都要有可用的服务）才 import 字幕引擎（单独一个 chunk）并启动；
+ * 不满足就停掉。引擎按「这一档节目 + 服务设置」建，换节目或改设置就换一个（术语表也随之重来）；
  * 直播按电台建，节目换档时引擎自己换术语表，字幕不断。
  */
 import { useEffect, useRef, useState } from "react";
@@ -10,7 +10,7 @@ import type { Provider } from "./providers";
 
 export interface SubtitleEngineParams {
   active: boolean;
-  /** 转写、翻译各用哪家（resolveProviders 的结果）；缺一个就不启动。 */
+  /** 转写、翻译各用哪家（resolveProviders 的结果）。回听可以都没有：用官方逐字稿，只显示日文；直播缺一个就不启动。 */
   asr: Provider | null;
   mt: Provider | null;
   /** 回听的那一档；直播时是现在的节目（还不知道的话，起止时间留空）。 */
@@ -34,7 +34,7 @@ export interface SubtitleEngineState {
 export function useSubtitleEngine(params: SubtitleEngineParams): SubtitleEngineState {
   const { active, asr, mt, program, stationName, preferredAreaId, isPlaying } = params;
   // 服务设置按内容比较（每次渲染都是新对象）。
-  const providersKey = asr != null && mt != null ? JSON.stringify([asr, mt]) : null;
+  const providersKey = params.live == null || (asr != null && mt != null) ? JSON.stringify([asr, mt]) : null;
   const providersRef = useRef({ asr, mt });
   providersRef.current = { asr, mt };
   const getPositionRef = useRef(params.getPosition);
@@ -52,7 +52,7 @@ export function useSubtitleEngine(params: SubtitleEngineParams): SubtitleEngineS
   useEffect(() => {
     const currentProgram = programRef.current;
     const { asr: asrProvider, mt: mtProvider } = providersRef.current;
-    if (!active || currentProgram == null || providersKey == null || asrProvider == null || mtProvider == null) {
+    if (!active || currentProgram == null || providersKey == null) {
       setState({ engine: null, loading: false, loadError: null });
       return;
     }
