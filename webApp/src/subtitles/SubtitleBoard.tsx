@@ -26,6 +26,8 @@ export interface SubtitleSource {
   /** 正在听的那一档：收藏歌时记下是在哪一期听到的。 */
   program: { stationId: string; title: string; startAt: string; endAt: string } | null;
   songFor: (span: MusicSpan, position: number) => { song: OnAirSong; startAt: number } | null;
+  /** 这一档的歌单：还在取、有、没有（谈话节目）。没有时方块占满，有时歌名那一行一直留着，歌名晚到也不会跳。 */
+  songs: "loading" | "some" | "none";
   /** 跳到某一刻听；直播时为 null。 */
   onSeek: ((atMillis: number) => void) | null;
   onClose: () => void;
@@ -158,6 +160,8 @@ export function SubtitleBoard({ source, size }: { source: SubtitleSource; size: 
                 <button type="button" className="subtitle-pill" onClick={() => onSeek(song.startAt)}>{copy.fromStart}</button>
               ) : null}
             </div>
+          ) : source.songs !== "none" ? (
+            <p key={source.songs} className="subtitle-song unknown appear">{source.songs === "some" ? copy.unknownSong : ""}</p>
           ) : null}
         </div>
       ) : null}

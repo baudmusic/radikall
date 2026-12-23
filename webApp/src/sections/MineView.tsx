@@ -17,7 +17,7 @@ import { StationArt, StationLogo } from "../StationCard";
 import { isTouchDevice } from "../touchMotion";
 import type { LanguageCode, StationProgramSlot, StationSummary } from "../types";
 import { SectionHead } from "./MainTabs";
-import { BellIcon, ChevronRightIcon, ClockIcon, SmallPlayIcon, StarIcon, XIcon } from "./icons";
+import { LaterIcon, BellIcon, ChevronRightIcon, ClockIcon, SmallPlayIcon, StarIcon, XIcon } from "./icons";
 import type { DetailTarget } from "../program/week";
 import { RemovableList } from "./RemovableList";
 import { useLongPress } from "./StationMenu";
@@ -57,7 +57,7 @@ const SONG_TILES = { narrow: 6, wide: 8 };
 
 /**
  * 「我的」（canvas「⑤ 合在一起的「我的」」）：先是马上能听的（继续收听、稍后听），再是歌和人，然后是电台、节目、提醒、最近听过的台。
- * 稍后听、歌、人没有内容时不出现。桌面三栏。
+ * 歌、人没有内容时不出现；稍后听一直在，空着时写怎么加。桌面三栏。
  * 继续收听只有回听：从停下的地方接着听；直播点了是「现在」的节目，不是记录里那一档，所以分开放在「最近听过的台」。
  */
 export function MineView({
@@ -106,13 +106,13 @@ export function MineView({
     </button>
   );
   const queue = laterQueue(library, now);
-  const later = queue.length === 0 ? null : (
+  const later = (
     <section className="mine-section">
-      <SectionHead title={scopy.laterTitle}>{all(queue.length, "later")}</SectionHead>
+      <SectionHead title={scopy.laterTitle}>{queue.length > 0 ? all(queue.length, "later") : null}</SectionHead>
       <RemovableList
         items={queue.slice(0, wide ? LATER_ROWS.wide : LATER_ROWS.narrow)}
         idOf={laterKey}
-        empty={null}
+        empty={<EmptyHint icons={[<LaterIcon key="l" on={false} size={17} />]} text={scopy.noLaterYet} appear />}
         onRemove={actions.onRemoveLater}
         render={(item, leave) => (
           <LaterRow

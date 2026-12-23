@@ -6,6 +6,7 @@ import type {
   NowPlayingResponse,
   ProgramEntry,
   ScheduleResponse,
+  SongIds,
   SongsResponse,
   StationSummary,
   TimefreeSessionRequest,
@@ -76,6 +77,10 @@ export const api = {
     return request(`/api/stations/${encodeURIComponent(stationId)}/programs/${startAt}`);
   },
   /** 回听人气排行（radiko 的 JSON）。 */
+  /** 各家音乐平台上确切的这首歌（歌曲卡「去听完整版」）。 */
+  getSongIds(title: string, artist: string): Promise<SongIds> {
+    return request(`/api/song-links?${new URLSearchParams({ title, artist, v: "2" })}`);
+  },
   getPopular(areaId: string): Promise<unknown> {
     return request(`/api/popular/${encodeURIComponent(areaId)}`);
   },

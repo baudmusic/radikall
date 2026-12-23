@@ -1,4 +1,4 @@
-import { isReplayableAt } from "../broadcastDay";
+import { canListenFrom } from "../broadcastDay";
 import { songKey, type HeardAt, type SavedSong } from "../library";
 import type { LibraryCopy } from "../libraryCopy";
 import { SongArt } from "../nowPlaying/RecentSongStrip";
@@ -50,7 +50,7 @@ export function SongList({
         empty={null}
         onRemove={onRemove}
         render={(song, leave) => {
-          const playable = song.heard.find((item) => isReplayableAt(item, now)) ?? null;
+          const playable = song.heard.find((item) => canListenFrom(item, item.at, now)) ?? null;
           const last = playable ?? song.heard[0] ?? null;
           return (
             <div className="song-row">

@@ -16,6 +16,8 @@
     "worker/src/**/*",
     "worker/generated/**/*.json",
     "src/types.ts",
-    "src/broadcastDay.ts"
+    "src/broadcastDay.ts",
+    "src/covers/matchSong.ts",
+    "src/search/lexiconData.ts"
   ]
 }

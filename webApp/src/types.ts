@@ -59,6 +59,12 @@ export interface ProgramEntry {
   timefreeAvailable?: boolean;
 }
 
+/** GET /api/song-links：各家音乐平台上这首歌的编号；null 是没有这首歌，没写的是这次没查成。 */
+export interface SongIds {
+  netease?: string | null;
+  qq?: string | null;
+}
+
 export interface OnAirSong {
   title: string;
   artist: string;

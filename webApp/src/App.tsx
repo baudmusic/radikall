@@ -19,7 +19,7 @@ import { APP_VERSION } from "./version";
 import { LaterList } from "./later/LaterList";
 import { UpNext } from "./later/UpNext";
 import {
-  favoriteKey, laterKey, laterQueue, library, nextStart, nextWeek, reminderId, songKey, useLibrary,
+  favoriteKey, laterKey, laterQueue, laterResumeAt, library, nextStart, nextWeek, reminderId, songKey, useLibrary,
   type FavoriteProgram, type HeardAt, type HistoryEntry, type LaterItem, type Reminder,
 } from "./library";
 import { libraryCopy } from "./libraryCopy";
@@ -55,6 +55,7 @@ import { SongList } from "./songs/SongList";
 import { StationCard } from "./StationCard";
 import { installBackStack, useBackLayer, useBackLayers } from "./backStack";
 import { installFades, openQuietly } from "./fades";
+import { installImageRetry } from "./images";
 import { slideDone, slideStarts } from "./slide";
 import { haptic, installTouchPress, isTouchDevice } from "./touchMotion";
 import { tourCopy } from "./tour/tourCopy";
@@ -236,7 +237,7 @@ export default function App() {
   const [sharedWaiting, setSharedWaiting] = useState(false);
   const [stationMenu, setStationMenu] = useState<StationMenuTarget | null>(null);
   const [mineEditing, setMineEditing] = useState(false);
-  const [undo, setUndo] = useState<{ id: number; label: string; restore: (() => void) | null; action?: string } | null>(null);
+  const [undo, setUndo] = useState<{ id: number; label: string; restore: (() => void) | null; action?: string; go?: { label: string; run: () => void } } | null>(null);
   const [reminderToast, setReminderToast] = useState<{ id: string; title: string; body: string; stationId: string } | null>(null);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [playback, setPlayback] = useState<PlaybackState>(DEFAULT_PLAYBACK_STATE);
@@ -534,6 +535,8 @@ export default function App() {
   useEffect(() => installTouchPress(), []);
   // 图片下载好再淡入，不突然冒出来。
   useEffect(() => installFades(), []);
+
+  useEffect(() => installImageRetry(), []);
 
   // 播放页往下拖收起（手机和平板的触摸、桌面的鼠标都可以）。
   useSheetDrag(nowPlayingPanelRef, appShellRef, overlay === "now-playing" && overlayStage !== "closing", () => hideOverlay());
@@ -1690,8 +1693,8 @@ export default function App() {
   }
 
   /** 取消收藏后底部一条「已取消收藏 … 撤销」，4 秒后自己消失。 */
-  function offerUndo(label: string, restore: () => void, action?: string): void {
-    setUndo({ id: Date.now(), label, restore, action });
+  function offerUndo(label: string, restore: () => void, action?: string, go?: { label: string; run: () => void }): void {
+    setUndo({ id: Date.now(), label, restore, action, go });
   }
 
   const detailActions: ProgramHomeActions = {
@@ -1719,7 +1722,7 @@ export default function App() {
       haptic();
       library.toggleFavoriteProgram(toFavorite(program));
     },
-    onToggleLater: (item) => library.toggleLater(item),
+    onToggleLater: (item) => toggleLater(item),
   };
 
   // ───── 歌、人、分享、稍后听（canvas「第二步：歌、人、分享、稍后听」） ─────
@@ -1756,7 +1759,8 @@ export default function App() {
   function playLater(item: LaterItem, openPage = true): void {
     setUpNext(null);
     setSheets([]);
-    replayFrom(item, item.part?.from ?? item.startAt, openPage);
+    // 听到一半的从那里接着放。
+    replayFrom(item, item.part?.from ?? laterResumeAt(library.state, item, Date.now()) ?? item.startAt, openPage);
     activePartRef.current = item.part == null ? null : item;
   }
 
@@ -1784,8 +1788,25 @@ export default function App() {
       offerUndo(kcopy.removedFromLater, () => library.restoreLater(item, index));
     } else {
       library.toggleLater(item);
-      offerUndo(kcopy.addedToLater, () => library.removeLater(key));
+      offerUndo(kcopy.addedToLater, () => library.removeLater(key), undefined, { label: kcopy.goSee, run: openLaterList });
     }
+  }
+
+  /** 从提示条「去看」：手机上收起播放页和弹层，到「我的」里的稍后听；电脑上直接开那一栏。 */
+  function openLaterList(): void {
+    haptic();
+    setUndo(null);
+    if (wideLayout) {
+      openSheet({ kind: "later" });
+      return;
+    }
+    setSheets([]);
+    if (overlay != null) closeOverlay();
+    openQuietly();
+    setTab("mine");
+    setMineEditing(false);
+    setMinePage("later");
+    window.scrollTo({ top: 0 });
   }
 
   const songRef = (song: SongRef) => ({ title: song.title, artist: song.artist, imageUrl: isGreyCover(song.imageUrl) ? null : song.imageUrl, appleId: song.appleId ?? null });
@@ -2702,6 +2723,7 @@ export default function App() {
       {undo != null ? (
         <div className="undo-toast" role="status" key={undo.id}>
           <span className="undo-toast-t clip1">{undo.label}</span>
+          {undo.go != null ? <button type="button" className="undo-toast-u" onClick={undo.go.run}>{undo.go.label}</button> : null}
           {undo.restore != null ? (
             <button
               type="button"

@@ -55,7 +55,7 @@ export interface PlayerFavorites {
 }
 
 export interface PlayerSubtitles {
-  source: Omit<SubtitleSource, "songFor" | "onSeek" | "program">;
+  source: Omit<SubtitleSource, "songFor" | "songs" | "onSeek" | "program">;
   /** 手机上的整页字幕开着。放在 App 里，因为手机的返回键要先关它。 */
   pageOpen: boolean;
   setPageOpen: (open: boolean) => void;
@@ -68,6 +68,21 @@ const SUBTITLE_PAGE_MS = 280;
 const PREFETCH_MS = 1_500;
 /** 没有章节可以对照时，一首歌登记了这么久以内，才当作「这一刻在放的歌」。 */
 const SONG_LENGTH_MS = 5 * 60_000;
+/** 谈话章节的开头常常比歌真正放完早一点（量到过 23 秒）：这么久以内，响着的还是前面那首歌。再长就会把栏目的片头音乐也认成它。 */
+const SONG_TAIL_MS = 30_000;
+
+/**
+ * 从歌的中间开始听时，音乐真正的开头不知道在哪：从 [at] 往前找多久以内登记的歌，才算正在响的这首。
+ * - 正在音乐章节里，或者它刚过去（点了紧挨着歌的那段谈话，歌还没放完）：找到那个章节的开头为止；
+ * - 没有章节、或者谈话刚开头：一首歌的长度；
+ * - 谈话已经说了一会儿：多半是垫乐，不往前认，免得把早就放完的歌当成现在的。
+ */
+function reachBack(chapters: readonly Chapter[] | null, at: number): number {
+  const song = chapters?.filter((item) => item.kind === "music" && item.start <= at && at < item.end + SONG_TAIL_MS).pop();
+  if (song != null) return at - song.start + SONG_BEFORE_MS;
+  const talk = chapters?.find((item) => at >= item.start && at < item.end);
+  return talk != null && at - talk.start > SONG_TAIL_MS ? SONG_BEFORE_MS : SONG_LENGTH_MS;
+}
 
 export interface NowPlayingPageProps {
   language: LanguageCode;
@@ -347,15 +362,18 @@ export function NowPlayingPage({
   );
   const songFor = useCallback<SubtitleSource["songFor"]>((music, position) => {
     let found: { song: OnAirSong; startAt: number } | null = null;
+    const before = music.cutStart ? reachBack(content.chapters, music.start) : SONG_BEFORE_MS;
     for (const item of songStarts) {
-      if (item.startAt >= music.start - SONG_BEFORE_MS && item.startAt <= Math.min(music.end, position + SONG_AFTER_MS)) found = item;
+      if (item.startAt >= music.start - before && item.startAt <= Math.min(music.end, position + SONG_AFTER_MS)) found = item;
     }
     return found;
-  }, [songStarts]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [songStarts, content.chapters]);
   const subtitleSource: SubtitleSource | null = subtitles == null ? null : {
     ...subtitles.source,
     program,
     songFor,
+    songs: replay != null && !replayOnAir && fetchedReplaySongs == null || replay == null && nowPlaying == null ? "loading" : songStarts.length > 0 ? "some" : "none",
     onSeek: subtitles.source.live || onReplay == null || program == null || start == null || end == null
       ? null
       : (at) => onReplay(program, Math.min(Math.max(at, start), end - 10_000), true),

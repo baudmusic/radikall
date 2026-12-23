@@ -2,7 +2,7 @@ import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } from "../broadcastDay";
 import { buildTimeline } from "../chapters/radikoContent";
-import type { ProgramChapters } from "../chapters/useChapters";
+import { useChapters, type ProgramChapters } from "../chapters/useChapters";
 import { useElementHeight, useMediaQuery } from "../hooks";
 import { heardIn, useMoments } from "../moments";
 import { HeartIcon, ShareIcon, SmallPlayIcon } from "../sections/icons";
@@ -12,6 +12,8 @@ import type { LanguageCode, OnAirSong, ProgramEntry } from "../types";
 import type { PlayerCopy } from "./copy";
 import { ChevronIcon, PlayIcon } from "./icons";
 import { LogPart } from "./LogPart";
+import { Reveal } from "../Reveal";
+import { useReady } from "../useReady";
 import { SongArt } from "./RecentSongStrip";
 import { clockOf, dayLabel, songStamp } from "./time";
 import { useSongsBetween } from "./useSongsBetween";
@@ -172,6 +174,15 @@ export function BroadcastLog({
   const programHandlerFor = (program: ProgramEntry): (() => void) | null =>
     onPlayProgram != null && programStatusAt(program, nowMillis) === "replayable" ? () => onPlayProgram(program) : null;
 
+  /** 展开别的节目时，也按上面选的「全部 / 谈话 / 歌曲」来。 */
+  const others = (program: ProgramEntry) => ({
+    language,
+    filter: timeline == null ? "all" as const : filter,
+    // 正在看的这一档有章节，说明这个台有：别的节目就算没有歌单也能展开看谈话。
+    hasTalk: timeline != null,
+    onPlayAt: programStatusAt(program, nowMillis) === "replayable" ? onPlayAt : null,
+  });
+
   const rows: ReactNode[] = [];
   let lastDay = today;
   let nowDrawn = false;
@@ -223,6 +234,7 @@ export function BroadcastLog({
         onPlaySong={songHandlerFor(program)}
         onPlayProgram={programHandlerFor(program)}
         columns={columns}
+        {...others(program)}
       />,
     );
   }
@@ -318,6 +330,7 @@ export function BroadcastLog({
         onPlayProgram={programHandlerFor(program)}
         columns={columns}
         future={nowDrawn}
+        {...others(program)}
       />,
     );
     if (state === "current") {
@@ -363,34 +376,63 @@ export function BroadcastLog({
   );
 }
 
+/** 等章节最多这么久，到时有什么先展开什么。 */
+const TALK_WAIT_MS = 1_500;
+
 /**
- * 一档节目，歌收起来，写「N 首歌」，点了展开。已经播完的节目自己去取那段时间的歌；
+ * 一档节目，里面收起来，写「N 首歌」，点了展开。已经播完的节目自己去取那段时间的歌；
  * 正在播的那一档直接用 now-playing 给的歌（songs 不为 null）。未播出的节目没有歌。
+ *
+ * 播完的节目展开以后和正在听的那一档一样：谈话和歌按时间排在一起，跟着上面的「全部 / 谈话 / 歌曲」走。
+ * 谈话章节点开了才取（直接问 radiko，不经过 Worker），取过的记着。
  */
 function CollapsibleProgram({
   copy,
+  language,
   stationId,
   program,
   state,
   songs,
+  filter,
+  hasTalk,
   onPlaySong,
   onPlayProgram,
+  onPlayAt,
   columns,
   future = false,
 }: {
   copy: PlayerCopy;
+  language: LanguageCode;
   stationId: string;
   program: ProgramEntry;
   state: ProgramState;
   songs: readonly OnAirSong[] | null;
+  filter: TimelineFilter;
+  hasTalk: boolean;
   onPlaySong: PlaySongHandler;
   onPlayProgram: (() => void) | null;
+  onPlayAt: PlayAtHandler;
   columns: boolean;
   future?: boolean;
 }) {
+  const moments = useMoments();
   const [expanded, setExpanded] = useState(false);
+  const [toggled, setToggled] = useState<ReadonlySet<string>>(() => new Set());
   const fetched = useSongsBetween(state === "past" && songs == null ? stationId : null, program.startAt, program.endAt);
   const list = songs ?? fetched ?? [];
+  const wantsTalk = expanded && state === "past" && filter !== "songs";
+  const content = useChapters(wantsTalk ? program : null, language, null);
+  const { chapters } = content;
+  const items = useMemo(() => buildTimeline(list, chapters ?? []), [list, chapters]);
+  const shown = items.filter((item) => filter === "all" || (item.kind === "song") === (filter === "songs"));
+  const talks = items.filter((item) => item.kind === "part").length;
+  // 歌和谈话一起展开，不先出来一批、再往中间插一批。
+  const settled = useReady(!content.loading, TALK_WAIT_MS, wantsTalk);
+  const open = expanded && (!wantsTalk || settled);
+  const canTalk = state === "past" && (hasTalk || list.length > 0);
+  const label = filter === "talk"
+    ? canTalk ? talks > 0 ? copy.talkCount(talks) : copy.filterTalk : null
+    : list.length > 0 ? copy.songCount(list.length) : filter === "all" && canTalk ? copy.filterTalk : null;
   return (
     <>
       <LogProgram
@@ -399,30 +441,63 @@ function CollapsibleProgram({
         program={program}
         state={state}
         future={future}
-        count={list.length > 0 ? copy.songCount(list.length) : null}
+        count={label}
         expanded={expanded}
         onToggle={() => setExpanded((value) => !value)}
         onPlay={onPlayProgram}
       />
-      {expanded
-        ? list.map((song) => {
-            const stamp = songStamp(song) ?? "";
+      <Reveal show={open && label != null}>
+        {shown.length === 0 ? (
+          <div className="log-row log-empty">
+            <div className="log-time" />
+            <div className="log-rail" />
+            <div className="log-body">{copy.noTalk}</div>
+          </div>
+        ) : shown.map((item) => {
+          if (item.kind === "song") {
+            const stamp = songStamp(item.song) ?? "";
             return (
               <LogSong
-                key={`song-${stamp}-${song.title}`}
+                key={`song-${stamp}-${item.song.title}`}
                 copy={copy}
                 program={program}
-                song={song}
+                song={item.song}
                 stamp={stamp}
                 active={false}
                 future={future}
-                reveal
                 onPlay={onPlaySong}
                 columns={columns}
               />
             );
-          })
-        : null}
+          }
+          const { chapter } = item;
+          return (
+            <LogPart
+              key={`part-${chapter.id}`}
+              copy={copy}
+              chapter={chapter}
+              text={content.texts.get(chapter.id)}
+              tcopy={translateCopy(language)}
+              waiting={content.waiting(chapter)}
+              onAsk={!content.translate.needed ? null : () => {
+                if (content.translate.provider == null) moments?.openTranslateSettings();
+                else content.ask(chapter);
+              }}
+              stamp={tokyoCompactTimestamp(new Date(item.start))}
+              progress={null}
+              expanded={toggled.has(chapter.id)}
+              onToggle={() => setToggled((previous) => {
+                const next = new Set(previous);
+                if (!next.delete(chapter.id)) next.add(chapter.id);
+                return next;
+              })}
+              onPlay={onPlayAt == null ? null : () => onPlayAt(program, item.start)}
+              program={program}
+              columns={columns}
+            />
+          );
+        })}
+      </Reveal>
     </>
   );
 }
@@ -530,7 +605,6 @@ function LogSong({
   stamp,
   active,
   future = false,
-  reveal = false,
   onPlay,
   columns,
 }: {
@@ -540,8 +614,6 @@ function LogSong({
   stamp: string;
   active: boolean;
   future?: boolean;
-  /** 用户点开「N 首歌」才出来的：从上面展开。 */
-  reveal?: boolean;
   onPlay: PlaySongHandler;
   columns: boolean;
 }) {
@@ -581,7 +653,7 @@ function LogSong({
     </button>
   ));
   return (
-    <div className={`log-row log-song ${active ? "active" : ""} ${future ? "future" : ""} ${reveal ? "reveal" : ""}`} {...(moments == null ? {} : press)}>
+    <div className={`log-row log-song ${active ? "active" : ""} ${future ? "future" : ""}`} {...(moments == null ? {} : press)}>
       <div className="log-time tnum">{time}</div>
       <div className="log-rail">
         <span className="log-dot" />

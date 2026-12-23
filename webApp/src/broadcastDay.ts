@@ -107,6 +107,16 @@ export function isReplayableAt(program: TimedProgram, nowMillis: number): boolea
   return broadcastDayKey(program.startAt) >= oldestReplayableDay(nowMillis);
 }
 
+/** 离直播点太近（radiko 的音频还没出来）就不能追着听。 */
+const CHASE_MARGIN_MS = 30_000;
+
+/** 从节目里的 at（yyyyMMddHHmmss）那一刻开始听，行不行：播完了还在回听期里，或者正在播、那一刻已经过去了。 */
+export function canListenFrom(program: TimedProgram, at: string, nowMillis: number): boolean {
+  if (isReplayableAt(program, nowMillis)) return true;
+  const moment = parseTokyoCompactTimestamp(at);
+  return program.timefreeAvailable !== false && moment != null && moment < nowMillis - CHASE_MARGIN_MS && isOnAirAt(program, nowMillis);
+}
+
 export function programStatusAt(program: TimedProgram, nowMillis: number): ProgramStatus {
   const start = parseTokyoCompactTimestamp(program.startAt);
   const end = parseTokyoCompactTimestamp(program.endAt);

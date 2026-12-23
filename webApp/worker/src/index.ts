@@ -13,6 +13,7 @@ import {
 } from "./program";
 import { parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } from "../../src/broadcastDay";
 import { SHONAN_COVER_PATH, SHONAN_ID, SHONAN_IMAGE_PATH, shonanCover, shonanImage, shonanLiveUrl, shonanStation } from "./shonan";
+import { findSongIds } from "./songLinks";
 import { buildLiveStreamUrl, buildTimefreeStreamUrl, withLiveWindow, withTimefreeSeek } from "./stream";
 import type {
   Env,
@@ -76,6 +77,13 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
   // 做分享图用的节目图、人物照：radiko 的图片服务器不允许别的网站画进图片里，由这里转一次。只在打开分享面板时用。
   if (path === "/api/image" && request.method === "GET") {
     return proxyRadikoImage(url.searchParams.get("u") ?? "");
+  }
+
+  // 歌曲卡「去听完整版」：各家音乐平台上确切的这首歌。
+  if (path === "/api/song-links" && request.method === "GET") {
+    const title = (url.searchParams.get("title") ?? "").trim().slice(0, 200);
+    if (title === "") throw new HttpError(400, "title is required");
+    return jsonResponse(await findSongIds(title, (url.searchParams.get("artist") ?? "").trim().slice(0, 200)), 200, "public, max-age=86400");
   }
 
   // 节目搜索：原样转给 radiko 官方的搜索接口（浏览器直接请求会被跨域挡住）。换写、合并在前端做（search/understand.ts）。

@@ -318,10 +318,7 @@ export function ProgramHome({
                 lines,
                 links: readerLinks(records.get(program.startAt)),
               })}
-              onToggleLater={status !== "replayable" ? null : () => {
-                haptic();
-                actions.onToggleLater(item);
-              }}
+              onToggleLater={status !== "replayable" ? null : () => actions.onToggleLater(item)}
             />
           );
         })}

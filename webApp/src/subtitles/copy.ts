@@ -128,6 +128,7 @@ const zhCN = {
   addKey: "填好 key，看中文字幕",
   retry: "重试",
   fromStart: "从头听",
+  unknownSong: "这段音乐没有登记歌名",
   noSpeech: "",
 };
 
@@ -260,6 +261,7 @@ const zhTW: Copy = {
   addKey: "填好 key，看中文字幕",
   retry: "重試",
   fromStart: "從頭聽",
+  unknownSong: "這段音樂沒有登記歌名",
 };
 
 const en: Copy = {
@@ -389,6 +391,7 @@ const en: Copy = {
   addKey: "Add a key for Chinese subtitles",
   retry: "Retry",
   fromStart: "From the start",
+  unknownSong: "No title listed for this music",
 };
 
 export function subtitleCopy(language: LanguageCode): Copy {

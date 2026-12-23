@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { isGreyCover } from "../covers/greyCover";
 import { forgetCover, useSongCover } from "../covers/songCovers";
+import { givenUp, useImage } from "../images";
 import type { HeardAt } from "../library";
 import { useMoments } from "../moments";
 import { HeartButton } from "../songs/HeartButton";
@@ -53,11 +54,10 @@ export function SongArt({ song, className }: { song: OnAirSong; className: strin
 function MissingCover({ song, given, className }: { song: OnAirSong; given: string | null; className: string }) {
   const box = useRef<HTMLDivElement>(null);
   const found = useSongCover(given == null ? song : null, box);
-  const url = given ?? found;
+  const { src: url, onError } = useImage(given ?? found);
   const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
   const { colors, shapes, turns } = useMemo(() => colorBlocks(song.title, song.artist), [song.title, song.artist]);
-  const image = url == null || failed ? null : (
+  const image = url == null ? null : (
     <img
       src={url}
       alt=""
@@ -66,8 +66,9 @@ function MissingCover({ song, given, className }: { song: OnAirSong; given: stri
       data-loaded={loaded ? "" : undefined}
       onLoad={() => setLoaded(true)}
       onError={() => {
-        setFailed(true);
-        if (given == null) forgetCover(song);
+        onError();
+        // 一次没下载下来可能只是断网；好几次都不行才当作这个地址没用了。
+        if (given == null && givenUp(url)) forgetCover(song);
       }}
     />
   );

@@ -2898,6 +2898,13 @@ button.log-part-open:hover .log-part-title {
   transform-origin: 50% 24%;
 }
 
+/* 展开别的节目，那一档没有谈话章节时的一句话：和歌名对齐。 */
+.log-empty .log-body {
+  padding: 6px 0 14px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
 .log-note {
   margin: 6px 0 0;
   color: var(--ink-2);
@@ -4734,8 +4741,7 @@ button.schedule-row:hover .schedule-play {
   display: inline-flex;
 }
 
-.schedule-expansion,
-.log-song.reveal {
+.schedule-expansion {
   opacity: var(--fade);
   animation: appear 280ms var(--ease) both;
 }
@@ -5010,7 +5016,7 @@ button.schedule-row:hover .schedule-play {
 }
 
 /* 晚到的一块（Reveal.tsx）：外边距算在里面，撑开时才是从 0 开始。 */
-.reveal {
+.reveal-box {
   display: flow-root;
 }
 
@@ -8937,6 +8943,17 @@ button.lyric-line[data-current]:hover :is(.lyric-ja, .lyric-main) {
   min-height: 48px;
 }
 
+/* 歌名还没到、没有登记：这一行照样留着，歌名到了方块不用突然缩一截。 */
+.subtitle-song.unknown {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.subtitle-board[data-size="page"] .subtitle-song {
+  min-height: 72px;
+}
+
 .subtitle-song-art {
   width: 48px;
   height: 48px;
@@ -9937,6 +9954,23 @@ button.lyric-line[data-current]:hover :is(.lyric-ja, .lyric-main) {
 }
 
 .song-service svg {
+  color: var(--ink-3);
+}
+
+.song-service em {
+  margin-right: 10px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-style: normal;
+}
+
+.song-service.off,
+.song-service.off:hover {
+  color: var(--ink-3);
+}
+
+.song-service.off em {
+  margin-right: 0;
   color: var(--ink-3);
 }
 

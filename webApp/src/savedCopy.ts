@@ -32,7 +32,10 @@ export function savedCopy(language: LanguageCode) {
     playFromSong: (when: string) => p([`从 ${when} 开始听`, `從 ${when} 開始聽`, `Play from ${when}`, `${when} から再生`, `${when}부터 듣기`]),
     replayEnded: p(["已过回听期", "已過回聽期", "No longer available", "配信終了", "다시 듣기 종료"]),
     fullVersion: p(["去听完整版", "去聽完整版", "Listen in full", "フルで聴く", "전곡 듣기"]),
-    fullVersionHint: p(["打开对应的 App 或网页", "開啟對應的 App 或網頁", "Opens the app or website", "アプリかサイトを開きます", "앱이나 웹사이트를 엽니다"]),
+    fullVersionHint: p(["直接打开这首歌", "直接開啟這首歌", "Opens this song", "この曲を開きます", "이 곡을 엽니다"]),
+    serviceSearch: p(["搜索结果", "搜尋結果", "Search results", "検索結果", "검색 결과"]),
+    serviceFinding: p(["正在找", "正在找", "Looking", "検索中", "찾는 중"]),
+    serviceNone: p(["没找到", "沒找到", "Not found", "見つかりません", "찾지 못함"]),
     findFull: (title: string) => p([`去音乐平台找 ${title}`, `去音樂平台找 ${title}`, `Find ${title} elsewhere`, `${title} を音楽サービスで探す`, `${title} 음악 서비스에서 찾기`]),
     fromThisSong: p(["从这首开始听", "從這首開始聽", "Play from here", "この曲から再生", "이 곡부터 듣기"]),
     songCard: p(["看这首歌", "看這首歌", "About this song", "この曲について", "이 곡 정보"]),
@@ -110,6 +113,8 @@ export function savedCopy(language: LanguageCode) {
 
     // ───── 稍后听 ─────
     laterTitle: p(["稍后听", "稍後聽", "Listen later", "あとで聴く", "나중에 듣기"]),
+    noLaterYet: p(["在节目主页的「每一期」里点「稍后听」，或长按时间轴里的一段", "在節目主頁的「每一期」裡點「稍後聽」，或長按時間軸裡的一段", "Tap Later on an episode, or hold a part of the timeline", "番組ページの各回で「あとで聴く」、またはタイムラインを長押し", "프로그램 회차에서 「나중에」를 누르거나 타임라인을 길게 누르세요"]),
+    goSee: p(["去看", "去看", "View", "見る", "보기"]),
     laterAdd: p(["稍后听", "稍後聽", "Later", "あとで聴く", "나중에"]),
     laterAdded: p(["已加入", "已加入", "Added", "追加済み", "추가됨"]),
     laterAddLabel: (what: string) => p([`${what} 加到稍后听`, `${what} 加到稍後聽`, `Listen to ${what} later`, `${what} をあとで聴く`, `${what} 나중에 듣기`]),

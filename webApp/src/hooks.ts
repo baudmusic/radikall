@@ -8,8 +8,17 @@ import type { RefObject } from "react";
 export function useClock(intervalMs: number): Date {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const timerId = window.setInterval(() => startTransition(() => setNow(new Date())), intervalMs);
-    return () => window.clearInterval(timerId);
+    const tick = () => startTransition(() => setNow(new Date()));
+    const timerId = window.setInterval(tick, intervalMs);
+    // 在后台时计时器会停：切回来马上对一次表，不等下一格。
+    const handleVisible = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    document.addEventListener("visibilitychange", handleVisible);
+    return () => {
+      window.clearInterval(timerId);
+      document.removeEventListener("visibilitychange", handleVisible);
+    };
   }, [intervalMs]);
   return now;
 }

@@ -40,5 +40,5 @@ export function Reveal({ show: here, children }: { show: boolean; children: Reac
     motion.onfinish = () => setHiding(false);
     return () => motion.cancel();
   }, [show]);
-  return <div ref={ref} className="reveal">{show || hiding ? <div className={show ? "appear" : "vanish"}>{show ? children : kept.current}</div> : null}</div>;
+  return <div ref={ref} className="reveal-box">{show || hiding ? <div className={show ? "appear" : "vanish"}>{show ? children : kept.current}</div> : null}</div>;
 }

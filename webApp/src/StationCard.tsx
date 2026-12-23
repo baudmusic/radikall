@@ -1,5 +1,5 @@
-import { useState } from "react";
 import type { CSSProperties } from "react";
+import { useImage } from "./images";
 import { fitLogo, wideLogoUrl } from "./stationLogo";
 import type { StationProgramSlot, StationSummary } from "./types";
 
@@ -55,8 +55,7 @@ export function StationCard({
   onSelect: () => void;
 }) {
   const scale = emphasized ? 1.2 : 1;
-  const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
-  const coverUrl = program?.imageUrl && program.imageUrl !== failedCoverUrl ? program.imageUrl : null;
+  const { src: coverUrl, onError } = useImage(program?.imageUrl || null);
   const performer = emphasized ? null : program?.performer;
   // 没有节目数据时台名本身就是标题，不再重复放眉标；台号和地区标签放到下面一行。
   const unavailable = programState === "unavailable";
@@ -72,7 +71,7 @@ export function StationCard({
       alt=""
       loading="lazy"
       referrerPolicy="no-referrer"
-      onError={() => setFailedCoverUrl(coverUrl)}
+      onError={onError}
     />
   ) : null;
 
@@ -162,13 +161,12 @@ function EqualizerIcon({ playing }: { playing: boolean }) {
  * 「我的」里收藏的电台格子用它（格子自己的边框和底色在外面）。
  */
 export function StationArt({ station, coverUrl, scale }: { station: StationSummary; coverUrl: string | null; scale: number }) {
-  const [failedCoverUrl, setFailedCoverUrl] = useState<string | null>(null);
-  const shown = coverUrl && coverUrl !== failedCoverUrl ? coverUrl : null;
+  const { src: shown, onError } = useImage(coverUrl || null);
   return (
     <span className={`station-art ${shown ? "" : "solo"}`}>
       {shown ? (
         <>
-          <img className="station-cover" src={shown} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailedCoverUrl(shown)} />
+          <img className="station-cover" src={shown} alt="" loading="lazy" referrerPolicy="no-referrer" onError={onError} />
           <span className="station-logo-strip">
             <StationLogo station={station} size={STRIP_LOGO} scale={scale} />
           </span>
@@ -190,8 +188,8 @@ export function StationLogo({
   size: { maxW: number; maxH: number; area: number };
   scale: number;
 }) {
-  const [failed, setFailed] = useState(false);
-  const box = failed ? null : fitLogo(station.id, size.maxW * scale, size.maxH * scale, size.area * scale * scale);
+  const wide = useImage(wideLogoUrl(station.id));
+  const box = wide.src == null ? null : fitLogo(station.id, size.maxW * scale, size.maxH * scale, size.area * scale * scale);
 
   if (box == null) {
     return (
@@ -209,11 +207,11 @@ export function StationLogo({
   return (
     <span className="station-logo-crop" style={{ width: box.inkW, height: box.inkH }}>
       <img
-        src={wideLogoUrl(station.id)}
+        src={wide.src ?? undefined}
         alt=""
         loading="lazy"
         referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
+        onError={wide.onError}
         style={{ width: box.imgW, height: box.imgH, left: -box.offsetX, top: -box.offsetY }}
       />
     </span>

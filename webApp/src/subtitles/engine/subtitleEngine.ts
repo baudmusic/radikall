@@ -182,10 +182,15 @@ interface Run {
   lastText: string;
 }
 
+/** 音乐从处理范围的最开头就在响（差这么点以内），说明是从歌的中间开始听的。 */
+const CUT_START_MS = 4_000;
+
 /** 一段连着的音乐。 */
 export interface MusicSpan {
   start: number;
   end: number;
+  /** 从歌的中间开始听的：start 只是开始处理的那一刻，歌其实更早就响了。 */
+  cutStart?: boolean;
 }
 
 export interface CueLookup {
@@ -417,7 +422,10 @@ export class SubtitleEngine {
 
   /** 播放位置所在（或者 aheadMs 以内就要开始）的那段音乐。 */
   musicAt(position: number, aheadMs = 0): MusicSpan | null {
-    return this.spans.find((span) => position + aheadMs >= span.start && position < span.end) ?? null;
+    const span = this.spans.find((item) => position + aheadMs >= item.start && position < item.end);
+    if (span == null) return null;
+    const cutStart = this.runs.some((run) => span.start >= run.start - 1_000 && span.start <= run.start + CUT_START_MS);
+    return { ...span, cutStart };
   }
 
   /** 有没有在翻译（没填 key 时只有日文）。 */

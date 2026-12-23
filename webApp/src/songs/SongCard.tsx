@@ -1,4 +1,4 @@
-import { broadcastClock, broadcastDayKey, isReplayableAt } from "../broadcastDay";
+import { broadcastClock, broadcastDayKey, canListenFrom } from "../broadcastDay";
 import { songKey, useLibrary, type HeardAt } from "../library";
 import type { SongRef } from "../moments";
 import { ExternalIcon } from "../nowPlaying/icons";
@@ -9,7 +9,7 @@ import { RoundButton } from "../search/SearchView";
 import { ChevronRightIcon, CopyIcon, HeartIcon, ShareIcon, SmallPlayIcon } from "../sections/icons";
 import { SectionHead } from "../sections/MainTabs";
 import type { LanguageCode } from "../types";
-import { songLinks } from "./services";
+import { useSongLinks } from "./services";
 
 /** 「12/20 周日 14:46」 */
 export function heardWhen(heard: HeardAt, language: LanguageCode): string {
@@ -48,7 +48,8 @@ export function SongCard({
   const times = [...(heard != null ? [heard] : []), ...(saved?.heard ?? [])]
     .filter((item, index, all) => all.findIndex((other) => other.stationId === item.stationId && other.at === item.at) === index)
     .sort((a, b) => b.at.localeCompare(a.at));
-  const shareable = onShare == null ? null : times.find((item) => isReplayableAt(item, now)) ?? null;
+  const shareable = onShare == null ? null : times.find((item) => canListenFrom(item, item.at, now)) ?? null;
+  const links = useSongLinks(song);
   return (
     <div className="song-card">
       <div className="song-card-top">
@@ -85,7 +86,7 @@ export function SongCard({
             <span className="section-sub">{copy.heardHint}</span>
           </SectionHead>
           {times.map((item) => {
-            const playable = isReplayableAt(item, now);
+            const playable = canListenFrom(item, item.at, now);
             const when = heardWhen(item, language);
             return (
               <div key={`${item.stationId}@${item.at}`} className="detail-airing">
@@ -109,12 +110,18 @@ export function SongCard({
         <SectionHead title={copy.fullVersion}>
           <span className="section-sub">{copy.fullVersionHint}</span>
         </SectionHead>
-        {songLinks(song).map((link) => (
+        {links.map((link) => (link.href != null ? (
           <a key={link.name} className="song-service" href={link.href} target="_blank" rel="noreferrer">
             <span>{link.name}</span>
+            {link.state === "search" ? <em>{copy.serviceSearch}</em> : null}
             <ExternalIcon />
           </a>
-        ))}
+        ) : (
+          <div key={link.name} className="song-service off">
+            <span>{link.name}</span>
+            <em>{link.state === "none" ? copy.serviceNone : copy.serviceFinding}</em>
+          </div>
+        )))}
       </section>
     </div>
   );

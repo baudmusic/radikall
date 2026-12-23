@@ -130,6 +130,8 @@ interface ItunesRow {
   trackName?: string;
   artistName?: string;
   artworkUrl100?: string;
+  trackViewUrl?: string;
+  collectionViewUrl?: string;
 }
 
 /** 被限速时整体停一分钟。出错抛异常，不能当成「没有封面」记下来。 */
@@ -200,20 +202,10 @@ async function search(key: string, song: Song): Promise<void> {
   inFlight.add(key);
   searches += 1;
   try {
-    const names = artistNames(song.artist);
-    // 日本区把欧美歌手写成片假名，对不上；拉丁字母的歌手到美国区查。
-    const japanese = hasJapanese(song.artist);
-    const rows = await ask("search", {
-      term: `${bareName(song.title)} ${names[1] ?? names[0] ?? ""}`.trim(),
-      entity: "song",
-      country: japanese ? "jp" : "us",
-      lang: japanese ? "ja_jp" : "en_us",
-      limit: "15",
-    });
-    const found = pickSong(song.title, song.artist, rows.map((row) => ({ title: row.trackName ?? "", artist: row.artistName ?? "", url: artwork(row) })));
+    const found = await searchSong(song);
     wanted.delete(key);
     failedOnce.delete(key);
-    settle(key, found?.url ?? "");
+    settle(key, found == null ? "" : artwork(found));
   } catch {
     wanted.delete(key);
     if (failedOnce.delete(key) || !listeners.has(key)) {
@@ -227,6 +219,38 @@ async function search(key: string, song: Song): Promise<void> {
     inFlight.delete(key);
     pumpIn(0);
   }
+}
+
+/** 歌曲页的地址：去掉统计参数；到美国区查的换回日本区（同一首歌各区编号一样）。 */
+function songPage(row: ItunesRow | undefined): string | null {
+  const url = row?.trackViewUrl ?? row?.collectionViewUrl;
+  return url == null ? null : url.replace(/[?&]uo=\d+/u, "").replace("music.apple.com/us/", "music.apple.com/jp/");
+}
+
+/** Apple Music 上确切的这首歌（歌曲卡「去听完整版」）；没有时为 null，查不成时抛出。和找封面共用每分钟的次数。 */
+export async function findOnAppleMusic(song: Song): Promise<string | null> {
+  if (pausedUntil > Date.now()) throw new Error("iTunes: 限速中");
+  if (song.appleId != null) {
+    const rows = await ask("lookup", { country: "jp", id: song.appleId });
+    const page = songPage(rows.find((row) => String(row.trackId) === String(song.appleId)) ?? rows[0]);
+    if (page != null) return page;
+  }
+  return songPage(await searchSong(song));
+}
+
+/** 按歌名、歌手搜，歌名和歌手都对得上的那条。 */
+async function searchSong(song: Song): Promise<ItunesRow | undefined> {
+  const names = artistNames(song.artist);
+  // 日本区把欧美歌手写成片假名，对不上；拉丁字母的歌手到美国区查。
+  const japanese = hasJapanese(song.artist);
+  const rows = await ask("search", {
+    term: `${bareName(song.title)} ${names[1] ?? names[0] ?? ""}`.trim(),
+    entity: "song",
+    country: japanese ? "jp" : "us",
+    lang: japanese ? "ja_jp" : "en_us",
+    limit: "15",
+  });
+  return pickSong(song.title, song.artist, rows.map((row) => ({ title: row.trackName ?? "", artist: row.artistName ?? "", row })))?.row;
 }
 
 // ---- 给界面用

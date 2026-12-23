@@ -448,14 +448,21 @@ export function isHalfHeard(entry: HistoryEntry, now: number): boolean {
 }
 
 /**
- * 稍后听要列出来的：快到期的排前面，还没播的排最后。听到一半的整档归「继续收听」，这里不列，免得同一档出现两次。
+ * 稍后听的顺序：现在能听的在前，快到期的排最前；还没播的在后。
+ * 加了就一定列出来，听到一半的也列（以前只留在「继续收听」里，看着就像没加上）。
  */
-export function laterQueue(library: Pick<LibraryState, "later" | "history">, now: number): LaterItem[] {
-  const half = new Set(library.history.filter((entry) => isHalfHeard(entry, now)).map((entry) => `${entry.stationId}@${entry.programStartAt}`));
+export function laterQueue(library: Pick<LibraryState, "later">, now: number): LaterItem[] {
   const rank = (item: LaterItem) => (programStatusAt(item, now) === "replayable" ? 0 : 1);
   return library.later
-    .filter((item) => programStatusAt(item, now) !== "not-replayable" && (item.part != null || !half.has(`${item.stationId}@${item.startAt}`)))
+    .filter((item) => programStatusAt(item, now) !== "not-replayable")
     .sort((a, b) => rank(a) - rank(b) || a.startAt.localeCompare(b.startAt));
+}
+
+/** 稍后听的这一档以前听到了哪里（yyyyMMddHHmmss）；没听过、快听完了、只加了其中一段的为 null。 */
+export function laterResumeAt(library: Pick<LibraryState, "history">, item: LaterItem, now: number): string | null {
+  if (item.part != null) return null;
+  const entry = library.history.find((it) => it.replay && it.stationId === item.stationId && it.programStartAt === item.startAt);
+  return entry != null && isHalfHeard(entry, now) ? entry.positionAt : null;
 }
 
 /** 每周的提醒：挪到 now 之后最近的那一周。 */

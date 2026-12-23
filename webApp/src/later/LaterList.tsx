@@ -1,5 +1,5 @@
 import { broadcastClock, broadcastDayKey, broadcastDayKeyAt, parseTokyoCompactTimestamp, programStatusAt, replayExpiresAt } from "../broadcastDay";
-import { laterKey, type LaterItem } from "../library";
+import { laterKey, laterResumeAt, useLibrary, type LaterItem } from "../library";
 import type { LibraryCopy } from "../libraryCopy";
 import { dayLabel, monthDay } from "../nowPlaying/time";
 import type { SavedCopy } from "../savedCopy";
@@ -18,6 +18,13 @@ export function laterMinutes(item: LaterItem): number {
   const from = parseTokyoCompactTimestamp(item.part?.from ?? item.startAt);
   const to = parseTokyoCompactTimestamp(item.part?.to ?? item.endAt);
   return from == null || to == null ? 0 : Math.max(1, Math.round((to - from) / 60_000));
+}
+
+/** 还要听多久（分钟）：听到一半的只算剩下的。 */
+function minutesToGo(library: Parameters<typeof laterResumeAt>[0], item: LaterItem, now: number): number {
+  const resume = parseTokyoCompactTimestamp(laterResumeAt(library, item, now) ?? "");
+  const end = parseTokyoCompactTimestamp(item.endAt);
+  return resume != null && end != null ? Math.max(1, Math.round((end - resume) / 60_000)) : laterMinutes(item);
 }
 
 /** 还能听几个播出日（今天算一天）。 */
@@ -51,9 +58,11 @@ export function LaterRow({
   onOpen: () => void;
   onRemove: () => void;
 }) {
+  const library = useLibrary();
   const ready = programStatusAt(item, now) === "replayable";
   const day = broadcastDayKey(item.startAt);
-  const length = copy.hoursMinutes(laterMinutes(item));
+  // 听到一半的写还剩多久，▶ 从那里接着放。
+  const length = laterResumeAt(library, item, now) != null ? lcopy.remainingShort(minutesToGo(library, item, now)) : copy.hoursMinutes(laterMinutes(item));
   const title = item.part?.title ?? item.title;
   const days = daysLeft(item, now);
   const last = ready && days <= 1;
@@ -122,6 +131,7 @@ export function LaterList({
   onRemove: (item: LaterItem) => void;
   onAutoNext: (on: boolean) => void;
 }) {
+  const library = useLibrary();
   const ready = items.filter((item) => programStatusAt(item, now) === "replayable");
   const waiting = items.filter((item) => programStatusAt(item, now) !== "replayable");
   const row = (item: LaterItem, leave: () => void) => (
@@ -141,7 +151,7 @@ export function LaterList({
   return (
     <div className="saved-list">
       <div className="saved-list-head">
-        <span className="tnum">{copy.laterSummary(items.length, copy.hoursMinutes(items.reduce((sum, item) => sum + laterMinutes(item), 0)))}</span>
+        <span className="tnum">{copy.laterSummary(items.length, copy.hoursMinutes(items.reduce((sum, item) => sum + minutesToGo(library, item, now), 0)))}</span>
         <label className="later-auto">
           <span>{copy.autoNext}</span>
           <button

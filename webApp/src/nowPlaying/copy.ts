@@ -45,6 +45,9 @@ export interface PlayerCopy {
   subtitlesTab: string;
   today: string;
   songCount: (count: number) => string;
+  talkCount: (count: number) => string;
+  /** 展开别的节目，那一档没有谈话章节。 */
+  noTalk: string;
   playFromSong: (time: string) => string;
   /** 日志里已经播完、可以回听的节目右边的 ▶。 */
   playProgram: (title: string) => string;
@@ -129,6 +132,8 @@ const zhCn: PlayerCopy = {
   subtitlesTab: "字幕",
   today: "今天",
   songCount: (n) => `${n} 首歌`,
+  talkCount: (n) => `${n} 段谈话`,
+  noTalk: "这一档没有谈话章节",
   playFromSong: (t) => `从 ${t} 这首开始听`,
   playProgram: (title) => `从头回听「${title}」`,
   stationCount: (n) => `${n} 个电台`,
@@ -208,6 +213,8 @@ const zhTw: PlayerCopy = {
   subtitlesTab: "字幕",
   today: "今天",
   songCount: (n) => `${n} 首歌`,
+  talkCount: (n) => `${n} 段談話`,
+  noTalk: "這一檔沒有談話章節",
   playFromSong: (t) => `從 ${t} 這首開始聽`,
   playProgram: (title) => `從頭回聽「${title}」`,
   stationCount: (n) => `${n} 個電台`,
@@ -287,6 +294,8 @@ const en: PlayerCopy = {
   subtitlesTab: "Subtitles",
   today: "Today",
   songCount: (n) => (n === 1 ? "1 song" : `${n} songs`),
+  talkCount: (n) => (n === 1 ? "1 talk" : `${n} talks`),
+  noTalk: "No talk chapters for this program",
   playFromSong: (t) => `Listen from the song at ${t}`,
   playProgram: (title) => `Replay “${title}” from the start`,
   stationCount: (n) => (n === 1 ? "1 station" : `${n} stations`),
@@ -366,6 +375,8 @@ const ja: PlayerCopy = {
   subtitlesTab: "字幕",
   today: "今日",
   songCount: (n) => `${n} 曲`,
+  talkCount: (n) => `トーク ${n}`,
+  noTalk: "この番組にトークのチャプターはありません",
   playFromSong: (t) => `${t} の曲から聴く`,
   playProgram: (title) => `「${title}」を最初から聴く`,
   stationCount: (n) => `${n} 局`,
@@ -445,6 +456,8 @@ const ko: PlayerCopy = {
   subtitlesTab: "자막",
   today: "오늘",
   songCount: (n) => `${n}곡`,
+  talkCount: (n) => `토크 ${n}`,
+  noTalk: "이 프로그램에는 토크 챕터가 없습니다",
   playFromSong: (t) => `${t} 곡부터 듣기`,
   playProgram: (title) => `「${title}」 처음부터 다시 듣기`,
   stationCount: (n) => `방송국 ${n}곳`,
