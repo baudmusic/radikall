@@ -60,8 +60,11 @@ export interface ProgramEntry {
 export interface OnAirSong {
   title: string;
   artist: string;
+  /** 没有封面（radiko 给的是灰图）时为 null。 */
   imageUrl: string | null;
   stampDate: string;
+  /** 没有封面的歌在 iTunes 上的编号；radiko 只给一部分歌。 */
+  appleId?: string | null;
 }
 
 export interface BootstrapResponse {

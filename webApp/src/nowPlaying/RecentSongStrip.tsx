@@ -1,4 +1,8 @@
+import { useMemo, useRef, useState } from "react";
+import { isGreyCover } from "../covers/greyCover";
+import { forgetCover, useSongCover } from "../covers/songCovers";
 import type { OnAirSong } from "../types";
+import { colorBlocks } from "./colorBlocks";
 import { MusicIcon } from "./icons";
 
 /**
@@ -23,15 +27,57 @@ export function RecentSongStrip({ song, note }: { song: OnAirSong; note: string 
   );
 }
 
-/** 歌的封面；没有封面时用一块淡色底加音符。 */
+/** 歌的封面。radiko 没给的（灰图）到 iTunes 找，找不到就是这首歌自己的彩色色块。 */
 export function SongArt({ song, className }: { song: OnAirSong; className: string }) {
+  const { imageUrl } = song;
+  if (imageUrl == null || isGreyCover(imageUrl)) {
+    return <MissingCover key={`${song.title}\n${song.artist}`} song={song} className={className} />;
+  }
   return (
     <div className={`song-art ${className}`}>
-      {song.imageUrl ? (
-        <img src={song.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
-      ) : (
-        <MusicIcon size={14} />
-      )}
+      <img src={imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
+    </div>
+  );
+}
+
+/** 先放色块，封面到了再淡入盖住；找不到就一直是色块。 */
+function MissingCover({ song, className }: { song: OnAirSong; className: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  const url = useSongCover(song, box);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const { colors, shapes, turns } = useMemo(() => colorBlocks(song.title, song.artist), [song.title, song.artist]);
+  const image = url == null || failed ? null : (
+    <img
+      src={url}
+      alt=""
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      data-loaded={loaded ? "" : undefined}
+      onLoad={() => setLoaded(true)}
+      onError={() => {
+        setFailed(true);
+        forgetCover(song);
+      }}
+    />
+  );
+  return (
+    <div ref={box} className={`song-art blocks ${className}`}>
+      <svg viewBox="0 0 1 1" aria-hidden="true">
+        <g transform={`rotate(${turns * 90} 0.5 0.5)`}>
+          <rect width="1" height="1" fill={colors[0]} />
+          {shapes.map((shape, index) =>
+            shape.kind === "rect" ? (
+              <rect key={index} x={shape.x} y={shape.y} width={shape.width} height={shape.height} fill={colors[shape.color]} />
+            ) : shape.kind === "circle" ? (
+              <circle key={index} cx={shape.x} cy={shape.y} r={shape.radius} fill={colors[shape.color]} />
+            ) : (
+              <polygon key={index} points={shape.points.join(" ")} fill={colors[shape.color]} />
+            ),
+          )}
+        </g>
+      </svg>
+      {image}
     </div>
   );
 }

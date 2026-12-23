@@ -1,3 +1,4 @@
+import { isGreyCover } from "../../src/covers/greyCover";
 import type {
   AreaNowPlayingResponse,
   NowPlayingResponse,
@@ -256,8 +257,14 @@ interface NoasPayload {
         medium?: string;
         small?: string;
       };
+      shops?: { itunes?: string };
     };
   }>;
+}
+
+/** 购买链接里的编号：…/album/歌名/专辑号?i=单曲号。 */
+function appleIdOf(link: string | undefined): string | null {
+  return /[?&]i=(\d+)/u.exec(link ?? "")?.[1] ?? /\/(\d+)(?:\?|$)/u.exec(link ?? "")?.[1] ?? null;
 }
 
 /** noas 接口的结果，按播出时间从新到旧排好。 */
@@ -271,12 +278,16 @@ function parseOnAirSongs(payload: NoasPayload): OnAirSong[] {
         return null;
       }
 
+      const image = item.music?.image?.large ?? item.music?.image?.medium ?? item.music?.image?.small ?? null;
+      const imageUrl = isGreyCover(image) ? null : image;
       return {
         // 歌名和艺人名同样会带 `&amp;` 和大量全角英数（「TOHJI， SKRILLEX &amp; MECHATOK」「Ｍｒｓ．ＧＲＥＥＮ　ＡＰＰＬＥ」）。
         title: narrowAlphanumerics(decodeXmlText(title)),
         artist: narrowAlphanumerics(decodeXmlText(artist)),
-        imageUrl: item.music?.image?.large ?? item.music?.image?.medium ?? item.music?.image?.small ?? null,
+        imageUrl,
         stampDate,
+        // 灰封面的歌由浏览器自己去 iTunes 找（covers/songCovers.ts）：有编号就能一次查一批。
+        ...(imageUrl == null ? { appleId: appleIdOf(item.music?.shops?.itunes) } : {}),
       } satisfies OnAirSong;
     })
     .filter((song): song is OnAirSong => song != null)

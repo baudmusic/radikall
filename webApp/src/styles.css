@@ -2344,6 +2344,29 @@ a {
   object-fit: cover;
 }
 
+/* radiko 没给封面的歌：底下是这首歌自己的彩色色块，封面找到后淡入盖在上面。 */
+.song-art.blocks {
+  position: relative;
+  background: none;
+}
+
+.song-art.blocks svg,
+.song-art.blocks img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.song-art.blocks img {
+  opacity: 0;
+  transition: opacity 420ms var(--ease);
+}
+
+.song-art.blocks img[data-loaded] {
+  opacity: 1;
+}
+
 .song-strip {
   display: flex;
   align-items: center;
