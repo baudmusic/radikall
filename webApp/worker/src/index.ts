@@ -55,6 +55,11 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
     return jsonResponse(bootstrapData);
   }
 
+  // 做分享图用的节目图、人物照：radiko 的图片服务器不允许别的网站画进图片里，由这里转一次。只在打开分享面板时用。
+  if (path === "/api/image" && request.method === "GET") {
+    return proxyRadikoImage(url.searchParams.get("u") ?? "");
+  }
+
   // 节目搜索：原样转给 radiko 官方的搜索接口（浏览器直接请求会被跨域挡住）。换写、合并在前端做（search/understand.ts）。
   if (path === "/api/search" && request.method === "GET") {
     const key = url.searchParams.get("key")?.trim() ?? "";
@@ -269,6 +274,22 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
   }
 
   return env.ASSETS.fetch(request);
+}
+
+const IMAGE_HOSTS = new Set(["program-static.cf.radiko.jp", "ac-static.cf.radiko.jp", "radiko.jp"]);
+
+/** 只转发 radiko 图片服务器上的图片，不当成任意地址的代理。 */
+async function proxyRadikoImage(address: string): Promise<Response> {
+  const target = URL.canParse(address) ? new URL(address) : null;
+  if (target == null || target.protocol !== "https:" || !IMAGE_HOSTS.has(target.hostname) || !/\.(?:png|jpe?g|gif|webp)$/iu.test(target.pathname)) {
+    return new Response(null, { status: 404 });
+  }
+  const upstream = await fetch(`https://${target.hostname}${target.pathname}`, { redirect: "manual" });
+  const contentType = upstream.headers.get("content-type") ?? "";
+  if (!upstream.ok || !contentType.startsWith("image/")) {
+    return new Response(null, { status: 502 });
+  }
+  return new Response(upstream.body, { headers: { "Content-Type": contentType, "Cache-Control": "public, max-age=604800" } });
 }
 
 function filterStations(areaId: string | null, query: string): StationSummary[] {
