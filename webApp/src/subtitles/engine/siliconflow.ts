@@ -8,7 +8,11 @@ import { SF_BASE, SF_INTL_BASE, type Provider } from "../providers";
 
 export { ASR_MODEL, MT_MODEL, SF_BASE, SF_INTL_BASE } from "../providers";
 
-const authHeaders = (provider: Provider): Record<string, string> => (provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {});
+/** 带中文的 key 放不进请求头，fetch 会直接抛错，被当成断网一直重试：在这里说清楚是 key 的问题。 */
+function authHeaders(provider: Provider): Record<string, string> {
+  if (keyShape(provider.apiKey).nonAscii) throw new ApiError(401, "key 里混进了中文或其他字符");
+  return provider.apiKey ? { Authorization: `Bearer ${provider.apiKey}` } : {};
+}
 
 /** 硅基流动的接口（默认组合，或者自定义里填的也是硅基流动）：可以带它专有的 enable_thinking 等参数。 */
 const siliconFlowLike = (provider: Provider) => !provider.custom || /^https:\/\/api\.siliconflow\.(cn|com)\//.test(`${provider.baseUrl}/`);
@@ -215,6 +219,7 @@ export async function checkEndpoint(provider: Provider): Promise<EndpointCheck> 
   try {
     response = await request(`${provider.baseUrl}/models`, { headers: authHeaders(provider) });
   } catch (error) {
+    if (error instanceof ApiError && error.kind === "http") return { ok: false, reason: "http", status: error.status, detail: error.message };
     return { ok: false, reason: "network", detail: (error as Error).message };
   }
   if (response.ok) {

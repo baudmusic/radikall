@@ -3,6 +3,7 @@ package com.radiko.subtitles
 import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.program.tokyoIsoTimestamp
 import com.radiko.station.ProgramEntry
+import com.radiko.subtitles.engine.ApiError
 import com.radiko.subtitles.engine.EngineOptions
 import com.radiko.subtitles.engine.EngineStatus
 import com.radiko.subtitles.engine.MasterRequest
@@ -13,6 +14,7 @@ import com.radiko.subtitles.engine.SubtitleEngine
 import com.radiko.subtitles.engine.SubtitleSnapshot
 import com.radiko.subtitles.engine.TimefreeSource
 import com.radiko.subtitles.engine.Yamnet
+import com.radiko.subtitles.engine.problemOf
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.MockRequestHandleScope
@@ -28,6 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -189,6 +192,15 @@ class SubtitleEngineTest {
                 assertTrue("asr fault" in failed.problem.detail)
             }
         }
+    }
+
+    /** 中文输入法把 key 打成了带汉字的：说是 key 的问题，不当成断网一直重试。 */
+    @Test
+    fun aKeyWithStrayCharactersIsAKeyProblem() = runBlocking {
+        val api = SubtitleApi(HttpClient(MockEngine { error("不该发出去") }))
+        val bad = Provider(custom = false, baseUrl = "https://asr.test/v1", apiKey = "sk-泼", model = "asr")
+        val error = assertFailsWith<ApiError> { api.transcribe(bad, ByteArray(8)) }
+        assertEquals(ProblemKind.Key, problemOf(error).kind)
     }
 
     @Test

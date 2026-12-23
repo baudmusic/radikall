@@ -213,6 +213,9 @@ internal class SubtitleApi(client: HttpClient) {
     }
 
     private fun HttpRequestBuilder.authorize(provider: Provider) {
+        // 带中文的 key 放不进请求头，发送时才报错，会被当成断网一直重试：在这里直接说是 key 的问题。
+        // 手机上用中文输入法打字、没点「验证」就打开字幕时会碰到（12-23 安卓真机）。
+        if (KeyShape(provider.apiKey).nonAscii) throw ApiError(401, "key 里混进了中文或其他字符")
         if (provider.apiKey.isNotEmpty()) header(HttpHeaders.Authorization, "Bearer ${provider.apiKey}")
     }
 
