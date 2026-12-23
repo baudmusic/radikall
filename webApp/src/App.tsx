@@ -120,6 +120,8 @@ const DEFAULT_PLAYBACK_STATE: PlaybackState = {
 };
 
 const DETAILS_REFRESH_MS = 60_000;
+/** 节目表一周才改几次。 */
+const SCHEDULE_REFRESH_MS = 30 * 60_000;
 const EMPTY_PROGRAMS: ProgramEntry[] = [];
 /** 直播字幕要一档节目当背景；节目表还没到时只知道是哪个台。 */
 const emptyProgram = (stationId: string): ProgramEntry => ({
@@ -170,6 +172,8 @@ export default function App() {
   const [schedule, setSchedule] = useState<ScheduleResponse | null>(null);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [detailsError, setDetailsError] = useState<string | null>(null);
+  /** 该更新的话，马上更新「正在播出」和节目表。 */
+  const refreshDetailsRef = useRef<(() => void) | null>(null);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [cacheClearMessage, setCacheClearMessage] = useState<string | null>(null);
   const [installPromptEvent, setInstallPromptEvent] = useState<DeferredInstallPromptEvent | null>(null);
@@ -567,25 +571,51 @@ export default function App() {
 
     const stationId = detailRequestStation.id;
     let cancelled = false;
+    let loading = false;
+    let nowPlayingAt = 0;
+    let scheduleAt = 0;
+    let programEndsAt = 0;
     const timerId = window.setInterval(() => {
       void loadDetails();
     }, DETAILS_REFRESH_MS);
 
+    /**
+     * 每分钟看一次要不要取，不是每次都取（Worker 每天的请求次数有上限；以前每个听众每小时固定 120 次）：
+     * 「正在播出」只在看着直播时每分钟取，因为只有歌在变；锁屏、切到后台、回听旧节目时等这一档播完再取，锁屏上的标题照样会换。
+     */
     async function loadDetails(): Promise<void> {
+      const now = Date.now();
+      const replayed = replayRef.current?.program.endAt;
+      const watchingLive = !document.hidden && (replayed == null || (parseTokyoCompactTimestamp(replayed) ?? 0) > now);
+      const wantsNowPlaying = now >= programEndsAt || (watchingLive && now - nowPlayingAt >= DETAILS_REFRESH_MS - 5_000);
+      const wantsSchedule = now - scheduleAt >= SCHEDULE_REFRESH_MS;
+      if (loading || (!wantsNowPlaying && !wantsSchedule)) {
+        return;
+      }
+      loading = true;
       try {
         setDetailsLoading(true);
         setDetailsError(null);
         const [nowPlayingResponse, scheduleResponse] = await Promise.all([
-          api.getNowPlaying(stationId),
-          api.getSchedule(stationId),
+          wantsNowPlaying ? api.getNowPlaying(stationId) : null,
+          wantsSchedule ? api.getSchedule(stationId) : null,
         ]);
 
         if (cancelled) {
           return;
         }
 
+        if (scheduleResponse != null) {
+          scheduleAt = now;
+          setSchedule(scheduleResponse);
+        }
+        if (nowPlayingResponse == null) {
+          return;
+        }
+        nowPlayingAt = now;
+        // 停播的时段没有节目，过几分钟再看。
+        programEndsAt = parseTokyoCompactTimestamp(nowPlayingResponse.currentProgram?.endAt ?? "") ?? now + 5 * DETAILS_REFRESH_MS;
         setNowPlaying(nowPlayingResponse);
-        setSchedule(scheduleResponse);
         if (currentStationRef.current?.id === stationId) {
           setPlayback((previous) => ({
             ...previous,
@@ -597,19 +627,33 @@ export default function App() {
           setDetailsError(getErrorMessage(error));
         }
       } finally {
+        loading = false;
         if (!cancelled) {
           setDetailsLoading(false);
         }
       }
     }
 
-    void loadDetails();
+    const refresh = () => void loadDetails();
+    refresh();
+    refreshDetailsRef.current = refresh;
+    document.addEventListener("visibilitychange", refresh);
 
     return () => {
       cancelled = true;
       window.clearInterval(timerId);
+      document.removeEventListener("visibilitychange", refresh);
+      refreshDetailsRef.current = null;
     };
   }, [detailRequestStation?.id]);
+
+  // 回到直播：回听时没有更新「正在播出」，马上补一次。
+  const replaying = playback.replay != null;
+  useEffect(() => {
+    if (!replaying) {
+      refreshDetailsRef.current?.();
+    }
+  }, [replaying]);
 
   function showSettings(): void {
     startTransition(() => openOverlay("settings"));

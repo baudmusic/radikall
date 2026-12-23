@@ -11,7 +11,7 @@
  * 直播（v2，spec 第 5 节）用同一条流水线：播放器落后最新的分片 30 秒，这里有新分片就处理（live.ts），攒够一段就切。
  * 直播没有头尾，节目换档时换一份术语表（Scene），字幕不断。
  */
-import { api } from "../../api/client";
+import { songsBetween } from "../../nowPlaying/songsBetween";
 import { parseTokyoCompactTimestamp } from "../../broadcastDay";
 import { fetchTranscript, type TranscriptChunk } from "../../chapters/radikoContent";
 import type { LiveSessionResponse, ProgramEntry, TimefreeSessionResponse } from "../../types";
@@ -488,8 +488,7 @@ export class SubtitleEngine {
     scene.songsAt = performance.now();
     if (program.startAt === "" || program.endAt === "") return;
     try {
-      const response = await api.getSongs(program.stationId, program.startAt, program.endAt);
-      const songs = response.songs ?? [];
+      const songs = await songsBetween(program.stationId, program.startAt, program.endAt);
       let added = 0;
       for (const song of songs.slice(0, 30)) {
         if (song.artist && glossary.add({ ja: song.artist, note: "歌手" })) added++;
