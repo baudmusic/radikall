@@ -3,6 +3,7 @@ package com.radiko.ui.viewmodel
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
+import com.radiko.SpecialEdition
 import com.radiko.search.ProgramSearchRepository
 import com.radiko.platform.PlatformReminderScheduler
 import com.radiko.library.ListeningRecorder
@@ -36,6 +37,9 @@ object RadikoAppGraph {
         com.radiko.program.WeeklyProgramCache(fetch = programRepository::fetchWeeklyPrograms)
     }
 
+    /** 歌单没有封面的台（特供版的湘南ビーチFM）按歌名和歌手找封面。 */
+    val songCoverFinder: com.radiko.program.SongCoverFinder by lazy { com.radiko.program.SongCoverFinder(httpClient) }
+
     /** 各电台当前节目的缓存，首页卡片和播放器共用。 */
     val nowOnAirRepository: NowOnAirRepository by lazy {
         NowOnAirRepository(fetchArea = programRepository::fetchAreaNowPrograms)
@@ -61,7 +65,8 @@ object RadikoAppGraph {
         val currentVersion = { PlatformRuntimeInfo.versionName }
         AppUpdateChecker(
             currentVersion = currentVersion,
-            target = platformUpdateTarget,
+            // 特供版不提示升级：GitHub 上的是正式版，装上也没有湘南ビーチFM。
+            target = platformUpdateTarget.takeUnless { SpecialEdition.ENABLED },
             fetchReleases = AppUpdateChecker.githubFetcher(httpClient, currentVersion),
         )
     }

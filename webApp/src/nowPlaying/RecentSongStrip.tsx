@@ -30,11 +30,17 @@ export function RecentSongStrip({ song, note, heard }: { song: OnAirSong; note: 
   );
 }
 
+/** 歌单没有封面的台（特供版的湘南ビーチFM），封面地址指到 Worker 的这个接口，由它去找。 */
+const LOOKED_UP_COVER = "/api/shonan/cover?";
+
 /** 歌的封面。radiko 没给的（灰图）到 iTunes 找，找不到就是这首歌自己的彩色色块。 */
 export function SongArt({ song, className }: { song: OnAirSong; className: string }) {
   const { imageUrl } = song;
   if (imageUrl == null || isGreyCover(imageUrl)) {
-    return <MissingCover key={`${song.title}\n${song.artist}`} song={song} className={className} />;
+    return <MissingCover key={`${song.title}\n${song.artist}`} song={song} given={null} className={className} />;
+  }
+  if (imageUrl.startsWith(LOOKED_UP_COVER)) {
+    return <MissingCover key={imageUrl} song={song} given={imageUrl} className={className} />;
   }
   return (
     <div className={`song-art ${className}`}>
@@ -44,9 +50,10 @@ export function SongArt({ song, className }: { song: OnAirSong; className: strin
 }
 
 /** 先放色块，封面到了再淡入盖住；找不到就一直是色块。 */
-function MissingCover({ song, className }: { song: OnAirSong; className: string }) {
+function MissingCover({ song, given, className }: { song: OnAirSong; given: string | null; className: string }) {
   const box = useRef<HTMLDivElement>(null);
-  const url = useSongCover(song, box);
+  const found = useSongCover(given == null ? song : null, box);
+  const url = given ?? found;
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const { colors, shapes, turns } = useMemo(() => colorBlocks(song.title, song.artist), [song.title, song.artist]);
@@ -60,7 +67,7 @@ function MissingCover({ song, className }: { song: OnAirSong; className: string 
       onLoad={() => setLoaded(true)}
       onError={() => {
         setFailed(true);
-        forgetCover(song);
+        if (given == null) forgetCover(song);
       }}
     />
   );

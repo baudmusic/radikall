@@ -1,9 +1,13 @@
 package com.radiko.platform
 
+import com.radiko.SpecialEdition
 import java.util.prefs.Preferences
 
 actual object PlatformPreferences {
-    private val preferences = Preferences.userRoot().node("com.radiko.radikall.desktop")
+    /** 特供版的设置、收藏和正式版分开存：正式版不认识湘南ビーチFM。 */
+    val nodeName = if (SpecialEdition.ENABLED) "com.radiko.radikall.special" else "com.radiko.radikall.desktop"
+
+    private val preferences = Preferences.userRoot().node(nodeName)
 
     actual fun getString(key: String, defaultValue: String): String {
         return preferences.get(key, defaultValue)

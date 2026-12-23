@@ -11,7 +11,9 @@
     "typecheck:worker": "tsc -p tsconfig.worker.json",
     "build:cloudflare": "npm run generate:worker-data && npm run build && npm run typecheck:worker",
     "dev:cloudflare": "wrangler dev --config ../wrangler.jsonc",
-    "deploy:cloudflare": "wrangler deploy --config ../wrangler.jsonc"
+    "deploy:cloudflare": "wrangler deploy --config ../wrangler.jsonc",
+    "dev:special": "wrangler dev --config ../wrangler.special.jsonc",
+    "deploy:special": "wrangler deploy --config ../wrangler.special.jsonc"
   },
   "dependencies": {
     "@mediapipe/tasks-audio": "1.1.1",

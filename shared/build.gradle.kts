@@ -12,6 +12,21 @@ compose.resources {
     publicResClass = true
 }
 
+// 特供版（多一个湘南ビーチFM，给朋友和自己用）：构建时加 -Pradikall.special=true。正式版不加，ENABLED 就是 false。
+val specialEdition = providers.gradleProperty("radikall.special").map { it.toBoolean() }.orElse(false)
+val generateSpecialEdition by tasks.registering {
+    val enabled = specialEdition
+    val output = layout.buildDirectory.dir("generated/specialEdition/kotlin")
+    inputs.property("enabled", enabled)
+    outputs.dir(output)
+    doLast {
+        output.get().file("com/radiko/SpecialEdition.kt").asFile.apply {
+            parentFile.mkdirs()
+            writeText("package com.radiko\n\n/** 由 shared/build.gradle.kts 生成。 */\nobject SpecialEdition {\n    const val ENABLED: Boolean = ${enabled.get()}\n}\n")
+        }
+    }
+}
+
 kotlin {
     androidTarget {
         compilerOptions {
@@ -38,6 +53,7 @@ kotlin {
 
     sourceSets {
         val commonMain by getting {
+            kotlin.srcDir(generateSpecialEdition)
             dependencies {
                 implementation(compose.runtime)
                 implementation(compose.foundation)

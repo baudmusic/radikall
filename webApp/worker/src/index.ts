@@ -12,6 +12,7 @@ import {
   getAreaNowFeed,
 } from "./program";
 import { parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } from "../../src/broadcastDay";
+import { SHONAN_COVER_PATH, SHONAN_ID, SHONAN_IMAGE_PATH, shonanCover, shonanImage, shonanLiveUrl, shonanStation } from "./shonan";
 import { buildLiveStreamUrl, buildTimefreeStreamUrl, withLiveWindow, withTimefreeSeek } from "./stream";
 import type {
   Env,
@@ -51,8 +52,25 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
     return jsonResponse({ status: "ok" });
   }
 
+  const special = env.SPECIAL_EDITION === "1";
+  const stations = special ? [...bootstrapData.stations, shonanStation] : bootstrapData.stations;
+  const assertKnownStation = (stationId: string): StationSummary => {
+    const station = special && stationId === SHONAN_ID ? shonanStation : stationById.get(stationId);
+    if (station == null) {
+      throw new HttpError(404, `Unknown station: ${stationId}`);
+    }
+    return station;
+  };
+
   if (path === "/api/bootstrap" && request.method === "GET") {
-    return jsonResponse(bootstrapData);
+    return jsonResponse({ ...bootstrapData, stations });
+  }
+
+  if (special && path.startsWith(SHONAN_IMAGE_PATH) && request.method === "GET") {
+    return shonanImage(path);
+  }
+  if (special && path === SHONAN_COVER_PATH && request.method === "GET") {
+    return shonanCover(url.searchParams);
   }
 
   // 做分享图用的节目图、人物照：radiko 的图片服务器不允许别的网站画进图片里，由这里转一次。只在打开分享面板时用。
@@ -113,8 +131,7 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
   if (path === "/api/stations" && request.method === "GET") {
     const areaId = url.searchParams.get("areaId")?.trim() || null;
     const query = url.searchParams.get("query")?.trim().toLowerCase() ?? "";
-    const stations = filterStations(areaId, query);
-    return jsonResponse(stations);
+    return jsonResponse(filterStations(stations, areaId, query));
   }
 
   const nowPlayingMatch = path.match(/^\/api\/stations\/([^/]+)\/now-playing$/u);
@@ -131,7 +148,7 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
       throw new HttpError(404, `Unknown area: ${areaId}`);
     }
     // 允许浏览器缓存 60 秒：快速来回切地区时不必重复请求。
-    return jsonResponse(buildAreaNowPlayingResponse(await getAreaNowFeed(areaId)), 200, "public, max-age=60");
+    return jsonResponse(buildAreaNowPlayingResponse(await getAreaNowFeed(areaId, special)), 200, "public, max-age=60");
   }
 
   const scheduleMatch = path.match(/^\/api\/stations\/([^/]+)\/schedule$/u);
@@ -169,6 +186,19 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
   if (path === "/api/playback/live-session" && request.method === "POST") {
     const body = (await request.json()) as LiveSessionRequest;
     const station = assertKnownStation(body.stationId);
+    if (station.id === SHONAN_ID) {
+      // 一条公开的 MP3 流，浏览器直接连：不用 radiko 的认证，也不经 Worker。
+      const response: LiveSessionResponse = {
+        sessionId: "",
+        stationId: station.id,
+        resolvedAreaId: station.areaIds[0],
+        streamUrl: shonanLiveUrl,
+        fallbackStreamUrl: null,
+        currentProgram: await findCurrentProgramForStation(station.id).catch(() => null),
+        expiresAtEpochMillis: currentEpochMillis() + SESSION_TTL_MS,
+      };
+      return jsonResponse(response);
+    }
     const authSession = await authenticate(resolveAuthAreaId(station, body.preferredAreaId));
     const upstreamMasterUrl = await buildLiveStreamUrl(station.id);
     const currentProgram = await findCurrentProgramForStation(station.id, authSession.areaId);
@@ -292,8 +322,8 @@ async function proxyRadikoImage(address: string): Promise<Response> {
   return new Response(upstream.body, { headers: { "Content-Type": contentType, "Cache-Control": "public, max-age=604800" } });
 }
 
-function filterStations(areaId: string | null, query: string): StationSummary[] {
-  return bootstrapData.stations.filter((station) => {
+function filterStations(stations: StationSummary[], areaId: string | null, query: string): StationSummary[] {
+  return stations.filter((station) => {
     const matchesArea = areaId == null || station.areaIds.includes(areaId);
     if (!matchesArea) {
       return false;
@@ -335,12 +365,10 @@ function clampTimefreeSeek(value: unknown, ft: string, to: string): string {
   return tokyoCompactTimestamp(new Date(Math.max(start, Math.min(requested, latest))));
 }
 
-function assertKnownStation(stationId: string): StationSummary {
-  const station = stationById.get(stationId);
-  if (station == null) {
-    throw new HttpError(404, `Unknown station: ${stationId}`);
-  }
-  return station;
+/** 查询参数里 min–max 之间的整数；没给或不合规矩时为 undefined。 */
+function integerParam(url: URL, name: string, min: number, max: number): number | undefined {
+  const value = Number(url.searchParams.get(name));
+  return Number.isInteger(value) && value >= min && value <= max ? value : undefined;
 }
 
 async function resolvePlaybackToken(env: Env, token: string): Promise<PlaybackTokenPayload> {
@@ -349,12 +377,6 @@ async function resolvePlaybackToken(env: Env, token: string): Promise<PlaybackTo
     throw new HttpError(410, "Playback session expired");
   }
   return payload;
-}
-
-/** 查询参数里 min–max 之间的整数；没给或不合规矩时为 undefined。 */
-function integerParam(url: URL, name: string, min: number, max: number): number | undefined {
-  const value = Number(url.searchParams.get(name));
-  return Number.isInteger(value) && value >= min && value <= max ? value : undefined;
 }
 
 async function proxyUpstream(

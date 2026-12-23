@@ -13,6 +13,7 @@ import {
   parseTokyoCompactTimestamp,
   tokyoIsoTimestamp,
 } from "../../src/broadcastDay";
+import { SHONAN_AREA, SHONAN_ID, shonanLatestSongs, shonanNowPrograms, shonanSongs, shonanWeeklyPrograms } from "./shonan";
 import { narrowAlphanumerics, plainTextSummary } from "./text";
 
 const programRegex = /<prog\b([^>]*)>([\s\S]*?)<\/prog>/gu;
@@ -33,8 +34,16 @@ export interface AreaNowFeed {
 // workers.dev 上 Cache API 不保证可用，所以用 isolate 内存缓存：同一实例里并发和连续请求共用一次上游请求。
 const areaNowCache = new Map<string, { expiresAt: number; feed: Promise<AreaNowFeed> }>();
 
-/** radiko 按地区的 now 接口：一次拿到该地区所有电台的「当前 + 下一档」节目。 */
-export function getAreaNowFeed(areaId: string): Promise<AreaNowFeed> {
+/** radiko 按地区的 now 接口：一次拿到该地区所有电台的「当前 + 下一档」节目。特供版站点在神奈川县再加上湘南ビーチFM。 */
+export async function getAreaNowFeed(areaId: string, special = false): Promise<AreaNowFeed> {
+  if (!special || areaId !== SHONAN_AREA) {
+    return getRadikoAreaNowFeed(areaId);
+  }
+  const [feed, programs] = await Promise.all([getRadikoAreaNowFeed(areaId), shonanNowPrograms().catch(() => null)]);
+  return programs == null ? feed : { ...feed, programsByStation: new Map(feed.programsByStation).set(SHONAN_ID, programs) };
+}
+
+function getRadikoAreaNowFeed(areaId: string): Promise<AreaNowFeed> {
   const cached = areaNowCache.get(areaId);
   if (cached != null && cached.expiresAt > Date.now()) {
     return cached.feed;
@@ -140,6 +149,9 @@ export async function buildSongsResponse(stationId: string, from: string, to: st
  * 取不到再退回该台的周节目表（约 700KB）。
  */
 export async function findCurrentProgramForStation(stationId: string, areaId?: string): Promise<ProgramEntry | null> {
+  if (stationId === SHONAN_ID) {
+    return findCurrentProgram(await shonanNowPrograms());
+  }
   if (areaId != null) {
     try {
       const programs = (await getAreaNowFeed(areaId)).programsByStation.get(stationId);
@@ -155,6 +167,9 @@ export async function findCurrentProgramForStation(stationId: string, areaId?: s
 }
 
 async function fetchWeeklyPrograms(stationId: string): Promise<ProgramEntry[]> {
+  if (stationId === SHONAN_ID) {
+    return shonanWeeklyPrograms();
+  }
   const response = await fetch(`https://api.radiko.jp/program/v3/weekly/${encodeURIComponent(stationId)}.xml`);
   if (!response.ok) {
     throw new Error(`Failed to fetch weekly programs for ${stationId}: ${response.status}`);
@@ -201,6 +216,9 @@ function decodeXmlText(value: string): string {
 }
 
 async function fetchOnAirSongs(stationId: string, size: number): Promise<OnAirSong[]> {
+  if (stationId === SHONAN_ID) {
+    return shonanLatestSongs(size);
+  }
   try {
     const url = new URL(`https://api.radiko.jp/music/api/v1/noas/${encodeURIComponent(stationId)}/latest`);
     url.searchParams.set("size", String(size));
@@ -230,6 +248,9 @@ async function fetchSongsBetween(stationId: string, from: string, to: string): P
   const toMillis = parseTokyoCompactTimestamp(to);
   if (fromMillis == null || toMillis == null) {
     return [];
+  }
+  if (stationId === SHONAN_ID) {
+    return shonanSongs(fromMillis, toMillis);
   }
   try {
     const url = new URL(`https://api.radiko.jp/music/api/v1/noas/${encodeURIComponent(stationId)}`);

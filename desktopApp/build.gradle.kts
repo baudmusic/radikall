@@ -25,6 +25,9 @@ dependencies {
     implementation("net.java.dev.jna:jna-platform-jpms:5.14.0")
 }
 
+// 特供版：-Pradikall.special=true（见 shared/build.gradle.kts）。名字和输出目录都分开，不覆盖正式版的安装包。
+val specialEdition = providers.gradleProperty("radikall.special").map { it.toBoolean() }.orElse(false).get()
+
 compose.desktop {
     application {
         mainClass = "com.radiko.desktop.MainKt"
@@ -37,12 +40,13 @@ compose.desktop {
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Exe,
                 org.jetbrains.compose.desktop.application.dsl.TargetFormat.Msi,
             )
-            packageName = "Radikall"
+            packageName = if (specialEdition) "Radikall Special" else "Radikall"
+            if (specialEdition) outputBaseDir.set(layout.buildDirectory.dir("compose/binaries-special"))
             packageVersion = "1.0.2"
             windows {
                 iconFile.set(project.file("src/main/resources/logo2.ico"))
                 shortcut = true
-                menuGroup = "Radikall"
+                menuGroup = if (specialEdition) "Radikall Special" else "Radikall"
 }
         }
     }

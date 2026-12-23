@@ -34,6 +34,8 @@ export interface AssetBinding {
 export interface Env {
   ASSETS: AssetBinding;
   RADIKALL_SESSION_SECRET: string;
+  /** "1" 时是特供版站点：多一个湘南ビーチFM（见 shonan.ts、wrangler.special.jsonc）。正式站不设。 */
+  SPECIAL_EDITION?: string;
 }
 
 export interface PlaybackTokenPayload {

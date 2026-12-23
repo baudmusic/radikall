@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import com.radiko.subtitles.isReady
 import com.radiko.subtitles.subtitlesSupported
+import com.radiko.subtitles.supportsLiveSubtitles
 import com.radiko.ui.viewmodel.RadikoAppGraph
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -148,7 +149,8 @@ fun NowPlayingSheet(
         val program = replayProgram ?: liveProgram
         val aboutPending = timefree != null && replayProgram === timefree.program && (nowPlayingState.isLoadingSchedule || weekly.isEmpty())
         val replayOnAir = timefree != null && timefree.program.statusAt(now) == ProgramStatus.OnAir
-        val actions = replayActions.activeReplayActions()
+        // 不经 radiko 的台没有回听：入口照画，点了没反应。
+        val actions = replayActions.activeReplayActions()?.takeIf { station?.liveUrl == null }
         val colors = palette.heroColors(replay = replay, followPageColor = followPageColor).animated()
         val hero = if (timefree != null) {
             replayHeroModel(timefree.program, songs, timefree.position, now, strings)
@@ -223,7 +225,7 @@ fun NowPlayingSheet(
             when {
                 !subtitlesSupported -> Unit
                 replay -> if (subtitleSettings.enabled) SubtitlePanel(playerState.isPlaying, subtitlesModifier)
-                !subtitleSettings.isReady || station == null -> Unit
+                !subtitleSettings.isReady || station?.supportsLiveSubtitles != true -> Unit
                 liveSubtitles -> SubtitlePanel(playerState.isPlaying, subtitlesModifier, onClose = { subtitleController.setLive(false) })
                 else -> LiveSubtitlePrompt(subtitlesModifier) { subtitleController.setLive(true) }
             }

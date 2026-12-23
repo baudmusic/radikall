@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -36,6 +37,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +61,8 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
 import com.radiko.i18n.appStrings
+import com.radiko.program.isSongCoverRef
+import com.radiko.program.songOfCoverRef
 import com.radiko.tour.TipId
 import com.radiko.station.OnAirSong
 import com.radiko.station.Station
@@ -435,7 +439,9 @@ internal fun RecentSongStrip(
 @Composable
 internal fun SongArtwork(imageUrl: String?, size: Dp, placeholder: Color, corner: Int = 6) {
     val shape = RoundedCornerShape(corner.dp)
-    if (imageUrl.isNullOrBlank()) {
+    if (imageUrl != null && isSongCoverRef(imageUrl)) {
+        LookedUpSongCover(ref = imageUrl, size = size, shape = shape)
+    } else if (imageUrl.isNullOrBlank()) {
         Box(Modifier.size(size).clip(shape).background(placeholder))
     } else {
         AsyncImage(
@@ -444,6 +450,21 @@ internal fun SongArtwork(imageUrl: String?, size: Dp, placeholder: Color, corner
             contentScale = ContentScale.Crop,
             modifier = Modifier.size(size).clip(shape).background(placeholder),
         )
+    }
+}
+
+/** 先放这首歌自己的彩色色块，封面找到了再淡入盖住；找不到就一直是色块。 */
+@Composable
+private fun LookedUpSongCover(ref: String, size: Dp, shape: RoundedCornerShape) {
+    val finder = remember { RadikoAppGraph.songCoverFinder }
+    var cover by remember(ref) { mutableStateOf(finder.cached(ref)) }
+    LaunchedEffect(ref) { if (cover == null) cover = finder.find(ref) }
+    Box(Modifier.size(size).clip(shape)) {
+        val (title, artist) = remember(ref) { songOfCoverRef(ref) }
+        ColorBlockArt(title, artist, Modifier.fillMaxSize())
+        cover?.let { url ->
+            AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
     }
 }
 

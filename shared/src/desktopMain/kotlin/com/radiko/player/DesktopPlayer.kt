@@ -141,7 +141,8 @@ class DesktopRadikoPlayer(
             }
         })
 
-        player.media().play(proxy.proxiedUrl(request.streamUrl))
+        // 代理是为了给 HLS 请求加认证头、读播放列表；一条不断的 MP3 流让 VLC 直接连。
+        player.media().play(if (request.station.liveUrl != null) request.streamUrl else proxy.proxiedUrl(request.streamUrl))
     }
 
     override fun updateMetadata(station: Station, program: ProgramEntry?) {

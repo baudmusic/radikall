@@ -140,6 +140,32 @@ class PlayerViewModelTest {
         }
     }
 
+    /** 湘南ビーチFM 只在特供版里：用 -Pradikall.special=true 跑测试时才检查。 */
+    @Test
+    fun stationsOutsideRadikoPlayDirectlyWithoutRadikoTokens() = vmTest {
+        if (!com.radiko.SpecialEdition.ENABLED) return@vmTest
+        val station = com.radiko.station.shonanBeachFm
+        sessions.currentProgram = onAir.copy(stationId = station.id, timefreeAvailable = false)
+        vm.playStation(station.id)
+        runCurrent()
+        val live = player.requests.single()
+        assertEquals(station.liveUrl, live.streamUrl)
+        assertTrue(live.headers.isEmpty())
+        assertEquals("JP14", state.playbackAreaId)
+        assertEquals(onAir.title, state.currentProgram?.title)
+        vm.seekBy((-15).seconds)
+        runCurrent()
+        assertIs<PlaybackMode.Live>(state.mode)
+        player.failures.tryEmit(Unit)
+        runCurrent()
+        advance(3.seconds)
+        assertTrue(sessions.invalidated.isEmpty())
+        assertEquals(2, player.requests.size)
+        vm.playStation("TBS")
+        runCurrent()
+        assertEquals("token", player.requests.last().headers["X-Radiko-AuthToken"])
+    }
+
     private fun vmTest(
         connection: ConnectionType = ConnectionType.WIFI,
         settings: AppSettings = AppSettings(),

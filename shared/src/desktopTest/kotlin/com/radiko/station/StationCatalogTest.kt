@@ -65,8 +65,9 @@ class StationCatalogTest {
 
     @Test
     fun coveringAreasCoversEveryStation() {
-        val areas = StationCatalog.coveringAreas(StationRegistry.allStations)
-        StationRegistry.allStations.forEach { station ->
+        val stations = StationRegistry.allStations.filter { it.liveUrl == null }
+        val areas = StationCatalog.coveringAreas(stations)
+        stations.forEach { station ->
             assertTrue(station.areaIds.any { it in areas }, "${station.id} 没被覆盖")
         }
         assertTrue(areas.size <= 36, "覆盖全部电台用了 ${areas.size} 个地区")

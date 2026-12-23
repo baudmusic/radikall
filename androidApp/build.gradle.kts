@@ -24,6 +24,10 @@ val releaseSigning: Map<String, String>? =
         }
         ?.toMap()
 
+// 特供版：-Pradikall.special=true（见 shared/build.gradle.kts），用 :androidApp:assembleSpecial 打。
+// 包名不同，装在正式版旁边；带着这个开关时所有构建都换包名，不会误打出一个带湘南ビーチFM 的「正式版」。
+val specialEdition = providers.gradleProperty("radikall.special").map { it.toBoolean() }.orElse(false).get()
+
 android {
     namespace = "com.radiko.android"
     compileSdk = 35
@@ -34,6 +38,7 @@ android {
         targetSdk = 35
         versionCode = 3
         versionName = "1.0.2"
+        if (specialEdition) applicationIdSuffix = ".special"
     }
 
     signingConfigs {
@@ -58,6 +63,14 @@ android {
     buildTypes {
         getByName("release") {
             signingConfigs.findByName("release")?.let { signingConfig = it }
+        }
+        if (specialEdition) {
+            create("special") {
+                initWith(getByName("release"))
+                // 只给朋友和自己用，不需要正式密钥；固定用一种签名，以后才能覆盖更新。
+                signingConfig = signingConfigs.getByName("debug")
+                matchingFallbacks += listOf("release")
+            }
         }
     }
 

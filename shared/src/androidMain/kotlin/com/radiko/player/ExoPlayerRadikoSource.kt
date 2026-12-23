@@ -23,6 +23,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
@@ -109,9 +110,14 @@ class AndroidExoRadioPlayer(
                 )
                 .build()
 
-            val mediaSource = HlsMediaSource.Factory(dataSourceFactory)
-                .setLoadErrorHandlingPolicy(LiveStreamLoadErrorPolicy())
-                .createMediaSource(mediaItem)
+            val mediaSource = if (request.station.liveUrl != null) {
+                // 一条不断的 MP3 流，不是 HLS。断了由 ViewModel 重连。
+                ProgressiveMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+            } else {
+                HlsMediaSource.Factory(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(LiveStreamLoadErrorPolicy())
+                    .createMediaSource(mediaItem)
+            }
 
             currentTimefree = request.timefree
             dateTime.value = null

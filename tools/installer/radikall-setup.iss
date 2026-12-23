@@ -3,24 +3,33 @@
 ;  鏀寔: English / 绠€浣撲腑鏂?/ 绻侀珨涓枃 / 鏃ユ湰瑾?/ 頃滉淡鞏?
 ; ============================================================
 
+; ISCC /DSpecial radikall-setup.iss builds the special edition (separate name, folder and AppId).
+#ifdef Special
+#define AppName "Radikall Special"
+#define AppGuid "{{7D0C3C1E-5B5A-4E0B-9C62-3F6B8B1D7A90}"
+#define BinDir "..\..\desktopApp\build\compose\binaries-special\main-release"
+#else
 #define AppName "Radikall"
+#define AppGuid "{{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}"
+#define BinDir "..\..\desktopApp\build\compose\binaries\main-release"
+#endif
 #define AppVersion "1.0.2"
 #define AppPublisher "baudstudio.com"
 #define AppURL "https://baudstudio.com"
-#define AppExeName "Radikall.exe"
-#define SourceDir "..\..\desktopApp\build\compose\binaries\main-release\app\Radikall"
+#define AppExeName AppName + ".exe"
+#define SourceDir BinDir + "\app\" + AppName
 #define ResourceDir "..\..\desktopApp\src\main\resources"
 
 [Setup]
-AppId={{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}
+AppId={#AppGuid}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppPublisher={#AppPublisher}
 AppPublisherURL={#AppURL}
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
-OutputDir=..\..\desktopApp\build\compose\binaries\main-release
-OutputBaseFilename=Radikall-Setup-{#AppVersion}
+OutputDir={#BinDir}
+OutputBaseFilename={#StringChange(AppName, " ", "-")}-Setup-{#AppVersion}
 SetupIconFile={#ResourceDir}\logo2.ico
 WizardImageFile={#ResourceDir}\wix-dialog.bmp
 WizardSmallImageFile={#ResourceDir}\wix-banner.bmp

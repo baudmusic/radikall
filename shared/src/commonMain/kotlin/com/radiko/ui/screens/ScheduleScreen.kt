@@ -108,7 +108,7 @@ fun ScheduleScreen(
 ) {
     val palette = radikoPalette()
     val now = rememberNow(15_000L)
-    val actions = replayActions.activeReplayActions()
+    val actions = replayActions.activeReplayActions()?.takeIf { station?.liveUrl == null }
     val byDay = remember(programs) { programs.groupByBroadcastDay().associate { it.dayKey to it.programs } }
     val title = listOfNotNull(station?.name, subtitle).joinToString(" · ")
 
@@ -818,7 +818,10 @@ private fun WeekSchedule(
                 horizontalArrangement = Arrangement.spacedBy(DetailPaneGap),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    WeekLegend(oldestDay = scheduleDays.firstOrNull(), todayKey = todayKey, now = now)
+                    // 图例讲的是能不能回听；整张表都不能回听的台不用画。
+                    if (byDay.values.any { day -> day.any { it.timefreeAvailable } }) {
+                        WeekLegend(oldestDay = scheduleDays.firstOrNull(), todayKey = todayKey, now = now)
+                    }
                     if (windowDays.isEmpty()) {
                         Text(
                             text = if (isLoading) strings.loading else strings.noScheduleAvailable,

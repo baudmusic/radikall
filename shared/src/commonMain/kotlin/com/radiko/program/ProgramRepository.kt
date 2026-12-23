@@ -1,7 +1,10 @@
 package com.radiko.program
 
+import com.radiko.SpecialEdition
 import com.radiko.station.OnAirSong
 import com.radiko.station.ProgramEntry
+import com.radiko.station.SHONAN_BEACH_FM_ID
+import com.radiko.station.shonanBeachFm
 import com.radiko.text.narrowAlphanumerics
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -10,6 +13,7 @@ import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
@@ -30,8 +34,13 @@ import kotlinx.serialization.json.jsonPrimitive
 class ProgramRepository(
     private val httpClient: HttpClient,
     private val clock: Clock = Clock.System,
+    /** 只有特供版有；正式版为 null，下面几处都走 radiko。 */
+    private val shonan: ShonanBeachFmSource? = if (SpecialEdition.ENABLED) ShonanBeachFmSource(httpClient, clock) else null,
 ) {
+    private fun shonanFor(stationId: String) = shonan?.takeIf { stationId == SHONAN_BEACH_FM_ID }
+
     suspend fun fetchWeeklyPrograms(stationId: String): List<ProgramEntry> = withContext(Dispatchers.Default) {
+        shonanFor(stationId)?.let { return@withContext it.weeklyPrograms() }
         val xml = httpClient
             .get("https://api.radiko.jp/program/v3/weekly/$stationId.xml")
             .bodyAsText()
@@ -43,13 +52,17 @@ class ProgramRepository(
      * 用 api.radiko.jp 而不是 radiko.jp：后者不管请求头都返回 gzip，桌面端的 CIO 引擎不会自动解压。
      */
     suspend fun fetchAreaNowPrograms(areaId: String): AreaNowPrograms = withContext(Dispatchers.Default) {
+        val extra = shonan?.takeIf { areaId in shonanBeachFm.areaIds }?.let { async { runCatching { it.nowPrograms() }.getOrNull() } }
         val xml = httpClient
             .get("https://api.radiko.jp/program/v3/now/$areaId.xml")
             .bodyAsText()
-        parseAreaNowPrograms(areaId, xml)
+        val feed = parseAreaNowPrograms(areaId, xml)
+        val programs = extra?.await() ?: return@withContext feed
+        feed.copy(programsByStation = feed.programsByStation + (SHONAN_BEACH_FM_ID to programs))
     }
 
     suspend fun fetchOnAirSongs(stationId: String, size: Int = 20): List<OnAirSong> = withContext(Dispatchers.Default) {
+        shonanFor(stationId)?.let { return@withContext it.latestSongs(size) }
         runCatching {
             val json = httpClient
                 .get("https://api.radiko.jp/music/api/v1/noas/$stationId/latest") {
@@ -69,6 +82,7 @@ class ProgramRepository(
      * 只给每首歌的开始时间。失败时返回空列表。
      */
     suspend fun fetchSongs(stationId: String, from: Instant, to: Instant): List<OnAirSong> = withContext(Dispatchers.Default) {
+        shonanFor(stationId)?.let { return@withContext it.songs(from, to) }
         runCatching {
             val json = httpClient
                 .get("https://api.radiko.jp/music/api/v1/noas/$stationId") {

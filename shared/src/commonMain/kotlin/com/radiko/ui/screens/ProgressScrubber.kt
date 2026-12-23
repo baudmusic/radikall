@@ -187,7 +187,7 @@ internal fun ProgressScrubber(
                     modifier = Modifier
                         .offset { IntOffset((trackWidth * shown).roundToInt() - 8.dp.roundToPx(), 7.dp.roundToPx()) }
                         .size(16.dp)
-                        .tourAnchor(TipId.Scrub),
+                        .tourAnchor(TipId.Scrub, enabled = seekable),
                 )
             }
             val demoTo = (progress - 0.2f).coerceIn(minOf(0.04f, progress), available.coerceIn(0f, 1f))

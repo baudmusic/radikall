@@ -423,7 +423,7 @@ export default function App() {
   // 直播字幕：在播放页上点了才开，只管这一次打开的页面（费用一直在走，不能每次听直播都自动开）。
   // 开着时播放器落后最新的分片 30 秒（liveDelay.ts），所以开、关都要重新接流；换台、重连也按它来。
   const [liveSubtitles, setLiveSubtitles] = useState(false);
-  const liveSubtitlesAllowed = subtitleSettings.enabled && subtitlesReady && playback.replay == null;
+  const liveSubtitlesAllowed = subtitleSettings.enabled && subtitlesReady && playback.replay == null && !playback.currentStation?.liveOnly;
   const liveSubtitlesOn = liveSubtitles && liveSubtitlesAllowed;
   const liveSubtitlesRef = useRef(false);
   liveSubtitlesRef.current = liveSubtitles && subtitleSettings.enabled && subtitlesReady;
@@ -541,11 +541,13 @@ export default function App() {
   // 新版导览（canvas「第七轮」）：欢迎页 + 第一次走到那里才出现的小纸条。这里只给「现在哪张可以出」。
   const tcopy = tourCopy(language);
   const playerOpen = overlay === "now-playing" && overlayStage === "open" && !scheduleOpen && sheets.length === 0;
+  // 只有直播的台：回听入口照画，点了没反应，也不提示怎么回听。
+  const replayUi = REPLAY_UI_ENABLED && !detailStation?.liveOnly;
   const tour = useTour(
     {
-      scrub: playerOpen && REPLAY_UI_ENABLED,
+      scrub: playerOpen && replayUi,
       replay: playerOpen && detailIsCurrent && playback.replay != null,
-      log: playerOpen && REPLAY_UI_ENABLED,
+      log: playerOpen && replayUi,
       mineHold: tab === "mine" && overlay == null && !mineEditing && sheets.length === 0 && stationMenu == null,
     },
     // 从朋友的链接进来的先听，导览留到下次。
@@ -934,7 +936,7 @@ export default function App() {
         return;
       }
       liveSessionRef.current = session;
-      const delayed = liveSubtitlesRef.current;
+      const delayed = liveSubtitlesRef.current && !station.liveOnly;
       const streamUrl = delayed ? withLiveDelay(session.streamUrl, usesNativeHls(audio)) : session.streamUrl;
       if (!(await attachAndPlay(audio, requestId, streamUrl, false, delayed ? LIVE_DELAY_SEC : undefined))) {
         return;
@@ -2591,7 +2593,7 @@ export default function App() {
               }}
               onBrowseArea={browseAreaFromDetails}
               onOpenSchedule={() => setScheduleOpen(true)}
-              onReplay={REPLAY_UI_ENABLED && detailStation != null
+              onReplay={replayUi && detailStation != null
                 ? (program, positionMillis, autoPlay) => {
                     void startReplay(detailStation, program, positionMillis, autoPlay);
                   }
@@ -2646,7 +2648,7 @@ export default function App() {
                     returnToLive(detailStation, true);
                   }
                 }}
-                onReplay={REPLAY_UI_ENABLED && detailStation != null
+                onReplay={replayUi && detailStation != null
                   ? (program) => enterReplayFromSchedule(detailStation, program)
                   : null}
               />

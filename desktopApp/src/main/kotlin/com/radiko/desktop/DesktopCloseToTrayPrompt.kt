@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.radiko.i18n.appStrings
+import com.radiko.platform.PlatformPreferences
 import com.radiko.ui.theme.radikoPalette
 import java.util.prefs.Preferences
 
@@ -45,7 +46,7 @@ enum class DesktopCloseBehavior {
 }
 
 class DesktopWindowPreferences {
-    private val preferences = Preferences.userRoot().node("com.radiko.radikall.desktop")
+    private val preferences = Preferences.userRoot().node(PlatformPreferences.nodeName)
 
     fun closeBehavior(): DesktopCloseBehavior {
         val stored = preferences.get(KEY_CLOSE_BEHAVIOR, DesktopCloseBehavior.ASK.name)

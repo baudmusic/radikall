@@ -222,9 +222,15 @@ class SubtitleController internal constructor(
 /** 字幕打开了，转写和翻译也都有能用的服务。 */
 internal val SubtitleSettings.isReady: Boolean get() = enabled && providers().ready
 
-/** 在听哪个台、回听哪一档（直播是 null）。 */
-private fun PlayerState.listening(): Pair<Station, ProgramEntry?>? =
-    currentStation?.let { it to (mode as? PlaybackMode.Timefree)?.program }
+/** 有没有直播字幕。不经 radiko 的台（一条不断的 MP3 流）没有时间信息，做不了。 */
+internal val Station.supportsLiveSubtitles: Boolean get() = liveUrl == null
+
+/** 在听哪个台、回听哪一档（直播是 null）。做不了字幕时返回 null。 */
+private fun PlayerState.listening(): Pair<Station, ProgramEntry?>? {
+    val station = currentStation ?: return null
+    val program = (mode as? PlaybackMode.Timefree)?.program
+    return if (program != null || station.supportsLiveSubtitles) station to program else null
+}
 
 /** 用播放页同一个令牌拼直播的 master 地址，会话另开一个，不影响正在放的声音。 */
 internal fun liveMaster(

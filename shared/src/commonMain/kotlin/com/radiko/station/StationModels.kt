@@ -7,10 +7,13 @@ data class Station(
     val id: String,
     val name: String,
     val areaIds: List<String>,
+    /** 不经 radiko 的台直接放这条流：不用认证，也没有回听。radiko 的台为 null。 */
+    val liveUrl: String? = null,
+    val customLogoUrl: String? = null,
 )
 
 val Station.logoUrl: String
-    get() = "https://radiko.jp/v2/static/station/logo/$id/224x100.png"
+    get() = customLogoUrl ?: "https://radiko.jp/v2/static/station/logo/$id/224x100.png"
 
 @Serializable
 data class Prefecture(

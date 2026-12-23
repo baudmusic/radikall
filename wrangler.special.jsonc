@@ -1,0 +1,17 @@
+{
+  // 特供版站点：和正式站同一套代码，只多一个湘南ビーチFM。
+  // 本地：npm --prefix webApp run dev:special　部署：先 build:cloudflare，再 deploy:special
+  "$schema": "./webApp/node_modules/wrangler/config-schema.json",
+  "name": "radikall-web-special",
+  "main": "./webApp/worker/src/index.ts",
+  "compatibility_date": "2025-04-24",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": { "SPECIAL_EDITION": "1" },
+  "assets": {
+    "directory": "./webApp/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/health"]
+  }
+}

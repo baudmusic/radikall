@@ -240,7 +240,7 @@ class PlayerViewModel internal constructor(
         }
 
         val delayMillis = RECOVERY_DELAYS_MS[recoveryAttempts++]
-        _state.value.playbackAreaId?.let(sessions::invalidateSession)
+        if (_state.value.currentStation?.liveUrl == null) _state.value.playbackAreaId?.let(sessions::invalidateSession)
         recoveryJob?.cancel()
         recoveryJob = scope.launch {
             _state.update { it.copy(isLoading = true, error = null) }
@@ -398,7 +398,8 @@ class PlayerViewModel internal constructor(
     fun setLiveDelayed(delayed: Boolean) {
         if (liveDelayed == delayed) return
         liveDelayed = delayed
-        (activeTarget as? PlaybackTarget.Live)?.let { startSession(it) }
+        val target = activeTarget as? PlaybackTarget.Live ?: return
+        if (StationRegistry.getStation(target.stationId)?.liveUrl == null) startSession(target)
     }
 
     /** 回到直播（顶栏的「● 回到直播」，或者进度条拖到最右边）。已经在听直播时什么都不做。 */
@@ -544,6 +545,16 @@ class PlayerViewModel internal constructor(
         }
         activePlayJob = scope.launch {
             runCatching {
+                station.liveUrl?.let { url ->
+                    // 不是 radiko 的台：不认证，更不能把 radiko 的令牌发过去。这种台没有回听，只会是直播。
+                    radioPlayer.play(StreamPlaybackRequest(station = station, streamUrl = url, headers = emptyMap()))
+                    playerHasSession = true
+                    val areaId = station.areaIds.first()
+                    val program = runCatching { sessions.currentProgram(station, areaId) }
+                        .onFailure { if (it is CancellationException) throw it }
+                        .getOrNull()
+                    return@runCatching areaId to program
+                }
                 val authSession = sessions.authSession(
                     station = station,
                     preferredAreaId = preferredAuthAreaFor(station),

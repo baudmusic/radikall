@@ -38,6 +38,8 @@ export interface StationSummary {
   name: string;
   areaIds: string[];
   logoUrl: string;
+  /** 不经 radiko 的台：只有直播，没有回听（特供版的湘南ビーチFM）。 */
+  liveOnly?: boolean;
 }
 
 export interface ProgramEntry {

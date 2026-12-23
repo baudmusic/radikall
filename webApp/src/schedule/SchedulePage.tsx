@@ -165,7 +165,8 @@ export function SchedulePage({
       ) : wide ? (
         <div className="schedule-desktop">
           <div className="schedule-desktop-main">
-            <div className="week-legend">
+            {/* 图例讲的是能不能回听；整张表都不能回听的台不用画。 */}
+            {programs.some((program) => program.timefreeAvailable !== false) ? <div className="week-legend">
               <span><i className="replayable"><PlayIcon size={7} /></i>{copy.replayable}</span>
               <span><i className="not-replayable" />{copy.notReplayableLegend}</span>
               <span><i className="on-air" />{copy.onAir}</span>
@@ -173,7 +174,7 @@ export function SchedulePage({
               {days.some((day) => day.dayKey === oldestDay) ? (
                 <span className="week-legend-note">{copy.expiryNote(monthDay(oldestDay))}</span>
               ) : null}
-            </div>
+            </div> : null}
             <WeekGrid
               copy={copy}
               language={language}

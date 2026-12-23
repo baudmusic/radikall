@@ -12,7 +12,7 @@ class StationLogoTest {
 
     @Test
     fun everyRegisteredStationHasInkMetrics() {
-        val missing = StationRegistry.allStations.map { it.id }.filterNot { it in stationLogoInk }
+        val missing = StationRegistry.allStations.filter { it.liveUrl == null }.map { it.id }.filterNot { it in stationLogoInk }
         assertTrue(missing.isEmpty(), "缺少台标测量数据，请运行 node tools/generate_logo_ink.mjs：$missing")
     }
 
