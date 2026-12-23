@@ -18,17 +18,31 @@ export interface RangeAudio {
   endMs: number;
 }
 
-interface Segment {
+/** 引擎从哪里拿音频：回听的某一档（TimefreeSource），或者直播（live.ts）。 */
+export interface AudioSource {
+  readonly programStart: number;
+  readonly programEnd: number;
+  fetchRange(startMs: number, endMs: number, signal: AbortSignal): Promise<RangeAudio | null>;
+}
+
+export interface Segment {
   url: string;
   startMs: number;
   durationMs: number;
+}
+
+export interface LoadedSegment {
+  segment: Segment;
+  config: AacConfig | null;
+  payloads: Uint8Array[];
+  bytes: number;
 }
 
 /** 直连时媒体列表最多等这么久。 */
 const DIRECT_PLAYLIST_MS = 6_000;
 const VIA_WORKER_MS = 10 * 60_000;
 
-export class TimefreeSource {
+export class TimefreeSource implements AudioSource {
   private session: TimefreeSessionResponse | null = null;
   /** 直连失败过：到这个时间（performance.now()）之前都走 Worker。 */
   private viaWorkerUntil = 0;
@@ -86,25 +100,6 @@ export class TimefreeSource {
     return this.sessionPromise;
   }
 
-  private async fetchText(url: string, signal: AbortSignal, timeoutMs?: number): Promise<string> {
-    // AbortSignal.any 要 Safari 17.4，自己接两个来源。
-    const abort = new AbortController();
-    const onAbort = () => abort.abort();
-    if (signal.aborted) onAbort();
-    signal.addEventListener("abort", onAbort);
-    const timer = timeoutMs == null ? undefined : setTimeout(onAbort, timeoutMs);
-    try {
-      const response = await fetch(url, { signal: abort.signal, cache: "no-store" });
-      if (!response.ok) {
-        throw new HttpStatusError(response.status, `${response.status} ${url.split("?")[0]}`);
-      }
-      return await response.text();
-    } finally {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-    }
-  }
-
   /** 直连没拿到：这十分钟改走 Worker。 */
   private leaveDirect(what: string, error: unknown): void {
     this.viaWorkerUntil = performance.now() + VIA_WORKER_MS;
@@ -118,33 +113,19 @@ export class TimefreeSource {
       try {
         const direct = !directRouteBlocked() && performance.now() >= this.viaWorkerUntil;
         const masterUrl = `${session.streamUrl}?seek=${tokyoCompactTimestamp(new Date(seekMs))}&l=${seconds}`;
-        const master = await this.fetchText(direct ? withDirectRoute(masterUrl) : masterUrl, signal);
+        const master = await fetchPlaylistText(direct ? withDirectRoute(masterUrl) : masterUrl, signal);
         const mediaUri = master.split("\n").map((line) => line.trim()).find((line) => line !== "" && !line.startsWith("#"));
         if (mediaUri == null) throw new Error("master 播放列表里没有媒体列表");
         const mediaUrl = new URL(mediaUri, location.href).toString();
         let media: string;
         try {
-          media = await this.fetchText(mediaUrl, signal, direct ? DIRECT_PLAYLIST_MS : undefined);
+          media = await fetchPlaylistText(mediaUrl, signal, direct ? DIRECT_PLAYLIST_MS : undefined);
         } catch (error) {
           if (!direct || signal.aborted) throw error;
           this.leaveDirect("媒体列表", error);
           return await this.listSegments(seekMs, seconds, signal);
         }
-        const segments: Segment[] = [];
-        let duration = 5;
-        let pdt: number | null = null;
-        let ended = false;
-        for (const line of media.split("\n").map((l) => l.trim())) {
-          if (line.startsWith("#EXTINF:")) duration = Number.parseFloat(line.slice(8)) || 5;
-          else if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:")) pdt = Date.parse(line.slice(25));
-          else if (line.startsWith("#EXT-X-ENDLIST")) ended = true;
-          else if (line !== "" && !line.startsWith("#")) {
-            const previous = segments[segments.length - 1];
-            const startMs = pdt != null && Number.isFinite(pdt) ? pdt : previous != null ? previous.startMs + previous.durationMs : seekMs;
-            segments.push({ url: new URL(line, mediaUrl).toString(), startMs, durationMs: duration * 1000 });
-            pdt = null;
-          }
-        }
+        const { segments, ended } = parseMediaPlaylist(media, mediaUrl, seekMs);
         this.diag.timing("playlist", performance.now() - t0);
         return { segments, ended, direct };
       } catch (error) {
@@ -167,40 +148,85 @@ export class TimefreeSource {
     if (wanted.length === 0) return null;
 
     const t0 = performance.now();
-    let bytes = 0;
-    const load = () => mapLimit(wanted, 4, async (segment) => {
-      const response = await fetch(segment.url, { signal, cache: "no-store" });
-      if (!response.ok) throw new HttpStatusError(response.status, `分片 ${response.status}`);
-      const buf = new Uint8Array(await response.arrayBuffer());
-      bytes += buf.length;
-      return { segment, ...parseAdts(buf) };
-    });
-    let parsed: Awaited<ReturnType<typeof load>>;
+    let parsed: LoadedSegment[];
     try {
-      parsed = await load();
+      parsed = await mapLimit(wanted, 4, (segment) => loadSegment(segment, signal));
     } catch (error) {
       if (!direct || signal.aborted) throw error;
       this.leaveDirect("分片", error);
       return this.fetchRange(startMs, endMs, signal);
     }
-    this.diag.segments(wanted.length, bytes, performance.now() - t0);
-
-    const config = parsed.find((p) => p.config != null)?.config;
-    if (config == null) throw new Error("分片里没有 ADTS 帧");
-    const step = frameMillis(config);
-    const frames: AacFrame[] = [];
-    for (const { segment, payloads } of parsed) {
-      payloads.forEach((data, i) => {
-        const t = segment.startMs + i * step;
-        // 相邻分片的时间偶尔差几毫秒，按时间顺序去掉重叠的帧。
-        if (t >= startMs - step && t < endMs && (frames.length === 0 || t >= frames[frames.length - 1].t + step * 0.5)) {
-          frames.push({ t, data });
-        }
-      });
-    }
-    if (frames.length === 0) return null;
-    return { config, frames, endMs: frames[frames.length - 1].t + step };
+    this.diag.segments(wanted.length, parsed.reduce((sum, item) => sum + item.bytes, 0), performance.now() - t0);
+    return collectFrames(parsed, startMs, endMs);
   }
+}
+
+// ───────────── 回听和直播（live.ts）共用 ─────────────
+
+/** 取一份播放列表。timeoutMs：超时当失败（直连不通时好换路）。 */
+export async function fetchPlaylistText(url: string, signal: AbortSignal, timeoutMs?: number): Promise<string> {
+  // AbortSignal.any 要 Safari 17.4，自己接两个来源。
+  const abort = new AbortController();
+  const onAbort = () => abort.abort();
+  if (signal.aborted) onAbort();
+  signal.addEventListener("abort", onAbort);
+  const timer = timeoutMs == null ? undefined : setTimeout(onAbort, timeoutMs);
+  try {
+    const response = await fetch(url, { signal: abort.signal, cache: "no-store" });
+    if (!response.ok) {
+      throw new HttpStatusError(response.status, `${response.status} ${url.split("?")[0]}`);
+    }
+    return await response.text();
+  } finally {
+    clearTimeout(timer);
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+/** 媒体播放列表里的分片。没写 PROGRAM-DATE-TIME 的接着上一个算，第一个就没写时用 fallbackStartMs。 */
+export function parseMediaPlaylist(media: string, mediaUrl: string, fallbackStartMs: number): { segments: Segment[]; ended: boolean } {
+  const segments: Segment[] = [];
+  let duration = 5;
+  let pdt: number | null = null;
+  let ended = false;
+  for (const line of media.split("\n").map((l) => l.trim())) {
+    if (line.startsWith("#EXTINF:")) duration = Number.parseFloat(line.slice(8)) || 5;
+    else if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:")) pdt = Date.parse(line.slice(25));
+    else if (line.startsWith("#EXT-X-ENDLIST")) ended = true;
+    else if (line !== "" && !line.startsWith("#")) {
+      const previous = segments[segments.length - 1];
+      const startMs = pdt != null && Number.isFinite(pdt) ? pdt : previous != null ? previous.startMs + previous.durationMs : fallbackStartMs;
+      segments.push({ url: new URL(line, mediaUrl).toString(), startMs, durationMs: duration * 1000 });
+      pdt = null;
+    }
+  }
+  return { segments, ended };
+}
+
+export async function loadSegment(segment: Segment, signal: AbortSignal): Promise<LoadedSegment> {
+  const response = await fetch(segment.url, { signal, cache: "no-store" });
+  if (!response.ok) throw new HttpStatusError(response.status, `分片 ${response.status}`);
+  const buf = new Uint8Array(await response.arrayBuffer());
+  return { segment, bytes: buf.length, ...parseAdts(buf) };
+}
+
+/** 按时间顺序拼出 [startMs, endMs) 的 AAC 帧；一帧都没有时返回 null。 */
+export function collectFrames(loaded: readonly LoadedSegment[], startMs: number, endMs: number): RangeAudio | null {
+  const config = loaded.find((item) => item.config != null)?.config;
+  if (config == null) throw new Error("分片里没有 ADTS 帧");
+  const step = frameMillis(config);
+  const frames: AacFrame[] = [];
+  for (const { segment, payloads } of loaded) {
+    payloads.forEach((data, i) => {
+      const t = segment.startMs + i * step;
+      // 相邻分片的时间偶尔差几毫秒，按时间顺序去掉重叠的帧。
+      if (t >= startMs - step && t < endMs && (frames.length === 0 || t >= frames[frames.length - 1].t + step * 0.5)) {
+        frames.push({ t, data });
+      }
+    });
+  }
+  if (frames.length === 0) return null;
+  return { config, frames, endMs: frames[frames.length - 1].t + step };
 }
 
 export class HttpStatusError extends Error {

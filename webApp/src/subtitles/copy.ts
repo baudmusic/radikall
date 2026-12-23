@@ -3,9 +3,9 @@ import type { LanguageCode } from "../types";
 
 const zhCN = {
   sectionTitle: "字幕（Beta）",
-  sectionDescription: "回听时把日语转写出来并翻译成中文。用你自己的硅基流动 API key，费用由你的账户支付，约 ¥1 / 小时。",
+  sectionDescription: "把日语转写出来并翻译成中文。用你自己的硅基流动 API key，费用由你的账户支付，回听约 ¥1、直播约 ¥1.3 / 小时。",
   switchTitle: "日中字幕",
-  switchSubtitle: "只在回听（タイムフリー）时有字幕；直播以后再做",
+  switchSubtitle: "回听（タイムフリー）时自动出现；听直播时在播放页里打开",
   keyTitle: "硅基流动 key",
   keySubtitle: "国内站（siliconflow.cn）的 key。只存在这台设备上，不经过 Radikall 的服务器",
   keyPlaceholder: "粘贴国内站的 key",
@@ -90,6 +90,7 @@ const zhCN = {
     starting: "准备中…",
     model: (pct: number) => `下载音乐识别模型 ${pct}%（只有第一次）`,
     working: "转写中…",
+    live: "跟着直播",
     ahead: (time: string) => `已提前 ${time}`,
     paused: "已暂停",
     done: "已转写到节目结尾",
@@ -106,6 +107,9 @@ const zhCN = {
   translateProblem: (reason: string) => `翻译没跟上，先显示日文：${reason}`,
   chunkFailed: "这一段没能转写",
   waiting: "正在转写这一段…",
+  liveTitle: "直播字幕",
+  liveNote: "打开后声音会比现在再晚约 15 秒，字幕才对得上",
+  liveOpen: "打开字幕",
   music: "♪ 音乐（不转写）",
   noSpeech: "",
 };
@@ -115,9 +119,9 @@ type Copy = typeof zhCN;
 const zhTW: Copy = {
   ...zhCN,
   sectionTitle: "字幕（Beta）",
-  sectionDescription: "回聽時把日語轉寫出來並翻譯成中文（簡體）。用你自己的硅基流動 API key，費用由你的帳戶支付，約 ¥1 / 小時。",
+  sectionDescription: "把日語轉寫出來並翻譯成中文（簡體）。用你自己的硅基流動 API key，費用由你的帳戶支付，回聽約 ¥1、直播約 ¥1.3 / 小時。",
   switchTitle: "日中字幕",
-  switchSubtitle: "只在回聽（タイムフリー）時有字幕；直播以後再做",
+  switchSubtitle: "回聽（タイムフリー）時自動出現；聽直播時在播放頁裡打開",
   keyTitle: "硅基流動 key",
   keySubtitle: "國內站（siliconflow.cn）的 key。只存在這台裝置上，不經過 Radikall 的伺服器",
   keyPlaceholder: "貼上國內站的 key",
@@ -200,6 +204,7 @@ const zhTW: Copy = {
     starting: "準備中…",
     model: (pct: number) => `下載音樂辨識模型 ${pct}%（只有第一次）`,
     working: "轉寫中…",
+    live: "跟著直播",
     ahead: (time: string) => `已提前 ${time}`,
     paused: "已暫停",
     done: "已轉寫到節目結尾",
@@ -216,15 +221,18 @@ const zhTW: Copy = {
   translateProblem: (reason: string) => `翻譯沒跟上，先顯示日文：${reason}`,
   chunkFailed: "這一段沒能轉寫",
   waiting: "正在轉寫這一段…",
+  liveTitle: "直播字幕",
+  liveNote: "打開後聲音會比現在再晚約 15 秒，字幕才對得上",
+  liveOpen: "打開字幕",
   music: "♪ 音樂（不轉寫）",
 };
 
 const en: Copy = {
   ...zhCN,
   sectionTitle: "Subtitles (Beta)",
-  sectionDescription: "Transcribes Japanese while you replay a program and translates it into Simplified Chinese. Uses your own SiliconFlow API key and bills your account, about ¥1 per hour.",
+  sectionDescription: "Transcribes Japanese and translates it into Simplified Chinese. Uses your own SiliconFlow API key and bills your account, about ¥1 per hour of replay or ¥1.3 per hour of live.",
   switchTitle: "Japanese → Chinese subtitles",
-  switchSubtitle: "Replay (time-free) only for now; live comes later",
+  switchSubtitle: "Shown automatically in replay (time-free); for live, turn them on in the player",
   keyTitle: "SiliconFlow key",
   keySubtitle: "A key from the China site (siliconflow.cn). Stored on this device only, never sent to Radikall's servers",
   keyPlaceholder: "Paste a siliconflow.cn key",
@@ -308,6 +316,7 @@ const en: Copy = {
     starting: "Starting…",
     model: (pct: number) => `Downloading the music model ${pct}% (first time only)`,
     working: "Transcribing…",
+    live: "Following live",
     ahead: (time: string) => `${time} ahead`,
     paused: "Paused",
     done: "Transcribed to the end",
@@ -324,6 +333,9 @@ const en: Copy = {
   translateProblem: (reason: string) => `Translation is behind, showing Japanese for now: ${reason}`,
   chunkFailed: "Couldn't transcribe this part",
   waiting: "Transcribing this part…",
+  liveTitle: "Live subtitles",
+  liveNote: "Audio will play about 15 seconds later than now so the subtitles line up",
+  liveOpen: "Turn on",
   music: "♪ Music (not transcribed)",
 };
 
@@ -339,17 +351,17 @@ export function subtitleCopy(language: LanguageCode): Copy {
 const DISCLAIMER: Record<LanguageCode, { title: string; body: string; note: string }> = {
   "zh-CN": {
     title: "字幕（Beta）免责声明",
-    body: "字幕由 AI 自动生成（语音识别加机器翻译），可能听错、漏句或误译，人名和专有名词尤其容易出错，只供收听时参考，不代表电台或出演者的原意。打开字幕后，正在回听的节目音频片段会从你的设备直接发送到你选择的服务（默认是硅基流动，或你在「高级」里填写的服务）进行转写和翻译，适用这些服务的条款和隐私政策；Radikall 的服务器不经手音频、文字和 key。",
+    body: "字幕由 AI 自动生成（语音识别加机器翻译），可能听错、漏句或误译，人名和专有名词尤其容易出错，只供收听时参考，不代表电台或出演者的原意。打开字幕后，正在收听的节目音频片段会从你的设备直接发送到你选择的服务（默认是硅基流动，或你在「高级」里填写的服务）进行转写和翻译，适用这些服务的条款和隐私政策；Radikall 的服务器不经手音频、文字和 key。",
     note: "费用由你自己的账户支付，设置页显示的金额是按公开价格估算的，以服务商的账单为准。Radikall 与硅基流动及其他服务商没有关联。节目内容的著作权归各电台和权利人所有，字幕只供个人收听和学习，请勿录制、转载或公开传播。",
   },
   "zh-TW": {
     title: "字幕（Beta）免責聲明",
-    body: "字幕由 AI 自動產生（語音辨識加機器翻譯），可能聽錯、漏句或誤譯，人名和專有名詞尤其容易出錯，只供收聽時參考，不代表電台或出演者的原意。打開字幕後，正在回聽的節目音訊片段會從你的裝置直接傳送到你選擇的服務（預設是硅基流動，或你在「進階」裡填寫的服務）進行轉寫和翻譯，適用這些服務的條款和隱私權政策；Radikall 的伺服器不經手音訊、文字和 key。",
+    body: "字幕由 AI 自動產生（語音辨識加機器翻譯），可能聽錯、漏句或誤譯，人名和專有名詞尤其容易出錯，只供收聽時參考，不代表電台或出演者的原意。打開字幕後，正在收聽的節目音訊片段會從你的裝置直接傳送到你選擇的服務（預設是硅基流動，或你在「進階」裡填寫的服務）進行轉寫和翻譯，適用這些服務的條款和隱私權政策；Radikall 的伺服器不經手音訊、文字和 key。",
     note: "費用由你自己的帳戶支付，設定頁顯示的金額是按公開價格估算的，以服務商的帳單為準。Radikall 與硅基流動及其他服務商沒有關聯。節目內容的著作權歸各電台和權利人所有，字幕只供個人收聽和學習，請勿錄製、轉載或公開傳播。",
   },
   en: {
     title: "Subtitles (Beta) disclaimer",
-    body: "Subtitles are generated automatically by AI (speech recognition plus machine translation). They can mishear, skip or mistranslate lines, names and proper nouns especially, and are only a listening aid: they don't represent what the station or the performers meant. While subtitles are on, clips of the program you're replaying are sent from your device directly to the service you chose (SiliconFlow by default, or the one you set under Advanced) for transcription and translation, under that service's terms and privacy policy. Radikall's servers never handle the audio, the text or your keys.",
+    body: "Subtitles are generated automatically by AI (speech recognition plus machine translation). They can mishear, skip or mistranslate lines, names and proper nouns especially, and are only a listening aid: they don't represent what the station or the performers meant. While subtitles are on, clips of the program you're listening to are sent from your device directly to the service you chose (SiliconFlow by default, or the one you set under Advanced) for transcription and translation, under that service's terms and privacy policy. Radikall's servers never handle the audio, the text or your keys.",
     note: "Costs are billed to your own account; the amounts shown in Settings are estimates from published prices, and the provider's bill is what counts. Radikall isn't affiliated with SiliconFlow or any other provider. Program content belongs to the stations and rights holders; subtitles are for personal listening and study only. Don't record, repost or share them publicly.",
   },
   ja: {
@@ -359,7 +371,7 @@ const DISCLAIMER: Record<LanguageCode, { title: string; body: string; note: stri
   },
   ko: {
     title: "자막(베타) 면책 조항",
-    body: "자막은 AI(음성 인식과 기계 번역)가 자동으로 생성합니다. 잘못 듣거나 문장을 빠뜨리거나 오역할 수 있고, 특히 인명과 고유명사가 틀리기 쉬우므로 청취 참고용으로만 사용하세요. 방송국이나 출연자의 의도를 나타내지 않습니다. 자막을 켜면 다시 듣고 있는 프로그램 음성의 일부가 사용자의 기기에서 선택한 서비스(기본값은 SiliconFlow, 또는 'Advanced'에서 입력한 서비스)로 직접 전송되어 받아쓰기와 번역이 이루어지며, 해당 서비스의 약관과 개인정보 처리방침이 적용됩니다. Radikall 서버는 음성, 텍스트, 키를 다루지 않습니다.",
+    body: "자막은 AI(음성 인식과 기계 번역)가 자동으로 생성합니다. 잘못 듣거나 문장을 빠뜨리거나 오역할 수 있고, 특히 인명과 고유명사가 틀리기 쉬우므로 청취 참고용으로만 사용하세요. 방송국이나 출연자의 의도를 나타내지 않습니다. 자막을 켜면 듣고 있는 프로그램 음성의 일부가 사용자의 기기에서 선택한 서비스(기본값은 SiliconFlow, 또는 'Advanced'에서 입력한 서비스)로 직접 전송되어 받아쓰기와 번역이 이루어지며, 해당 서비스의 약관과 개인정보 처리방침이 적용됩니다. Radikall 서버는 음성, 텍스트, 키를 다루지 않습니다.",
     note: "비용은 사용자 본인의 계정에 청구되며, 설정 화면의 금액은 공개 가격을 기준으로 한 추정치이고 실제 청구는 서비스 제공자의 내역을 따릅니다. Radikall은 SiliconFlow 및 기타 서비스 제공자와 관련이 없습니다. 프로그램 콘텐츠의 저작권은 각 방송국과 권리자에게 있으며, 자막은 개인 청취와 학습 용도로만 사용하고 녹음, 전재, 공개 배포하지 마세요.",
   },
 };

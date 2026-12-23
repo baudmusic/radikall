@@ -52,6 +52,14 @@ export function withTimefreeSeek(upstreamMasterUrl: string, seek: string, window
   return url.toString();
 }
 
+/** 直播的窗口默认 15 秒；开直播字幕时要长一些（radiko 最多给 300 秒）。换 lsid：播放器和字幕各取各的，互不影响。 */
+export function withLiveWindow(upstreamMasterUrl: string, windowSeconds: number): string {
+  const url = new URL(upstreamMasterUrl);
+  url.searchParams.set("l", String(windowSeconds));
+  url.searchParams.set("lsid", randomHex(32));
+  return url.toString();
+}
+
 async function getPlaylistUrl(stationId: string, timefree: boolean, fallbackUrl: string): Promise<string> {
   const response = await fetch(`https://radiko.jp/v3/station/stream/pc_html5/${encodeURIComponent(stationId)}.xml`);
   if (!response.ok) {

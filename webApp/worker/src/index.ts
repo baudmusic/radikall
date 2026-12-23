@@ -12,7 +12,7 @@ import {
   getAreaNowFeed,
 } from "./program";
 import { parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } from "../../src/broadcastDay";
-import { buildLiveStreamUrl, buildTimefreeStreamUrl, withTimefreeSeek } from "./stream";
+import { buildLiveStreamUrl, buildTimefreeStreamUrl, withLiveWindow, withTimefreeSeek } from "./stream";
 import type {
   Env,
   LiveSessionRequest,
@@ -243,11 +243,15 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
     const direct = url.searchParams.get("direct") === "1";
     // 回听时拖动：同一个会话换一个起点，沿用会话里的 token，不重新认证。token 过期时上游会 401，前端再建新会话。
     const seekParam = url.searchParams.get("seek");
+    // l：字幕提前拉分片时一次要 60–90 秒（播放器不带，照旧 15 秒）。只放行 15–300 的整数。
+    const windowSeconds = integerParam(url, "l", 15, 300);
+    if (session.timefree == null && windowSeconds != null) {
+      // start：从列表结尾往回这么多秒开始播（开直播字幕时），写成 EXT-X-START。只有 hls.js 认；iPhone 认的是媒体列表里自带的那个，不带 start。
+      const startBack = integerParam(url, "start", 10, windowSeconds);
+      return proxyUpstream(request, sessionId, session, withLiveWindow(session.upstreamMasterUrl, windowSeconds), direct, startBack);
+    }
     if (seekParam != null && session.timefree != null) {
       const seek = clampTimefreeSeek(seekParam, session.timefree.ft, session.timefree.to);
-      // l：字幕提前拉分片时一次要 60–90 秒（播放器不带，照旧 15 秒）。只放行 15–300 的整数。
-      const windowParam = Number(url.searchParams.get("l"));
-      const windowSeconds = Number.isInteger(windowParam) && windowParam >= 15 && windowParam <= 300 ? windowParam : undefined;
       return proxyUpstream(request, sessionId, session, withTimefreeSeek(session.upstreamMasterUrl, seek, windowSeconds), direct);
     }
     return proxyUpstream(request, sessionId, session, session.upstreamMasterUrl, direct);
@@ -326,12 +330,19 @@ async function resolvePlaybackToken(env: Env, token: string): Promise<PlaybackTo
   return payload;
 }
 
+/** 查询参数里 min–max 之间的整数；没给或不合规矩时为 undefined。 */
+function integerParam(url: URL, name: string, min: number, max: number): number | undefined {
+  const value = Number(url.searchParams.get(name));
+  return Number.isInteger(value) && value >= min && value <= max ? value : undefined;
+}
+
 async function proxyUpstream(
   request: Request,
   sessionId: string,
   session: PlaybackTokenPayload,
   targetUrl: string,
   direct = false,
+  startBackSeconds?: number,
 ): Promise<Response> {
   const upstreamRequest = new Request(targetUrl, {
     headers: buildUpstreamHeaders(request, session),
@@ -354,7 +365,9 @@ async function proxyUpstream(
   if (isPlaylistResponse(targetUrl, contentType)) {
     headers.set("Content-Type", contentType || "application/vnd.apple.mpegurl");
     const playlist = await upstreamResponse.text();
-    return new Response(rewritePlaylist(sessionId, targetUrl, playlist, direct), {
+    const rewritten = rewritePlaylist(sessionId, targetUrl, playlist, direct);
+    const body = startBackSeconds == null ? rewritten : rewritten.replace(/^#EXTM3U.*$/mu, (line) => `${line}\n#EXT-X-START:TIME-OFFSET=-${startBackSeconds}`);
+    return new Response(body, {
       status: upstreamResponse.status,
       headers,
     });

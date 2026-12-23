@@ -1,10 +1,11 @@
 /**
- * 打开字幕、正在回听、转写和翻译都有可用的服务（硅基流动 key，或高级里的自定义）时才 import 字幕引擎（单独一个 chunk）并启动；
- * 任何一项不满足就停掉。引擎按「这一档节目 + 服务设置」建，换节目或改设置就换一个（术语表也随之重来）。
+ * 打开字幕、正在回听（或者直播时在播放页上打开了直播字幕）、转写和翻译都有可用的服务（硅基流动 key，或高级里的自定义）时才 import 字幕引擎（单独一个 chunk）并启动；
+ * 任何一项不满足就停掉。引擎按「这一档节目 + 服务设置」建，换节目或改设置就换一个（术语表也随之重来）；
+ * 直播按电台建，节目换档时引擎自己换术语表，字幕不断。
  */
 import { useEffect, useRef, useState } from "react";
 import type { ProgramEntry, TimefreeSessionResponse } from "../types";
-import type { SubtitleEngine } from "./engine/subtitleEngine";
+import type { LiveOptions, SubtitleEngine } from "./engine/subtitleEngine";
 import type { Provider } from "./providers";
 
 export interface SubtitleEngineParams {
@@ -12,7 +13,10 @@ export interface SubtitleEngineParams {
   /** 转写、翻译各用哪家（resolveProviders 的结果）；缺一个就不启动。 */
   asr: Provider | null;
   mt: Provider | null;
+  /** 回听的那一档；直播时是现在的节目（还不知道的话，起止时间留空）。 */
   program: ProgramEntry | null;
+  /** 有就是直播。 */
+  live: LiveOptions | null;
   stationName: string;
   preferredAreaId: string;
   isPlaying: boolean;
@@ -38,7 +42,10 @@ export function useSubtitleEngine(params: SubtitleEngineParams): SubtitleEngineS
   const getSessionRef = useRef(params.getPlayerSession);
   getSessionRef.current = params.getPlayerSession;
   const [state, setState] = useState<SubtitleEngineState>({ engine: null, loading: false, loadError: null });
-  const programKey = program == null ? null : `${program.stationId}:${program.startAt}:${program.endAt}`;
+  const isLive = params.live != null;
+  const liveRef = useRef(params.live);
+  liveRef.current = params.live;
+  const programKey = program == null ? null : isLive ? `live:${program.stationId}` : `${program.stationId}:${program.startAt}:${program.endAt}`;
   const programRef = useRef(program);
   programRef.current = program;
 
@@ -59,6 +66,13 @@ export function useSubtitleEngine(params: SubtitleEngineParams): SubtitleEngineS
           asr: asrProvider,
           mt: mtProvider,
           program: currentProgram,
+          live: isLive
+            ? {
+                getSession: () => liveRef.current?.getSession() ?? null,
+                getProgram: (atMs) => liveRef.current?.getProgram(atMs) ?? null,
+                holdBack: (ms) => liveRef.current?.holdBack(ms),
+              }
+            : undefined,
           stationName,
           preferredAreaId,
           getPosition: () => getPositionRef.current(),
@@ -77,7 +91,7 @@ export function useSubtitleEngine(params: SubtitleEngineParams): SubtitleEngineS
       engine?.stop();
     };
     // programKey 代表 program（只在换节目时重建）。
-  }, [active, providersKey, programKey, stationName, preferredAreaId]);
+  }, [active, providersKey, programKey, isLive, stationName, preferredAreaId]);
 
   useEffect(() => {
     state.engine?.setPlaying(isPlaying);

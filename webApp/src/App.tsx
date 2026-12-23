@@ -41,7 +41,8 @@ import { useTour } from "./tour/useTour";
 import { StationSection } from "./StationSection";
 import { subtitleCopy, subtitleDisclaimer } from "./subtitles/copy";
 import { updateSubtitleSettings, useSubtitleSettings } from "./subtitles/settings";
-import { SubtitlePanel } from "./subtitles/SubtitlePanel";
+import { LIVE_DELAY_SEC, withLiveDelay } from "./subtitles/liveDelay";
+import { LiveSubtitlePrompt, SubtitlePanel } from "./subtitles/SubtitlePanel";
 import { customReady, resolveProviders } from "./subtitles/providers";
 import { SubtitleAdvanced, SubtitleKeyField, SubtitleModels, SubtitleSpending, SubtitleTestField, useYamnetCached } from "./subtitles/SubtitleSettings";
 import { useSubtitleEngine } from "./subtitles/useSubtitleEngine";
@@ -71,6 +72,7 @@ import {
   cleanupAudio,
   playAudioElement,
   playbackDateMillis,
+  usesNativeHls,
   UnsupportedPlaybackError,
 } from "./player";
 import type {
@@ -79,6 +81,7 @@ import type {
   NowPlayingResponse,
   PlaybackState,
   ProgramEntry,
+  LiveSessionResponse,
   TimefreeSessionResponse,
   ScheduleResponse,
   StationSummary,
@@ -116,6 +119,10 @@ const DEFAULT_PLAYBACK_STATE: PlaybackState = {
 
 const DETAILS_REFRESH_MS = 60_000;
 const EMPTY_PROGRAMS: ProgramEntry[] = [];
+/** 直播字幕要一档节目当背景；节目表还没到时只知道是哪个台。 */
+const emptyProgram = (stationId: string): ProgramEntry => ({
+  stationId, title: "", description: "", performer: null, startAt: "", endAt: "", info: null, imageUrl: null, url: null,
+});
 const OVERLAY_ANIMATION_MS = 400;
 const SWIPE_TRIGGER_PX = 72;
 const HOME_SWIPE_EDGE_ZONE_PX = 180;
@@ -327,15 +334,48 @@ export default function App() {
   }, []);
   const subtitleProviders = useMemo(() => resolveProviders(subtitleSettings), [subtitleSettings]);
   const subtitlesReady = subtitleProviders.asr != null && subtitleProviders.mt != null;
+  // 直播字幕：在播放页上点了才开，只管这一次打开的页面（费用一直在走，不能每次听直播都自动开）。
+  // 开着时播放器落后最新的分片 30 秒（liveDelay.ts），所以开、关都要重新接流；换台、重连也按它来。
+  const [liveSubtitles, setLiveSubtitles] = useState(false);
+  const liveSubtitlesAllowed = subtitleSettings.enabled && subtitlesReady && playback.replay == null;
+  const liveSubtitlesOn = liveSubtitles && liveSubtitlesAllowed;
+  const liveSubtitlesRef = useRef(false);
+  liveSubtitlesRef.current = liveSubtitles && subtitleSettings.enabled && subtitlesReady;
+  /** 正在放的直播会话；重新接流的时候是 null，字幕引擎会等新的。 */
+  const liveSessionRef = useRef<LiveSessionResponse | null>(null);
+  /** 新的直播流已经出声。接流的那一两秒里 <audio> 还是旧的流，它的位置不能给字幕用。 */
+  const liveAttachedRef = useRef(false);
+  const getLivePosition = useCallback((): number | null => (liveAttachedRef.current ? getPlaybackPosition() : null), [getPlaybackPosition]);
+  const liveProgramAt = (atMs: number): ProgramEntry | null => {
+    const station = playback.currentStation;
+    if (station == null) return null;
+    const stamp = tokyoCompactTimestamp(new Date(atMs));
+    const onAir = (item: { startAt: string; endAt: string }) => stamp >= item.startAt && stamp < item.endAt;
+    const scheduled = schedule?.stationId === station.id ? schedule.weeklyPrograms.find(onAir) : undefined;
+    const slot = scheduled ?? nowOnAir.programs.get(station.id)?.find(onAir);
+    return slot == null ? null : { ...emptyProgram(station.id), ...slot };
+  };
   const subtitleState = useSubtitleEngine({
-    active: subtitleSettings.enabled && playback.replay != null,
+    active: subtitleSettings.enabled && (playback.replay != null || liveSubtitlesOn),
     asr: subtitleProviders.asr,
     mt: subtitleProviders.mt,
-    program: playback.replay?.program ?? null,
+    program: playback.replay?.program
+      ?? (liveSubtitlesOn && playback.currentStation != null ? liveProgramAt(Date.now()) ?? emptyProgram(playback.currentStation.id) : null),
+    live: liveSubtitlesOn
+      ? {
+          getSession: () => liveSessionRef.current,
+          getProgram: liveProgramAt,
+          holdBack: (ms) => {
+            const audio = audioRef.current;
+            if (audio != null) audio.currentTime = Math.max(0, audio.currentTime - ms / 1000);
+          },
+        }
+      : null,
     stationName: playback.currentStation?.name ?? "",
     preferredAreaId: playback.resolvedAreaId,
-    isPlaying: playback.isPlaying,
-    getPosition: getPlaybackPosition,
+    // 直播时收起播放页就看不到字幕了，先停着，回来再接着转写。
+    isPlaying: playback.isPlaying && (playback.replay != null || overlay === "now-playing"),
+    getPosition: liveSubtitlesOn ? getLivePosition : getPlaybackPosition,
     getPlayerSession: () => replaySessionRef.current,
   });
   const yamnetCached = useYamnetCached(overlay === "settings");
@@ -647,6 +687,7 @@ export default function App() {
     requestId: number,
     streamUrl: string,
     fromWindowStart: boolean,
+    liveDelaySec?: number,
   ): Promise<boolean> {
     let attachedPlayer = hlsRef.current;
     let directFailed = false;
@@ -658,7 +699,7 @@ export default function App() {
         }
         attachedPlayer = await attachStream(audio, candidate.url, attachedPlayer, () => {
           reconnectRef.current();
-        }, { fromWindowStart, direct: candidate.direct });
+        }, { fromWindowStart, direct: candidate.direct, liveDelaySec });
 
         if (requestId !== playbackAttemptRef.current) {
           // 等的时候换了台或停了：这个播放器没人管了，自己收掉，不然它会一直在后台下载。
@@ -722,6 +763,8 @@ export default function App() {
     const requestId = ++playbackAttemptRef.current;
     const preferredAreaId = pickPreferredAreaId(station);
     replaySessionRef.current = null;
+    liveSessionRef.current = null;
+    liveAttachedRef.current = false;
 
     setPlayback((previous) => ({
       ...previous,
@@ -740,10 +783,14 @@ export default function App() {
       if (requestId !== playbackAttemptRef.current) {
         return;
       }
-      if (!(await attachAndPlay(audio, requestId, session.streamUrl, false))) {
+      liveSessionRef.current = session;
+      const delayed = liveSubtitlesRef.current;
+      const streamUrl = delayed ? withLiveDelay(session.streamUrl, usesNativeHls(audio)) : session.streamUrl;
+      if (!(await attachAndPlay(audio, requestId, streamUrl, false, delayed ? LIVE_DELAY_SEC : undefined))) {
         return;
       }
 
+      liveAttachedRef.current = true;
       playbackAreaRef.current = session.resolvedAreaId;
       setPlayback({
         currentStation: station,
@@ -960,6 +1007,15 @@ export default function App() {
       return;
     }
     void startPlayback(station);
+  }
+
+  /** 开、关直播字幕。正在播就重新接流：开的时候退回去一点，关的时候回到平时的位置。 */
+  function switchLiveSubtitles(on: boolean): void {
+    setLiveSubtitles(on);
+    liveSubtitlesRef.current = on;
+    if (playback.currentStation != null && playback.replay == null && playback.isPlaying) {
+      void startPlayback(playback.currentStation);
+    }
   }
 
   function togglePlaybackFromBar(): void {
@@ -2014,6 +2070,16 @@ export default function App() {
               favorites={playerFavorites}
               subtitlePanel={detailIsCurrent && playback.replay != null && subtitleSettings.enabled ? (
                 <SubtitlePanel language={language} state={subtitleState} getPosition={getPlaybackPosition} isPlaying={playback.isPlaying} />
+              ) : detailIsCurrent && liveSubtitlesOn ? (
+                <SubtitlePanel
+                  language={language}
+                  state={subtitleState}
+                  getPosition={getLivePosition}
+                  isPlaying={playback.isPlaying}
+                  onClose={() => switchLiveSubtitles(false)}
+                />
+              ) : detailIsCurrent && liveSubtitlesAllowed ? (
+                <LiveSubtitlePrompt language={language} onOpen={() => switchLiveSubtitles(true)} />
               ) : null}
               tourDemo={tour.active?.id === "scrub"}
               onTourDone={tour.done}

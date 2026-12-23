@@ -32,6 +32,11 @@ export function prefersNativeHls(audio: HTMLAudioElement): boolean {
   return navigator.vendor.startsWith("Apple") && supportsNativeHls(audio);
 }
 
+/** attachStream 会不会用系统自带的 HLS（否则用 hls.js）。 */
+export function usesNativeHls(audio: HTMLAudioElement): boolean {
+  return prefersNativeHls(audio) || !Hls.isSupported();
+}
+
 /** 按顺序试的地址：先直连，拿不到音频再经 Worker（最近试过直连不通就只走 Worker）。 */
 export function buildPlaybackCandidates(
   audio: HTMLAudioElement,
@@ -59,13 +64,15 @@ export function buildPlaybackCandidates(
  * fromWindowStart 为 true 时从窗口开头（也就是请求的 seek 时刻）开始放，而不是默认的离直播点几段。
  * direct 为 true 时（见 audioRoute.ts）等第一个分片真的下载到才算接上：media 列表或分片拿不到、或者一直没动静，
  * 就抛 DirectRouteError，调用方换 Worker 再接一次。系统原生 HLS 这里看不到下载情况，由 playDirectNative 判断。
+ * liveDelaySec：开直播字幕时落后最新的分片这么多秒播（见 subtitles/liveDelay.ts）。hls.js 卡顿后重新对齐也按它；
+ * 系统原生 HLS 总从窗口开头播，靠窗口的长短控制（withLiveDelay）。
  */
 export async function attachStream(
   audio: HTMLAudioElement,
   streamUrl: string,
   currentHls: Hls | null,
   onFatalError: () => void,
-  options: { fromWindowStart?: boolean; direct?: boolean } = {},
+  options: { fromWindowStart?: boolean; direct?: boolean; liveDelaySec?: number } = {},
 ): Promise<Hls | null> {
   currentHls?.destroy();
 
@@ -75,12 +82,13 @@ export async function attachStream(
     return null;
   }
 
-  if (!prefersNativeHls(audio) && Hls.isSupported()) {
+  if (!usesNativeHls(audio)) {
     return new Promise<Hls>((resolve, reject) => {
       const hls = new Hls({
         enableWorker: true,
         lowLatencyMode: false,
         ...(options.fromWindowStart ? { startPosition: 0 } : {}),
+        ...(options.liveDelaySec != null ? { liveSyncDuration: options.liveDelaySec } : {}),
       });
       let settled = false;
       let manifestParsed = false;

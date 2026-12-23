@@ -60,6 +60,8 @@ export class Diagnostics {
    */
   /** 现在的提前处理目标和范围（毫秒）。 */
   lead: { now: number; min: number; max: number; done: boolean } | null = null;
+  /** 直播：播放位置落后最新的分片多少、已经处理到播放位置往后多少（毫秒）。 */
+  live: { behindMs: number; aheadMs: number } | null = null;
   /** 转写 / 翻译用的是自定义服务：费用不按硅基流动的价格估算。 */
   customAsr = false;
   customMt = false;
@@ -156,6 +158,7 @@ export class Diagnostics {
       const perMin = yc.reduce((s, c) => s + c.ms, 0) / Math.max(1, yc.reduce((s, c) => s + c.audioSec, 0) / 60);
       lines.push(`分类：每分钟音频 ${fmtMs(perMin)}；解码中位 ${fmtMs(median(this.decodes.map((d) => d.ms)))}（${this.decodes[0]?.path ?? "—"}）`);
     }
+    if (this.live != null) lines.push(`直播：落后最新音频 ${(this.live.behindMs / 1000).toFixed(0)} s，字幕已到播放位置后 ${(this.live.aheadMs / 1000).toFixed(0)} s`);
     lines.push(`转写 ${this.asr.length} 段，中位 ${fmtMs(median(asrMs))}；翻译 ${this.translations.length} 批，首字中位 ${fmtMs(median(ttft))}`);
     const ja = this.jumps.map((j) => j.jaMs).filter((v): v is number => v != null);
     const zh = this.jumps.map((j) => j.zhMs).filter((v): v is number => v != null);
@@ -170,7 +173,7 @@ export class Diagnostics {
   report(extra: Record<string, string> = {}): string {
     const out: string[] = [];
     const push = (s = "") => out.push(s);
-    push(`Radikall 字幕诊断 · ${new Date(this.startedAt).toISOString()} · 运行 ${fmtMs(this.elapsed())}`);
+    push(`Radikall 字幕诊断 · 开始于 ${new Date(this.startedAt).toISOString()} · 运行 ${fmtMs(this.elapsed())}`);
     for (const [k, v] of Object.entries({ ...this.env, ...extra })) push(`${k}: ${v}`);
     push();
     push("[YAMNet]");
@@ -182,7 +185,7 @@ export class Diagnostics {
         const from = a.source === "cache" ? "来自 Cache Storage" : httpCache ? "来自浏览器 HTTP 缓存（没重新下载）" : "网络下载";
         push(`  ${a.name}: ${fmtMB(a.bytes)} ${from} ${fmtMs(a.ms)}${a.transferBytes != null && !httpCache ? `（传输 ${fmtMB(a.transferBytes)}）` : ""}${a.cacheError ? ` 存缓存失败：${a.cacheError}` : ""}`);
       }
-      push(`  初始化（createFromOptions）${fmtMs(info.createMs)}；Worker 内合计 ${fmtMs(info.totalMs)}；从打开字幕算起 ${fmtMs(this.yamnetLoadMs)}`);
+      push(`  初始化（createFromOptions）${fmtMs(info.createMs)}；Worker 内合计 ${fmtMs(info.totalMs)}；从开始加载算起 ${fmtMs(this.yamnetLoadMs)}`);
       push(`  MediaPipe ${MEDIAPIPE_VERSION}，${info.variant === "simd" ? "SIMD 版" : "无 SIMD 版（浏览器不支持 WASM SIMD）"}`);
       push(`  加载器：${info.loaderVia === "blob" ? "从 blob 地址 import 成功" : "从 blob 地址 import 失败，改用原地址"}；Cache Storage ${info.cacheAvailable ? "可用" : "不可用（要 HTTPS）"}`);
       push(`  WASM 内存：初始化后 ${fmtMB(info.heapBytes)}，现在 ${fmtMB(this.wasmHeapBytes)}`);
@@ -207,6 +210,7 @@ export class Diagnostics {
     push(`  ${this.asr.length} 段，${asrSec.toFixed(0)} s 音频（${this.customAsr ? "自定义服务，不估算费用" : `约 ¥${(asrSec * ASR_YUAN_PER_SEC).toFixed(3)}`}），上传 ${fmtMB(this.asr.reduce((s, a) => s + a.bytes, 0))}，往返中位 ${fmtMs(median(this.asr.map((a) => a.ms)))}，p90 ${fmtMs(p90(this.asr.map((a) => a.ms)))}`);
     push(`  音乐段：YAMNet 跳过 ${this.music.yamnet}，两头剪掉 ${this.music.trimmedSec.toFixed(0)} s，Qwen3 非日语丢弃 ${this.music.nonJapanese}，未经音乐识别就送转写 ${this.music.unscreened}；说话段 ${this.music.speech}`);
     if (this.lead != null) push(`  提前处理：现在提前 ${(this.lead.now / 60_000).toFixed(1)} 分钟${this.lead.done ? "，已处理到节目结尾" : ""}（换位置后从 ${(this.lead.min / 60_000).toFixed(1)} 分钟起，连续听着每分钟加 1 分钟，最多 ${(this.lead.max / 60_000).toFixed(0)} 分钟）`);
+    if (this.live != null) push(`  直播：播放位置落后最新音频 ${(this.live.behindMs / 1000).toFixed(1)} s，字幕处理到播放位置后 ${(this.live.aheadMs / 1000).toFixed(1)} s`);
     for (const e of this.asrErrors.slice(-5)) push(`  错误：${e}`);
     push();
     push("[翻译 DeepSeek-V4.1-Flash]");

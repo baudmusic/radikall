@@ -8067,6 +8067,25 @@ button.schedule-row:hover .schedule-play {
   vertical-align: 2px;
 }
 
+/* 直播时的入口：一行说明，右边一个细框按钮。 */
+.subtitle-live-prompt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.subtitle-live-prompt p {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.subtitle-live-prompt .settings-button {
+  flex: none;
+}
+
 .subtitle-status {
   flex: 1;
   min-width: 0;

@@ -5,15 +5,21 @@
  *   拉分片 → ADTS 换成 m4a → decodeAudioData（16 kHz）→ 找停顿切 8–15 s 的段 → YAMNet 判断唱歌 / 纯音乐（跳过）
  *   → 其余的段并发送 Qwen3-ASR → 按顺序：非日语丢弃、硬切处去重、分句、按字数估时间 → 进翻译队列（约 40 s 一批）。
  * 只提前处理到播放位置往后 5 分钟；暂停、页面隐藏时停下，回来再补。拖动到没处理过的地方，从新位置开一段新的。
+ *
+ * 直播（v2，spec 第 5 节）用同一条流水线：播放器落后最新的分片 30 秒，这里有新分片就处理（live.ts），攒够一段就切。
+ * 直播没有头尾，节目换档时换一份术语表（Scene），字幕不断。
  */
 import { api } from "../../api/client";
-import type { ProgramEntry, TimefreeSessionResponse } from "../../types";
+import { parseTokyoCompactTimestamp } from "../../broadcastDay";
+import type { LiveSessionResponse, ProgramEntry, TimefreeSessionResponse } from "../../types";
+import { LIVE_DELAY_SEC } from "../liveDelay";
 import { muxAdts, muxM4a, type AacFrame } from "./aac";
 import { decodeMono16k, findPauses, frameLoudness, planPauseChunks, type DecodeResult } from "./audio";
 import { Diagnostics } from "./diagnostics";
+import { LiveSource } from "./live";
 import { ApiError, streamChat, transcribe } from "./siliconflow";
 import { HALLUCINATIONS, cleanFillers, cutNormalized, nonJapanese, norm, seamMatchLen, splitSentences } from "./text";
-import { TimefreeSource, mapLimit } from "./timefree";
+import { TimefreeSource, mapLimit, type AudioSource } from "./timefree";
 import { Glossary, MAX_NEW_TERMS, absorbGlossaryNotes, buildPrompt, parseTranslations } from "./translator";
 import { directRouteBlocked } from "../../audioRoute";
 import { providerLabel, type Provider } from "../providers";
@@ -33,11 +39,47 @@ const LEAD_WHILE_MODEL_LOADING_MS = 45_000;
 const BATCH_MS = 40_000;
 const ASR_CONCURRENCY = 3;
 
+/**
+ * 直播：没处理的音频超过这么多才动手切。停顿在 8–15 秒之间找，要看到 15 秒才知道哪个最好；硬切时后面还要重叠 1.5 秒。
+ */
+const LIVE_MIN_AUDIO_MS = 16_500;
+/** 直播一次只处理十几秒，太短，算不准「比平时安静多少」：往前多看这么多。 */
+const LIVE_CONTEXT_MS = 20_000;
+/** 播放器离最新的分片比这还近，字幕就赶不上了（没按要求晚开始播，或者卡顿后跳到了前面）：让它退回去。 */
+const LIVE_TOO_CLOSE_MS = 18_000;
+/** 直播一开就是几个小时，过去的字幕只留这么久。 */
+const LIVE_KEEP_MS = 10 * 60_000;
+/** 直播时隔这么久重新取一次 ON AIR 曲，更新术语表。 */
+const LIVE_SONGS_MS = 3 * 60_000;
+
+/** 直播时引擎要向播放页要的东西。 */
+export interface LiveOptions {
+  /** 播放器正在用的直播会话（沿用，省一次认证）。 */
+  getSession: () => LiveSessionResponse | null;
+  /** 某一刻在播的节目；还不知道时为 null。 */
+  getProgram: (atMs: number) => ProgramEntry | null;
+  /** 让播放器往回退这么多毫秒。 */
+  holdBack: (ms: number) => void;
+}
+
+/** 一档节目和它的术语表。回听只有一个；直播换档就换。 */
+interface Scene {
+  program: ProgramEntry;
+  glossary: Glossary;
+  start: number;
+  end: number;
+  /** 上次取 ON AIR 曲的时间（performance.now()）。 */
+  songsAt: number;
+}
+
 export interface EngineOptions {
   /** 转写、翻译各用哪家（默认都是硅基流动国内站；见 ../providers.ts）。 */
   asr: Provider;
   mt: Provider;
+  /** 回听的那一档；直播时是打开字幕那一刻的节目，换档以后按 live.getProgram。 */
   program: ProgramEntry;
+  /** 有这一项就是直播。 */
+  live?: LiveOptions;
   stationName: string;
   preferredAreaId: string;
   /** 播放器正在播的那一刻（毫秒，PROGRAM-DATE-TIME）。 */
@@ -81,7 +123,7 @@ export interface ChunkView {
   asrMs?: number;
 }
 
-export type EnginePhase = "starting" | "model" | "working" | "ahead" | "paused" | "done" | "error";
+export type EnginePhase = "starting" | "model" | "working" | "ahead" | "live" | "paused" | "done" | "error";
 
 export interface EngineStatus {
   phase: EnginePhase;
@@ -136,18 +178,26 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export class SubtitleEngine {
   readonly diag = new Diagnostics();
-  readonly glossary: Glossary;
   status: EngineStatus = { phase: "starting" };
   cues: Cue[] = [];
   chunks: ChunkView[] = [];
   version = 0;
 
-  private readonly source: TimefreeSource;
+  private readonly source: AudioSource;
+  /** 直播时和 source 是同一个。 */
+  private readonly live: LiveSource | null;
+  private scenes: Scene[];
+  private heldBackAt = 0;
+  /** 播放器接上以后，落后多少记过一次了（报告里看晚播有没有生效）。 */
+  private liveNoted = false;
+  private modelRequested = false;
   private readonly yamnet: YamnetClient;
   private readonly abort = new AbortController();
   private readonly listeners = new Set<() => void>();
   private runs: Run[] = [];
   private stopped = false;
+  /** 出了重试也没用的错，不再处理（改了设置会重新建引擎）。 */
+  private halted = false;
   private playing = true;
   /** 正在进行的翻译请求数（最多 2，见 pumpTranslation）。 */
   private inflight = 0;
@@ -183,8 +233,10 @@ export class SubtitleEngine {
   constructor(private readonly options: EngineOptions) {
     this.diag.customAsr = options.asr.custom;
     this.diag.customMt = options.mt.custom;
-    this.source = new TimefreeSource(options.program, options.preferredAreaId, this.diag, options.getPlayerSession);
-    this.glossary = Glossary.fromProgram(options.program, options.stationName, []);
+    this.live = options.live == null ? null : new LiveSource(options.program.stationId, options.preferredAreaId, this.diag, options.live.getSession);
+    this.source = this.live ?? new TimefreeSource(options.program, options.preferredAreaId, this.diag, options.getPlayerSession);
+    // 回听的一档从头管到尾；直播的按节目表的起止，没有节目表时也先用着。
+    this.scenes = [this.createScene(options.program, options.live != null)];
     this.yamnet = new YamnetClient((progress) => {
       if (this.status.phase === "model" || this.status.phase === "starting") {
         this.setStatus({ phase: "model", progress: progress.received / progress.total });
@@ -195,8 +247,17 @@ export class SubtitleEngine {
   start(): void {
     document.addEventListener("visibilitychange", this.onVisibility);
     this.memoryTimer = window.setInterval(() => this.diag.sampleMemory(), 10_000);
+    this.diag.event("start", `${this.options.program.stationId} ${this.live != null ? "直播 " : ""}${this.options.program.startAt}「${this.options.program.title}」`);
+    // 直播要等新的流出声再下载模型（见 loop）：第一次有 4 MB，网慢时会和播放器抢，声音就断得更久。
+    if (this.live == null) this.loadModel();
+    void this.seedGlossaryWithSongs(this.scenes[0]);
+    void this.loop();
+  }
+
+  private loadModel(): void {
+    if (this.modelRequested) return;
+    this.modelRequested = true;
     const t0 = performance.now();
-    this.diag.event("start", `${this.options.program.stationId} ${this.options.program.startAt}「${this.options.program.title}」`);
     this.yamnet.load().then(
       (info) => {
         this.diag.yamnetInfo = info;
@@ -213,8 +274,6 @@ export class SubtitleEngine {
         this.wake();
       },
     );
-    void this.seedGlossaryWithSongs();
-    void this.loop();
   }
 
   stop(): void {
@@ -271,7 +330,7 @@ export class SubtitleEngine {
       audioRoute: directRouteBlocked() ? "经 Worker（起播时直连不通）" : "直连 radiko",
       asr: providerLabel(this.options.asr),
       mt: providerLabel(this.options.mt),
-      program: `${this.options.program.stationId} ${this.options.program.startAt}–${this.options.program.endAt}「${this.options.program.title}」`,
+      program: this.scenes.map(({ program }) => `${program.stationId} ${this.live != null ? "直播 " : ""}${program.startAt}–${program.endAt}「${program.title}」`).join(" → "),
       glossary: this.glossary.entries.map((e) => `${e.ja}${e.reading ? `(${e.reading})` : ""}[${e.note}]`).join("、"),
       // 只被提过一次、还没收进术语表的新名字（再出现一次才收）。
       glossaryCandidates: [...this.glossary.candidates.values()].map((c) => c.entry.ja).join("、") || "无",
@@ -317,17 +376,52 @@ export class SubtitleEngine {
     });
   }
 
-  private async seedGlossaryWithSongs(): Promise<void> {
+  /** 现在（最近一档）的术语表。 */
+  get glossary(): Glossary {
+    return this.scenes[this.scenes.length - 1].glossary;
+  }
+
+  private createScene(program: ProgramEntry, live: boolean): Scene {
+    const start = live ? parseTokyoCompactTimestamp(program.startAt) : null;
+    const end = live ? parseTokyoCompactTimestamp(program.endAt) : null;
+    return {
+      program,
+      glossary: Glossary.fromProgram(program, this.options.stationName, []),
+      start: start ?? -Infinity,
+      end: end ?? (live ? -Infinity : Infinity),
+      songsAt: performance.now(),
+    };
+  }
+
+  /** 这一刻属于哪一档。直播走到没见过的时间就问一次节目表；还问不到时先用最近的一档，下次再问。 */
+  private sceneAt(ms: number): Scene {
+    const known = this.scenes.find((scene) => ms >= scene.start && ms < scene.end);
+    if (known != null) return known;
+    const program = this.options.live?.getProgram(ms);
+    if (program == null) return this.scenes[this.scenes.length - 1];
+    const scene = this.createScene(program, true);
+    // 刚打开时节目表还没到、用台名顶着的那一份，换成真的。
+    this.scenes = [...this.scenes.filter((item) => item.end > ms - LIVE_KEEP_MS), scene].sort((a, b) => a.start - b.start);
+    this.diag.event("program", `${program.startAt}「${program.title}」`);
+    void this.seedGlossaryWithSongs(scene);
+    return scene;
+  }
+
+  private async seedGlossaryWithSongs(scene: Scene): Promise<void> {
+    const { program, glossary } = scene;
+    scene.songsAt = performance.now();
+    if (program.startAt === "" || program.endAt === "") return;
     try {
-      const { program } = this.options;
       const response = await api.getSongs(program.stationId, program.startAt, program.endAt);
       const songs = response.songs ?? [];
       let added = 0;
       for (const song of songs.slice(0, 30)) {
-        if (song.artist && this.glossary.add({ ja: song.artist, note: "歌手" })) added++;
-        if (song.title && this.glossary.add({ ja: song.title, note: "曲名" })) added++;
+        if (song.artist && glossary.add({ ja: song.artist, note: "歌手" })) added++;
+        if (song.title && glossary.add({ ja: song.title, note: "曲名" })) added++;
       }
-      this.diag.event("glossary", `出演者 ${this.glossary.entries.filter((e) => e.note === "出演者").length} 个，ON AIR 曲 +${added}`);
+      if (this.live == null || added > 0) {
+        this.diag.event("glossary", `出演者 ${glossary.entries.filter((e) => e.note === "出演者").length} 个，ON AIR 曲 +${added}`);
+      }
     } catch (error) {
       this.diag.event("glossary", `取 ON AIR 曲失败：${(error as Error).message}`);
     }
@@ -347,7 +441,7 @@ export class SubtitleEngine {
   }
 
   private async loop(): Promise<void> {
-    while (!this.stopped) {
+    while (!this.stopped && !this.halted) {
       if (!this.playing || document.visibilityState === "hidden") {
         this.listening.pause();
         if (this.status.phase !== "error") this.setStatus({ phase: "paused" });
@@ -356,7 +450,13 @@ export class SubtitleEngine {
       }
       const position = this.position();
       if (position == null) {
+        this.liveNoted = false;
         await this.idle(500);
+        continue;
+      }
+      if (this.live != null) {
+        this.loadModel();
+        await this.stepLive(this.live, position);
         continue;
       }
       const listened = this.listening.observe(position);
@@ -387,26 +487,77 @@ export class SubtitleEngine {
       if (this.status.phase !== "model" && this.status.phase !== "error") {
         this.setStatus({ phase: "working", aheadMs: Math.max(0, run.end - position) });
       }
-      try {
-        await this.processWindow(run);
-        this.errorStreak = 0;
-      } catch (error) {
-        if (this.stopped) return;
-        this.errorStreak++;
-        const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-        this.diag.event("error", message);
-        const kind = problemKind(error);
-        if (!isTransient(kind)) {
-          // 重试也没用的（key、余额、模型名填错）：停下来。改了设置会重新建引擎。
-          this.setStatus({ phase: "error", error: kind, detail: message });
-          return;
-        }
-        // 第一次多半是抖了一下，提前量还够，不吓人；连着两次再提示。
-        if (this.errorStreak >= 2) this.setStatus({ phase: "error", error: kind, detail: message });
-        await this.idle(Math.min(30_000, 2_000 * this.errorStreak));
-        if (this.status.phase === "error") this.setStatus({ phase: "working" });
-      }
+      await this.attempt(() => this.processWindow(run));
     }
+  }
+
+  /** 做一步，出错时按种类处理：能重试的隔一会儿再来，重试也没用的（key、余额、模型名填错）停下来。 */
+  private async attempt(step: () => Promise<void>): Promise<void> {
+    try {
+      await step();
+      this.errorStreak = 0;
+    } catch (error) {
+      if (this.stopped) return;
+      this.errorStreak++;
+      const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      this.diag.event("error", message);
+      const kind = problemKind(error);
+      if (!isTransient(kind)) {
+        // 停在出错的状态。改了设置会重新建引擎。
+        this.setStatus({ phase: "error", error: kind, detail: message });
+        this.halted = true;
+        return;
+      }
+      // 第一次多半是抖了一下，提前量还够，不吓人；连着两次再提示。
+      if (this.errorStreak >= 2) this.setStatus({ phase: "error", error: kind, detail: message });
+      // 直播没有多少提前量，重试要快一些，最多隔 8 秒。
+      await this.idle(Math.min(this.live != null ? 8_000 : 30_000, (this.live != null ? 1_000 : 2_000) * this.errorStreak));
+      if (this.status.phase === "error") this.setStatus({ phase: "working" });
+    }
+  }
+
+  /** 直播的一步：有够切一段的新音频就处理，没有就等下一个分片。 */
+  private async stepLive(live: LiveSource, position: number): Promise<void> {
+    await this.attempt(async () => {
+      const newest = await live.newest(this.abort.signal);
+      if (newest == null) {
+        await this.idle(live.pollInMs);
+        return;
+      }
+      const behind = newest - position;
+      if (!this.liveNoted) {
+        this.liveNoted = true;
+        this.diag.event("live", `播放器接上：落后最新音频 ${(behind / 1000).toFixed(1)} s（这个台最新的音频比真实时间晚 ${((Date.now() - newest) / 1000).toFixed(0)} s）`);
+      }
+      if (behind < LIVE_TOO_CLOSE_MS && performance.now() - this.heldBackAt > 15_000) {
+        this.heldBackAt = performance.now();
+        this.diag.event("live", `播放位置只落后 ${(behind / 1000).toFixed(1)} s，退回 ${LIVE_DELAY_SEC} s`);
+        this.options.live?.holdBack(LIVE_DELAY_SEC * 1000 - behind);
+        await this.idle(1_000);
+        return;
+      }
+      this.dropOld(position);
+      const scene = this.sceneAt(position);
+      if (performance.now() - scene.songsAt > LIVE_SONGS_MS) void this.seedGlossaryWithSongs(scene);
+      const run = this.runFor(position);
+      this.diag.live = { behindMs: behind, aheadMs: run.end - position };
+      if (newest - run.end > LIVE_MIN_AUDIO_MS) {
+        if (this.status.phase !== "model" && run.end < position) this.setStatus({ phase: "working" });
+        await this.processWindow(run);
+        return;
+      }
+      if (this.status.phase !== "model") this.setStatus({ phase: "live" });
+      this.pumpTranslation();
+      await this.idle(live.pollInMs);
+    });
+  }
+
+  private dropOld(position: number): void {
+    const oldest = position - LIVE_KEEP_MS;
+    if ((this.chunks[0]?.end ?? Infinity) >= oldest) return;
+    this.cues = this.cues.filter((cue) => cue.end >= oldest);
+    this.chunks = this.chunks.filter((chunk) => chunk.end >= oldest);
+    this.runs = this.runs.filter((run) => run.end >= oldest);
   }
 
   private async decode(frames: readonly AacFrame[], config: Parameters<typeof muxM4a>[0]): Promise<DecodeResult> {
@@ -424,8 +575,10 @@ export class SubtitleEngine {
     this.windowBusy = true;
     try {
       const signal = this.abort.signal;
+      const live = this.live;
       const overlapMs = run.forcedEnd ? 1500 : 0;
-      const fetchStart = run.end - overlapMs;
+      const fetchStart = run.end - (live != null ? LIVE_CONTEXT_MS : overlapMs);
+      const wait = () => this.idle(live?.pollInMs ?? 5_000);
       const next = this.runs.find((r) => r !== run && r.start > run.end);
       const limit = Math.min(next?.start ?? Infinity, this.source.programEnd);
       const windowEnd = Math.min(run.end + (run.fresh ? FIRST_WINDOW_MS : WINDOW_MS), limit);
@@ -434,7 +587,7 @@ export class SubtitleEngine {
       const range = await this.source.fetchRange(fetchStart, windowEnd, signal);
       if (range == null) {
         // 正在播的节目追到直播点附近了，等一会儿再拉。
-        await this.idle(5_000);
+        await wait();
         return;
       }
       const origin = range.frames[0].t;
@@ -448,7 +601,7 @@ export class SubtitleEngine {
       if (!reachedLimit) {
         if (planned.length <= 1) {
           // 窗口太短切不出段（追到直播点）：等更多音频。
-          await this.idle(5_000);
+          await wait();
           return;
         }
         planned = planned.slice(0, -1); // 最后一段的结尾是窗口边界，不是停顿，留给下一窗。
@@ -457,9 +610,11 @@ export class SubtitleEngine {
       let windows: YamnetWindow[] | null = null;
       if (this.yamnet.isReady) {
         try {
-          const result = await this.yamnet.classify(decoded.pcm);
-          windows = result.windows;
-          this.diag.yamnetClassify.push({ audioSec: durationSec, ms: result.ms });
+          // 直播往前多看的那 20 秒已经分过类了，只分新的。
+          const from = live != null ? Math.max(0, planned[0].start) : 0;
+          const result = await this.yamnet.classify(from > 0 ? decoded.pcm.slice(Math.floor(from * 16000)) : decoded.pcm);
+          windows = from > 0 ? result.windows.map((w) => ({ ...w, t: w.t + from })) : result.windows;
+          this.diag.yamnetClassify.push({ audioSec: durationSec - from, ms: result.ms });
           if (result.heapBytes != null) this.diag.wasmHeapBytes = result.heapBytes;
         } catch (error) {
           this.diag.event("yamnet", `分类失败：${(error as Error).message}`);
@@ -616,7 +771,7 @@ export class SubtitleEngine {
     const added: Cue[] = [];
     sentences.forEach((sentence, i) => {
       const end = i === sentences.length - 1 ? view.speechEnd : t + (span * weights[i]) / total;
-      const ja = this.glossary.applyCorrections(cleanFillers(sentence));
+      const ja = this.sceneAt(t).glossary.applyCorrections(cleanFillers(sentence));
       if (ja !== "") {
         added.push({ id: this.nextCueId++, start: t, end, jaRaw: sentence, ja, zh: null, zhState: "pending", zhTries: 0, chunkId: view.id });
       }
@@ -634,11 +789,14 @@ export class SubtitleEngine {
     const position = this.options.getPosition();
     if (position == null || !Number.isFinite(position)) return null;
     const margin = 10 * 60_000;
+    if (this.live != null) return Math.abs(Date.now() - position) < margin ? position : null;
     return position >= this.source.programStart - margin && position <= this.source.programEnd + margin ? position : null;
   }
 
   private contextBefore(start: number): { ja: string; zh: string }[] {
-    const done = this.cues.filter((c) => c.end <= start + 1 && c.zhState === "done" && c.zh != null);
+    // 上一档节目的话对这一档没有帮助。
+    const from = this.sceneAt(start).start;
+    const done = this.cues.filter((c) => c.start >= from && c.end <= start + 1 && c.zhState === "done" && c.zh != null);
     return done.slice(-6).map((c) => ({ ja: c.jaRaw, zh: c.zh ?? "" }));
   }
 
@@ -659,8 +817,9 @@ export class SubtitleEngine {
       const moreComing = this.windowBusy || this.status.phase === "working";
       if (!urgent && span < BATCH_MS && moreComing) return;
       const batch: Cue[] = [];
+      const scene = this.sceneAt(first.start);
       for (const cue of pending) {
-        if (batch.length >= 24 || cue.start - first.start >= BATCH_MS) break;
+        if (batch.length >= 24 || cue.start - first.start >= BATCH_MS || this.sceneAt(cue.start) !== scene) break;
         batch.push(cue);
       }
       this.inflight++;
@@ -674,8 +833,9 @@ export class SubtitleEngine {
 
   private async translateBatch(batch: Cue[]): Promise<void> {
     for (const cue of batch) cue.zhState = "streaming";
-    const { program, stationName, mt } = this.options;
-    const prompt = buildPrompt(stationName, program, this.glossary, this.contextBefore(batch[0].start), batch.map((c) => ({ ja: c.jaRaw })));
+    const { stationName, mt } = this.options;
+    const { program, glossary } = this.sceneAt(batch[0].start);
+    const prompt = buildPrompt(stationName, program, glossary, this.contextBefore(batch[0].start), batch.map((c) => ({ ja: c.jaRaw })));
     const sourceChars = batch.reduce((n, c) => n + c.jaRaw.length, 0);
     const position = this.position() ?? batch[0].start;
     const t0 = performance.now();
@@ -705,11 +865,13 @@ export class SubtitleEngine {
       apply(result.content, true);
       for (const cue of batch) cue.zhState = cue.zh != null ? "done" : "error";
       this.diag.event("translate", `完成：首字 ${Math.round(result.ttftMs ?? -1)} ms，第一行 ${Math.round(firstLineMs ?? -1)} ms，全部 ${Math.round(result.totalMs)} ms`);
-      const notes = absorbGlossaryNotes(result.content, this.glossary, batch.map((c) => c.jaRaw).join("\n"));
+      const notes = absorbGlossaryNotes(result.content, glossary, batch.map((c) => c.jaRaw).join("\n"));
       if (notes.added.length > 0) this.diag.glossaryNotes.push(`新增 ${notes.added.join("、")}`);
       if (notes.corrected.length > 0) {
         this.diag.glossaryNotes.push(`更正 ${notes.corrected.join("、")}`);
-        for (const cue of this.cues) cue.ja = this.glossary.applyCorrections(cleanFillers(cue.jaRaw));
+        for (const cue of this.cues) {
+          if (this.sceneAt(cue.start).glossary === glossary) cue.ja = glossary.applyCorrections(cleanFillers(cue.jaRaw));
+        }
       }
       if (notes.ignoredCorrections.length > 0) this.diag.glossaryNotes.push(`更正没改日文（只统一译法）${notes.ignoredCorrections.join("、")}`);
       if (notes.full.length > 0) this.diag.glossaryNotes.push(`满 ${MAX_NEW_TERMS} 个，没收 ${notes.full.join("、")}`);
