@@ -332,12 +332,14 @@ export function formatUntil(language: LanguageCode, endAt: string): string {
   }
 }
 
-/** 全角英数转半角、去首尾空白、转小写，让「ＦＭ」和「fm」、「ＨＢＣ」和「hbc」能互相匹配。 */
+/** 全角英数转半角、连字符当空格、去首尾空白、转小写，让「ＦＭ」和「fm」、「NHK-FM」和「NHK FM」能互相匹配。 */
 export function normalizeForSearch(text: string): string {
   let folded = "";
   for (const char of text) {
     const code = char.charCodeAt(0);
-    if (code >= 0xff01 && code <= 0xff5e) {
+    if (char === "-" || char === "－") {
+      folded += " ";
+    } else if (code >= 0xff01 && code <= 0xff5e) {
       folded += String.fromCharCode(code - 0xfee0);
     } else if (code === 0x3000) {
       folded += " ";

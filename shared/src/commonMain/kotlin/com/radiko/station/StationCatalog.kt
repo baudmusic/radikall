@@ -234,11 +234,12 @@ object StationCatalog {
         .distinct()
 }
 
-/** 全角英数转半角、去首尾空白、转小写，让「ＦＭ」和「fm」、「ＨＢＣ」和「hbc」能互相匹配。 */
+/** 全角英数转半角、连字符当空格、去首尾空白、转小写，让「ＦＭ」和「fm」、「NHK-FM」和「NHK FM」能互相匹配。 */
 internal fun normalizeForSearch(text: String): String = buildString(text.length) {
     text.forEach { char ->
         append(
             when (char) {
+                '-', '－' -> ' '
                 in '！'..'～' -> (char.code - 0xFEE0).toChar()
                 '　' -> ' '
                 else -> char

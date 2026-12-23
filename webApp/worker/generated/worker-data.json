@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-14T19:39:15.693Z",
+  "generatedAt": "2026-12-23T06:29:16.400Z",
   "bootstrap": {
     "defaultAreaId": "JP13",
     "supportedLanguages": [
@@ -800,7 +800,7 @@
       },
       {
         "id": "JOIK",
-        "name": "NHKラジオ第1（札幌）",
+        "name": "NHK AM（札幌）",
         "areaIds": [
           "JP1"
         ],
@@ -808,7 +808,7 @@
       },
       {
         "id": "JOHK",
-        "name": "NHKラジオ第1（仙台）",
+        "name": "NHK AM（仙台）",
         "areaIds": [
           "JP2",
           "JP3",
@@ -999,7 +999,7 @@
       },
       {
         "id": "JOAK",
-        "name": "NHKラジオ第1（東京）",
+        "name": "NHK AM（東京）",
         "areaIds": [
           "JP8",
           "JP9",
@@ -1112,7 +1112,7 @@
       },
       {
         "id": "JOCK",
-        "name": "NHKラジオ第1（名古屋）",
+        "name": "NHK AM（名古屋）",
         "areaIds": [
           "JP16",
           "JP17",
@@ -1339,7 +1339,7 @@
       },
       {
         "id": "JOBK",
-        "name": "NHKラジオ第1（大阪）",
+        "name": "NHK AM（大阪）",
         "areaIds": [
           "JP25",
           "JP26",
@@ -1482,7 +1482,7 @@
       },
       {
         "id": "JOFK",
-        "name": "NHKラジオ第1（広島）",
+        "name": "NHK AM（広島）",
         "areaIds": [
           "JP31",
           "JP32",
@@ -1494,7 +1494,7 @@
       },
       {
         "id": "JOZK",
-        "name": "NHKラジオ第1（松山）",
+        "name": "NHK AM（松山）",
         "areaIds": [
           "JP36",
           "JP37",
@@ -1660,7 +1660,7 @@
       },
       {
         "id": "JOLK",
-        "name": "NHKラジオ第1（福岡）",
+        "name": "NHK AM（福岡）",
         "areaIds": [
           "JP40",
           "JP41",
@@ -1783,7 +1783,7 @@
       },
       {
         "id": "JOAK-FM",
-        "name": "NHK-FM（東京）",
+        "name": "NHK FM（東京）",
         "areaIds": [
           "JP1",
           "JP2",
