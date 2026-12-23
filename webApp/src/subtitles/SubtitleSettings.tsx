@@ -1,22 +1,136 @@
 /**
- * 设置页「字幕（Beta）」里的 key 输入框和验证（spec 第 8 节）：没有预设下拉，只有一个国内站 key；
+ * 设置页「字幕与翻译（Beta）」：自动翻译的勾选、key、「更多」（测试、花费、模型、自定义服务）。
+ * key 输入框和验证（spec 第 8 节）：没有预设下拉，只有一个国内站 key；
  * 验证时先请求国内站，401 再用同一把 key 问一次国际站，只用来判断是不是填错了站，不切换。
  * 验证代码在字幕引擎的 chunk 里，点「验证」时才下载。
  */
 import { useEffect, useRef, useState } from "react";
 import type { LanguageCode } from "../types";
+import { ChevronIcon } from "../nowPlaying/icons";
 import { subtitleCopy } from "./copy";
 import { keyShape, normalizeKey } from "./keyFormat";
 import { ASR_MODEL, customReady, MT_MODEL, normalizeBaseUrl, resolveProviders } from "./providers";
 import { resetUsage, useUsage } from "./usage";
-import { pickYamnetVariant, YAMNET_BUILDS, YAMNET_CACHE, YAMNET_MODEL } from "./yamnetAssets";
-import { type CustomEndpoint, updateSubtitleSettings, useSubtitleSettings } from "./settings";
+import { pickYamnetVariant, YAMNET_BUILDS, YAMNET_CACHE, YAMNET_DOWNLOAD_BYTES, YAMNET_MODEL } from "./yamnetAssets";
+import { SettingsRow } from "../sections/SettingsRow";
+import { haptic } from "../touchMotion";
+import { translateCopy } from "../translate/copy";
+import { translationTarget } from "../translate/prompts";
+import { autoTranslate, setAutoTranslate, TRANSLATE_KINDS, type CustomEndpoint, updateSubtitleSettings, useSubtitleSettings } from "./settings";
 
 const KEY_URL = "https://cloud.siliconflow.cn/account/ak";
 
+/** 自动翻译哪几类：一行勾选，和页面上的「译」是同一个开关。界面是日文时没有这一行。 */
+export function AutoTranslateRow({ language }: { language: LanguageCode }) {
+  const settings = useSubtitleSettings();
+  const copy = translateCopy(language);
+  if (translationTarget(language) == null) return null;
+  const ready = resolveProviders(settings).mt != null;
+  return (
+    <SettingsRow title={copy.autoTitle} subtitle={ready ? copy.autoHint : `${copy.autoHint}。${copy.needKey}`.replace(/。(?=[A-Z])/u, ". ")} stack>
+      <div className="setting-picks">
+        {TRANSLATE_KINDS.map((kind) => {
+          const on = autoTranslate(settings, kind);
+          return (
+            <button
+              key={kind}
+              type="button"
+              className={`pill pick ${on ? "on" : ""}`}
+              data-press="pill"
+              aria-pressed={on}
+              onClick={() => {
+                haptic();
+                setAutoTranslate(kind, !on);
+              }}
+            >
+              {on ? <TickIcon /> : null}
+              {copy.kinds[kind]}
+            </button>
+          );
+        })}
+      </div>
+    </SettingsRow>
+  );
+}
+
+function TickIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 12.5l4.5 4.5L19 7.5" />
+    </svg>
+  );
+}
+
+/** 1 元以下多留一位：一次测试约 ¥0.003，一小时约 ¥1。 */
+const formatYuan = (value: number): string => (value <= 0 ? "0" : value < 0.001 ? "<0.001" : value < 1 ? value.toFixed(3) : value.toFixed(2));
+
+/** key 填好以后只占一行，写这个月花了多少；要换再展开。 */
+export function SubtitleKeyRow({ language }: { language: LanguageCode }) {
+  const copy = subtitleCopy(language);
+  const settings = useSubtitleSettings();
+  const usage = useUsage();
+  const [editing, setEditing] = useState(() => normalizeKey(settings.apiKey) === "");
+  if (!editing) {
+    return (
+      <SettingsRow title={copy.keyTitle} subtitle={`${copy.keySaved} · ${copy.spendMonth(formatYuan(usage.thisMonth.yuan))}`}>
+        <button type="button" className="settings-button" onClick={() => setEditing(true)}>{copy.keyChange}</button>
+      </SettingsRow>
+    );
+  }
+  return (
+    <div id="settings-subtitle-key">
+      <SettingsRow title={copy.keyTitle} subtitle={copy.keySubtitle} stack>
+        <SubtitleKeyField language={language} />
+      </SettingsRow>
+    </div>
+  );
+}
+
+/** 「更多」：平时用不到的收在一起。 */
+export function SubtitleMore({ language, yamnetCached }: { language: LanguageCode; yamnetCached: boolean | null }) {
+  const copy = subtitleCopy(language);
+  const settings = useSubtitleSettings();
+  const [open, setOpen] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (bodyRef.current) bodyRef.current.inert = !open;
+  }, [open]);
+  const custom = [customReady(settings.customAsr) ? copy.asrGroup : "", customReady(settings.customMt) ? copy.mtGroup : ""].filter(Boolean).join(" / ");
+  return (
+    <div className="subtitle-more">
+      <button type="button" className="settings-row subtitle-more-head" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <span className="settings-row-copy">
+          <strong>{copy.moreTitle}</strong>
+          <span>{custom !== "" ? copy.advancedInUse(custom) : copy.moreSubtitle}</span>
+        </span>
+        <ChevronIcon direction="down" size={18} />
+      </button>
+      <div ref={bodyRef} className="subtitle-advanced-body" data-open={open}>
+        <div className="subtitle-advanced-inner">
+          <SettingsRow title={copy.testTitle} subtitle={copy.testSubtitle} stack>
+            <SubtitleTestField language={language} />
+          </SettingsRow>
+          <SettingsRow title={copy.spendTitle} subtitle={copy.spendSubtitle} stack>
+            <SubtitleSpending language={language} />
+          </SettingsRow>
+          <SettingsRow title={copy.modelsTitle} subtitle={copy.modelsSubtitle} stack>
+            <SubtitleModels language={language} />
+          </SettingsRow>
+          <SettingsRow title={copy.advancedTitle} subtitle={custom !== "" ? copy.advancedInUse(custom) : copy.advancedSubtitle} stack>
+            <SubtitleAdvanced language={language} />
+          </SettingsRow>
+          <SettingsRow title={copy.modelTitle} subtitle={copy.modelSubtitle(Math.round(YAMNET_DOWNLOAD_BYTES / 1e6))}>
+            <span className="subtitle-model-state">{yamnetCached ? copy.modelCached : copy.modelNotCached}</span>
+          </SettingsRow>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 type CheckState = { kind: "idle" } | { kind: "checking" } | { kind: "done"; ok: boolean; text: string; detail?: string[] };
 
-export function SubtitleKeyField({ language }: { language: LanguageCode }) {
+function SubtitleKeyField({ language }: { language: LanguageCode }) {
   const copy = subtitleCopy(language);
   const settings = useSubtitleSettings();
   const [draft, setDraft] = useState(settings.apiKey);
@@ -136,7 +250,7 @@ type TestState = { kind: "idle" } | { kind: "running" } | { kind: "done"; ok: bo
  * 「测试」（spec 第 8 节）：用内置的 6 秒日语按现在的设置跑一遍转写和翻译，显示结果和耗时。
  * 走的是实际会用的服务（硅基流动或高级里的自定义），key、余额、网络、自定义接口填没填对，一次都能看出来。
  */
-export function SubtitleTestField({ language }: { language: LanguageCode }) {
+function SubtitleTestField({ language }: { language: LanguageCode }) {
   const copy = subtitleCopy(language);
   const settings = useSubtitleSettings();
   const [state, setState] = useState<TestState>({ kind: "idle" });
@@ -206,7 +320,7 @@ const EMPTY_ENDPOINT: CustomEndpoint = { baseUrl: "", apiKey: "", model: "" };
  * 「高级：自定义」（spec 第 8 节，默认收起）：转写、翻译各填一家 OpenAI 兼容接口的 Base URL、key、模型，填了就替换默认的硅基流动。
  * 给注册不了硅基流动的海外用户（Groq）和想换模型的人。
  */
-export function SubtitleAdvanced({ language }: { language: LanguageCode }) {
+function SubtitleAdvanced({ language }: { language: LanguageCode }) {
   const copy = subtitleCopy(language);
   const [open, setOpen] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -357,7 +471,7 @@ const SF_CONSOLE_URL = "https://cloud.siliconflow.cn/";
  * 「花了多少」：这台设备上字幕用掉的转写秒数和翻译 tokens，按硅基流动的公开价格估算（见 usage.ts）。
  * 硅基流动查余额的接口已经停用，只能自己记，以控制台账单为准。
  */
-export function SubtitleSpending({ language }: { language: LanguageCode }) {
+function SubtitleSpending({ language }: { language: LanguageCode }) {
   const copy = subtitleCopy(language);
   const usage = useUsage();
   const [confirming, setConfirming] = useState(false);
@@ -368,8 +482,7 @@ export function SubtitleSpending({ language }: { language: LanguageCode }) {
   }, [confirming]);
 
   const zh = language === "zh-CN" || language === "zh-TW";
-  // 1 元以下多留一位：一次测试约 ¥0.003，一小时约 ¥1。
-  const yuan = (value: number) => (value <= 0 ? "0" : value < 0.001 ? "<0.001" : value < 1 ? value.toFixed(3) : value.toFixed(2));
+  const yuan = formatYuan;
   const minutes = (seconds: number) => (seconds / 60).toFixed(seconds < 600 ? 1 : 0);
   const tokens = (count: number) =>
     zh ? (count >= 10_000 ? `${(count / 10_000).toFixed(1)} ${language === "zh-TW" ? "萬" : "万"}` : String(count)) : count >= 1000 ? `${(count / 1000).toFixed(1)}k` : String(count);
@@ -421,7 +534,7 @@ export function SubtitleSpending({ language }: { language: LanguageCode }) {
 }
 
 /** 「用到的模型」：转写、翻译现在用哪家哪个模型（跟着高级里的自定义变），音乐识别在本机跑。 */
-export function SubtitleModels({ language }: { language: LanguageCode }) {
+function SubtitleModels({ language }: { language: LanguageCode }) {
   const copy = subtitleCopy(language);
   const settings = useSubtitleSettings();
   const where = (endpoint: CustomEndpoint) => {

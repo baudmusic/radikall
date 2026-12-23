@@ -4,11 +4,12 @@
  * - SubtitlePage：手机上放大以后占满一页，舞台收成一条（由播放页传进来）。
  * - SubtitleWide：桌面右栏切到「字幕」。
  * - LiveSubtitlePrompt：直播时要自己打开。
+ * 显示日文、中文还是都看，在 ⋯、整页字幕底下和设置里都能换，是同一个设置。
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { LanguageCode } from "../types";
 import { subtitleCopy } from "./copy";
-import { updateSubtitleSettings, useSubtitleSettings, type SubtitleTextSize } from "./settings";
+import { updateSubtitleSettings, useSubtitleSettings, type SubtitleDisplay, type SubtitleTextSize } from "./settings";
 import { SubtitleBoard, useEngineVersion, type SubtitleSource } from "./SubtitleBoard";
 
 /** 这一段是谁、在聊什么（来自章节）；没有章节时标题行只写「字幕」。 */
@@ -19,6 +20,7 @@ export interface SubtitleTopic {
 }
 
 const TEXT_SIZES: readonly SubtitleTextSize[] = ["small", "medium", "large"];
+export const DISPLAYS: readonly SubtitleDisplay[] = ["ja", "zh", "both"];
 
 export function SubtitlePanel({ source, topic, onExpand }: { source: SubtitleSource; topic: SubtitleTopic | null; onExpand: () => void }) {
   const copy = subtitleCopy(source.language);
@@ -48,7 +50,6 @@ function TopicLine({ topic, fallback }: { topic: SubtitleTopic | null; fallback:
 
 export function SubtitlePage({ source, topic, stage }: { source: SubtitleSource; topic: SubtitleTopic | null; stage: ReactNode }) {
   const copy = subtitleCopy(source.language);
-  const settings = useSubtitleSettings();
   return (
     // 这一页自己滚，不要触发播放页的「下拉收起」。
     <div className="subtitle-page" data-no-sheet-drag="" role="dialog" aria-label={copy.panelTitle}>
@@ -64,9 +65,7 @@ export function SubtitlePage({ source, topic, stage }: { source: SubtitleSource;
       ) : null}
       <SubtitleBoard source={source} size="page" />
       <footer className="subtitle-page-foot">
-        <button type="button" className="subtitle-pill" aria-pressed={settings.showJapanese} onClick={() => updateSubtitleSettings({ showJapanese: !settings.showJapanese })}>
-          {copy.japaneseText}
-        </button>
+        <DisplayPicker language={source.language} />
         <TextSizePill language={source.language} />
         <span />
         <SubtitleMenu source={source} up brief />
@@ -84,7 +83,6 @@ export function SubtitleWide({ source, head, foot, compact }: {
   compact: boolean;
 }) {
   const copy = subtitleCopy(source.language);
-  const settings = useSubtitleSettings();
   return (
     <section className="log subtitle-wide" aria-label={copy.panelTitle}>
       <div className="log-head">
@@ -92,9 +90,7 @@ export function SubtitleWide({ source, head, foot, compact }: {
         <div className="subtitle-wide-options">
           {compact ? null : (
             <>
-              <button type="button" className="subtitle-pill" aria-pressed={settings.showJapanese} onClick={() => updateSubtitleSettings({ showJapanese: !settings.showJapanese })}>
-                {copy.japaneseText}
-              </button>
+              <DisplayPicker language={source.language} />
               <TextSizePill language={source.language} />
             </>
           )}
@@ -111,6 +107,21 @@ function nextSize(size: SubtitleTextSize): SubtitleTextSize {
   return TEXT_SIZES[(TEXT_SIZES.indexOf(size) + 1) % TEXT_SIZES.length];
 }
 
+/** 日文 / 中文 / 都看。 */
+function DisplayPicker({ language }: { language: LanguageCode }) {
+  const copy = subtitleCopy(language);
+  const { display } = useSubtitleSettings();
+  return (
+    <div className="log-filter subtitle-display" role="group" aria-label={copy.displayTitle}>
+      {DISPLAYS.map((value) => (
+        <button key={value} type="button" aria-pressed={display === value} onClick={() => updateSubtitleSettings({ display: value })}>
+          {copy.displays[value]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function TextSizePill({ language }: { language: LanguageCode }) {
   const copy = subtitleCopy(language);
   const { textSize } = useSubtitleSettings();
@@ -121,7 +132,7 @@ function TextSizePill({ language }: { language: LanguageCode }) {
   );
 }
 
-/** ⋯：日文原文、字号、诊断、关闭字幕。平时用不到的都收在这里；旁边已经有前两个按钮时（brief）不再重复。 */
+/** ⋯：日文 / 中文 / 都看、字号、诊断、关闭字幕。平时用不到的都收在这里；旁边已经有前两个按钮时（brief）不再重复。 */
 function SubtitleMenu({ source, up = false, brief = false }: { source: SubtitleSource; up?: boolean; brief?: boolean }) {
   const copy = subtitleCopy(source.language);
   const settings = useSubtitleSettings();
@@ -155,10 +166,12 @@ function SubtitleMenu({ source, up = false, brief = false }: { source: SubtitleS
         <div className={`subtitle-menu-list ${up ? "up" : ""}`}>
           {brief ? null : (
             <>
-              <button type="button" aria-pressed={settings.showJapanese} onClick={() => updateSubtitleSettings({ showJapanese: !settings.showJapanese })}>
-                <span>{copy.japaneseText}</span>
-                {settings.showJapanese ? <CheckIcon /> : null}
-              </button>
+              {DISPLAYS.map((value) => (
+                <button key={value} type="button" aria-pressed={settings.display === value} onClick={() => updateSubtitleSettings({ display: value })}>
+                  <span>{copy.displays[value]}</span>
+                  {settings.display === value ? <CheckIcon /> : null}
+                </button>
+              ))}
               <button type="button" onClick={() => updateSubtitleSettings({ textSize: nextSize(settings.textSize) })}>
                 <span>{copy.textSize}</span>
                 <em>{copy.textSizes[settings.textSize]}</em>

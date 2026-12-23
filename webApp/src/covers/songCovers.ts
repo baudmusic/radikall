@@ -294,6 +294,11 @@ export function useSongCover(song: Song | null, box: RefObject<Element | null>):
   return key == null ? null : known().get(key)?.url || null;
 }
 
+/** 已经查到的封面，不发请求；没有时为 null。 */
+export function knownCover(song: Song): string | null {
+  return known().get(keyOf(song))?.url || null;
+}
+
 /** 图片地址打不开了：这次先用色块，过一周再查。 */
 export function forgetCover(song: Song): void {
   settle(keyOf(song), "");

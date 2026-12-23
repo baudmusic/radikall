@@ -1,34 +1,56 @@
-import { useEffect, useRef, useState } from "react";
-import type { Provider } from "../subtitles/providers";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { LanguageCode, ProgramEntry } from "../types";
+import { useAskTexts, useTranslate, useWantTexts, type Translate } from "../translate/useTranslate";
 import { fetchChapters, type Chapter } from "./radikoContent";
-import { translateChapters, translationTarget, type ChapterText } from "./translateChapters";
+
+/** 译成界面语言的要点。 */
+export interface ChapterText {
+  title: string;
+  summary: string;
+}
 
 export interface ProgramChapters {
   /** null：没有（还没生成、这个台没有、取不到），或者还在取。 */
   chapters: readonly Chapter[] | null;
   loading: boolean;
-  /** 译好的标题和摘要，键是章节 id；没有的那几段先显示日文。 */
+  /** 要显示的译文，键是章节 id；没有的那几段显示日文。 */
   texts: ReadonlyMap<string, ChapterText>;
+  /** 译文在路上：先按译文的行数排，到了不跳。 */
+  waiting: (chapter: Chapter) => boolean;
+  /** 只翻这一段。 */
+  ask: (chapter: Chapter) => void;
+  translate: Translate;
 }
 
-const NO_TEXTS: ReadonlyMap<string, ChapterText> = new Map();
-const NONE: ProgramChapters = { chapters: null, loading: false, texts: NO_TEXTS };
+/** 路况、新闻这几类的标题每次都一样，直接用界面文案，不花钱翻。 */
+export const needsTranslation = (chapter: Chapter): boolean => chapter.kind !== "music" && chapter.kind !== "news" && chapter.kind !== "traffic";
 
-/** 都只放在内存里：章节按节目，译文按节目加语言。 */
+export const chapterSource = (chapter: Chapter): string => `${chapter.title}｜${chapter.summary || "-"}`;
+
+export function chapterText(text: string | undefined): ChapterText | null {
+  if (text == null || text === "") return null;
+  const at = text.search(/[｜|]/u);
+  if (at < 0) return { title: text, summary: "" };
+  const summary = text.slice(at + 1).trim();
+  return { title: text.slice(0, at).trim(), summary: /^[-－—–]?$/u.test(summary) ? "" : summary };
+}
+
+/** 章节按节目放在内存里。 */
 const chapterCache = new Map<string, readonly Chapter[]>();
-const textCache = new Map<string, ReadonlyMap<string, ChapterText>>();
+const NO_SOURCES: readonly string[] = [];
 
 /**
- * 正在回听的那一档的章节，和译成界面语言的标题、摘要。program 为 null（直播）时不取。
- * translator 为 null（没打开字幕、没填 key）时不翻，显示日文。
+ * 正在回听的那一档的章节，和标题、摘要的译文。program 为 null（直播）时不取。
+ * 「时间轴摘要」开着自动翻译时整档都翻，从正在听的那段开始；关着时只翻用户点过的那几段。
  */
-export function useChapters(program: ProgramEntry | null, language: LanguageCode, translator: Provider | null): ProgramChapters {
+export function useChapters(program: ProgramEntry | null, language: LanguageCode, positionMillis: number | null): ProgramChapters {
+  const translate = useTranslate(language);
   const key = program == null ? null : `${program.stationId}@${program.startAt}`;
   const [loaded, setLoaded] = useState<{ key: string | null; chapters: readonly Chapter[] | null; loading: boolean }>({ key: null, chapters: null, loading: false });
-  const [texts, setTexts] = useState<{ key: string | null; texts: ReadonlyMap<string, ChapterText> }>({ key: null, texts: NO_TEXTS });
   const programRef = useRef(program);
   programRef.current = program;
+  const positionRef = useRef(positionMillis);
+  positionRef.current = positionMillis;
 
   useEffect(() => {
     const current = programRef.current;
@@ -54,38 +76,37 @@ export function useChapters(program: ProgramEntry | null, language: LanguageCode
   }, [key]);
 
   const chapters = loaded.key === key ? loaded.chapters : null;
-  const textKey = key != null && translator != null && translationTarget(language) != null ? `${key}@${language}` : null;
-  const translatorRef = useRef(translator);
-  translatorRef.current = translator;
-  useEffect(() => {
-    const provider = translatorRef.current;
-    const current = programRef.current;
-    if (textKey == null || chapters == null || provider == null || current == null) return;
-    const cached = textCache.get(textKey);
-    if (cached != null) {
-      setTexts({ key: textKey, texts: cached });
-      return;
-    }
-    const controller = new AbortController();
-    let latest: ReadonlyMap<string, ChapterText> = NO_TEXTS;
-    translateChapters(provider, current.title, language, chapters, (next) => {
-      if (controller.signal.aborted) return;
-      latest = next;
-      setTexts({ key: textKey, texts: next });
-    }, controller.signal).then(
-      () => {
-        if (!controller.signal.aborted && latest.size > 0) textCache.set(textKey, latest);
-      },
-      // 翻不了就留着日文；字幕面板会说是什么问题，这里不重复提示。
-      () => undefined,
-    );
-    return () => controller.abort();
-  }, [chapters, language, textKey]);
+  const auto = translate.auto("timeline");
+  const context = program?.title ?? "";
+  const sources = useMemo(() => {
+    if (chapters == null) return NO_SOURCES;
+    const todo = chapters.filter(needsTranslation);
+    const now = positionRef.current;
+    const from = now == null ? 0 : Math.max(0, todo.findIndex((chapter) => chapter.end > now));
+    return [...todo.slice(from), ...todo.slice(0, from)].map(chapterSource);
+  }, [chapters]);
+  useWantTexts(translate, auto, "part", context, sources);
 
-  if (key == null) return NONE;
-  return {
-    chapters,
-    loading: loaded.key !== key || loaded.loading,
-    texts: textKey != null && texts.key === textKey ? texts.texts : NO_TEXTS,
-  };
+  const [asked, setAsked] = useState<{ key: string | null; ids: ReadonlySet<string> }>({ key: null, ids: new Set() });
+  const askTexts = useAskTexts(translate);
+  return useMemo(() => {
+    const shows = (chapter: Chapter) => needsTranslation(chapter) && (auto || (asked.key === key && asked.ids.has(chapter.id)));
+    const texts = new Map<string, ChapterText>();
+    for (const chapter of chapters ?? []) {
+      const text = shows(chapter) ? chapterText(translate.text("part", chapterSource(chapter))) : null;
+      if (text != null) texts.set(chapter.id, text);
+    }
+    return {
+      chapters,
+      loading: key != null && (loaded.key !== key || loaded.loading),
+      texts,
+      waiting: (chapter) => shows(chapter) && !texts.has(chapter.id) && translate.provider != null && !translate.failed("part", chapterSource(chapter))
+        && translate.text("part", chapterSource(chapter)) == null,
+      ask: (chapter) => {
+        setAsked((previous) => ({ key, ids: new Set([...(previous.key === key ? previous.ids : []), chapter.id]) }));
+        askTexts("part", context, [chapterSource(chapter)]);
+      },
+      translate,
+    };
+  }, [askTexts, asked, auto, chapters, context, key, loaded, translate]);
 }

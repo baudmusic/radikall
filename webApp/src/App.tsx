@@ -4,6 +4,7 @@ import type Hls from "hls.js";
 import { api } from "./api/client";
 import { DirectRouteError, markDirectRouteBlocked } from "./audioRoute";
 import { languageLabels, localizeText, t } from "./i18n";
+import { isGreyCover } from "./covers/greyCover";
 import { useClock, useMediaQuery } from "./hooks";
 import {
   findSlotAt,
@@ -12,27 +13,45 @@ import {
   tokyoCompactTimestamp,
   useNowOnAirPrograms,
 } from "./nowOnAir";
-import { broadcastClock, broadcastDayKey, parseTokyoCompactTimestamp } from "./broadcastDay";
+import { broadcastClock, broadcastDayKey, parseTokyoCompactTimestamp, programStatusAt } from "./broadcastDay";
 import { REPLAY_UI_ENABLED } from "./features";
 import { APP_VERSION } from "./version";
-import { favoriteKey, library, nextStart, nextWeek, reminderId, useLibrary, type FavoriteProgram, type HistoryEntry, type Reminder } from "./library";
+import { LaterList } from "./later/LaterList";
+import { UpNext } from "./later/UpNext";
+import {
+  favoriteKey, laterKey, laterQueue, library, nextStart, nextWeek, reminderId, songKey, useLibrary,
+  type FavoriteProgram, type HeardAt, type HistoryEntry, type LaterItem, type Reminder,
+} from "./library";
 import { libraryCopy } from "./libraryCopy";
+import { heardIn, MomentsContext, type Moment, type Moments, type ReaderText, type SongRef } from "./moments";
 import { useMediaSession } from "./mediaSession";
 import { playerCopy } from "./nowPlaying/copy";
 import { ChevronIcon, ExternalIcon } from "./nowPlaying/icons";
 import { NowPlayingPage } from "./nowPlaying/NowPlayingPage";
 import { useSheetDrag } from "./nowPlaying/useSheetDrag";
 import { SchedulePage } from "./schedule/SchedulePage";
+import { PersonPage } from "./people/PersonPage";
+import { useGuestAlerts } from "./people/useGuestAlerts";
+import { savedCopy } from "./savedCopy";
 import { hitToProgram, ProgramSearchField, SearchView, type SearchActions } from "./search/SearchView";
 import { usePopular, useProgramSearch, type SearchFilter } from "./search/useProgramSearch";
 import type { SearchHit } from "./search/understand";
 import { HeaderNav, TabBar, type MainTab } from "./sections/MainTabs";
 import { MineView, type MineActions } from "./sections/MineView";
 import { ReminderSheet, type ReminderDraft } from "./sections/ReminderSheet";
-import { ProgramDetailSheet, type DetailActions, type DetailTarget } from "./sections/ProgramDetailSheet";
-import { rectOf, StationMenu, type StationMenuTarget } from "./sections/StationMenu";
+import { ProgramHome, type ProgramHomeActions } from "./program/ProgramHome";
+import type { DetailTarget } from "./program/week";
+import { SettingsRow } from "./sections/SettingsRow";
+import { SheetLayer } from "./sections/SheetLayer";
+import { rectOf, RowMenu, rowMenuTarget, StationMenu, type RowMenuTarget, type StationMenuTarget } from "./sections/StationMenu";
 import { requestNotificationPermission, usePlayStationRequests, useReminderAlarms } from "./sections/useReminderAlarms";
 import { useListeningRecorder } from "./sections/useListeningRecorder";
+import { ExpiredLink } from "./share/ExpiredLink";
+import { findSharedProgram } from "./share/findSharedProgram";
+import { copyText, takeSharedLink, type SharedLink } from "./share/link";
+import { ShareSheet } from "./share/ShareSheet";
+import { SongCard } from "./songs/SongCard";
+import { SongList } from "./songs/SongList";
 import { StationCard } from "./StationCard";
 import { haptic, installImageFade, installTouchPress, isTouchDevice } from "./touchMotion";
 import { tourCopy } from "./tour/tourCopy";
@@ -42,11 +61,13 @@ import { StationSection } from "./StationSection";
 import { subtitleCopy, subtitleDisclaimer } from "./subtitles/copy";
 import { updateSubtitleSettings, useSubtitleSettings } from "./subtitles/settings";
 import { LIVE_DELAY_SEC, withLiveDelay } from "./subtitles/liveDelay";
-import { LiveSubtitlePrompt } from "./subtitles/SubtitlePanel";
-import { customReady, resolveProviders } from "./subtitles/providers";
-import { SubtitleAdvanced, SubtitleKeyField, SubtitleModels, SubtitleSpending, SubtitleTestField, useYamnetCached } from "./subtitles/SubtitleSettings";
+import { DISPLAYS, LiveSubtitlePrompt } from "./subtitles/SubtitlePanel";
+import { resolveProviders } from "./subtitles/providers";
+import { AutoTranslateRow, SubtitleKeyRow, SubtitleMore, useYamnetCached } from "./subtitles/SubtitleSettings";
 import { useSubtitleEngine } from "./subtitles/useSubtitleEngine";
-import { YAMNET_DOWNLOAD_BYTES } from "./subtitles/yamnetAssets";
+import { translateCopy } from "./translate/copy";
+import { Reader } from "./translate/Reader";
+import { clearTexts, onTranslateProblem } from "./translate/store";
 import {
   ALL_AREAS_ID,
   areaLabel,
@@ -119,6 +140,39 @@ const DEFAULT_PLAYBACK_STATE: PlaybackState = {
   error: null,
 };
 
+/** 从朋友的分享链接打开的；读的时候就从地址栏里去掉，所以只在加载时读这一次。 */
+const SHARED_LINK = takeSharedLink();
+
+/** 弹层里的一张：节目详情、人物、歌曲卡、分享、过期的分享链接，桌面上还有收藏的歌、稍后听的整张列表。 */
+type Sheet =
+  | { kind: "program"; target: DetailTarget }
+  | { kind: "read"; text: ReaderText }
+  | { kind: "person"; name: string }
+  | { kind: "song"; song: SongRef; heard: HeardAt | null }
+  | { kind: "share"; moment: Moment }
+  | { kind: "expired"; program: ProgramEntry; at: string }
+  | { kind: "songs" }
+  | { kind: "later" };
+
+function sheetKey(sheet: Sheet): string {
+  switch (sheet.kind) {
+    case "program":
+      return `program|${sheet.target.stationId}|${sheet.target.title}`;
+    case "read":
+      return `read|${sheet.text.kind}|${sheet.text.title}|${sheet.text.meta}`;
+    case "person":
+      return `person|${sheet.name}`;
+    case "song":
+      return `song|${songKey(sheet.song)}`;
+    case "share":
+      return `share|${sheet.moment.program.stationId}|${sheet.moment.at}`;
+    case "expired":
+      return `expired|${sheet.program.stationId}|${sheet.at}`;
+    default:
+      return sheet.kind;
+  }
+}
+
 const DETAILS_REFRESH_MS = 60_000;
 /** 节目表一周才改几次。 */
 const SCHEDULE_REFRESH_MS = 30 * 60_000;
@@ -147,6 +201,7 @@ export default function App() {
   const replayPositionRef = useRef(0);
   const replayRef = useRef<PlaybackState["replay"]>(null);
   const replayEndedRef = useRef<() => void>(() => undefined);
+  const finishLaterRef = useRef<(key: string) => void>(() => undefined);
   const nowPlayingPanelRef = useRef<HTMLElement | null>(null);
   const appShellRef = useRef<HTMLDivElement | null>(null);
   const homeSwipeRef = useRef<SwipeGestureState | null>(null);
@@ -161,10 +216,20 @@ export default function App() {
   const [searchFilter, setSearchFilter] = useState<SearchFilter>("all");
   const [reminderDraft, setReminderDraft] = useState<ReminderDraft | null>(null);
   // 第六轮：节目详情、长按电台的菜单、「我的」的编辑、取消收藏后的「撤销」。
-  const [detailTarget, setDetailTarget] = useState<DetailTarget | null>(null);
+  // 弹层：节目详情、人物、歌曲卡、分享……能一层层点进去，最后一个是现在看到的。
+  const [sheets, setSheets] = useState<Sheet[]>([]);
+  const [rowMenu, setRowMenu] = useState<RowMenuTarget | null>(null);
+  /** 手机上「我的」里打开的整张列表（桌面在右侧抽屉里）。 */
+  const [minePage, setMinePage] = useState<"songs" | "later" | null>(null);
+  /** 听完了稍后听里的一档，接着要播的。 */
+  const [upNext, setUpNext] = useState<{ item: LaterItem; putBack: () => void } | null>(null);
+  /** 正在听的是稍后听里的一段（不是整档）：到这一段结尾就算听完。 */
+  const activePartRef = useRef<LaterItem | null>(null);
+  /** 从分享链接进来、还没开始放。 */
+  const [sharedWaiting, setSharedWaiting] = useState(false);
   const [stationMenu, setStationMenu] = useState<StationMenuTarget | null>(null);
   const [mineEditing, setMineEditing] = useState(false);
-  const [undo, setUndo] = useState<{ id: number; label: string; restore: () => void } | null>(null);
+  const [undo, setUndo] = useState<{ id: number; label: string; restore: (() => void) | null; action?: string } | null>(null);
   const [reminderToast, setReminderToast] = useState<{ id: string; title: string; body: string; stationId: string } | null>(null);
   const [bootstrapError, setBootstrapError] = useState<string | null>(null);
   const [playback, setPlayback] = useState<PlaybackState>(DEFAULT_PLAYBACK_STATE);
@@ -181,6 +246,7 @@ export default function App() {
 
   const language = settings?.language ?? "en";
   const lcopy = libraryCopy(language);
+  const kcopy = savedCopy(language);
   const libraryState = useLibrary();
   const extra = settingsCopy(language);
   const scopy = subtitleCopy(language);
@@ -381,6 +447,7 @@ export default function App() {
     preferredAreaId: playback.resolvedAreaId,
     // 直播时收起播放页就看不到字幕了，先停着，回来再接着转写。
     isPlaying: playback.isPlaying && (playback.replay != null || overlay === "now-playing"),
+    wantsChinese: subtitleSettings.display !== "ja",
     getPosition: liveSubtitlesOn ? getLivePosition : getPlaybackPosition,
     getPlayerSession: () => replaySessionRef.current,
   });
@@ -459,15 +526,16 @@ export default function App() {
 
   // 新版导览（canvas「第七轮」）：欢迎页 + 第一次走到那里才出现的小纸条。这里只给「现在哪张可以出」。
   const tcopy = tourCopy(language);
-  const playerOpen = overlay === "now-playing" && overlayStage === "open" && !scheduleOpen && detailTarget == null;
+  const playerOpen = overlay === "now-playing" && overlayStage === "open" && !scheduleOpen && sheets.length === 0;
   const tour = useTour(
     {
       scrub: playerOpen && REPLAY_UI_ENABLED,
       replay: playerOpen && detailIsCurrent && playback.replay != null,
       log: playerOpen && REPLAY_UI_ENABLED,
-      mineHold: tab === "mine" && overlay == null && !mineEditing && detailTarget == null && stationMenu == null,
+      mineHold: tab === "mine" && overlay == null && !mineEditing && sheets.length === 0 && stationMenu == null,
     },
-    bootstrap != null,
+    // 从朋友的链接进来的先听，导览留到下次。
+    bootstrap != null && SHARED_LINK == null,
   );
   // 播放页第一次打开时（手机）整页轻轻下沉一下再弹回去：提示可以下拉收起，不写字。
   const [sheetDip, setSheetDip] = useState(false);
@@ -659,10 +727,10 @@ export default function App() {
     startTransition(() => openOverlay("settings"));
   }
 
-  /** 从播放页的「填好 key，看中文字幕」过来：打开设置，滚到字幕那一节。 */
+  /** 从「填好 key，看中文字幕」、没填 key 时点「译」过来：打开设置，滚到填 key 的那一行。 */
   function openSubtitleSettings(): void {
     showSettings();
-    window.setTimeout(() => document.getElementById("settings-subtitles")?.scrollIntoView({ block: "start" }), 420);
+    window.setTimeout(() => document.getElementById("settings-subtitle-key")?.scrollIntoView({ block: "center" }), 420);
   }
 
   function showNowPlaying(): void {
@@ -820,6 +888,7 @@ export default function App() {
     }
 
     const requestId = ++playbackAttemptRef.current;
+    activePartRef.current = null;
     const preferredAreaId = pickPreferredAreaId(station);
     replaySessionRef.current = null;
     liveSessionRef.current = null;
@@ -889,6 +958,11 @@ export default function App() {
     const audio = audioRef.current;
     if (audio == null) {
       return;
+    }
+
+    const part = activePartRef.current;
+    if (part != null && (part.stationId !== program.stationId || part.startAt !== program.startAt)) {
+      activePartRef.current = null;
     }
 
     // 正在听这一档、要去的地方又已经缓冲好了：直接跳，马上就响，不用重新接流。
@@ -1020,7 +1094,29 @@ export default function App() {
     }
     replayPositionRef.current = parseTokyoCompactTimestamp(replay.program.endAt) ?? replayPositionRef.current;
     stopPlayback();
+    const part = activePartRef.current;
+    activePartRef.current = null;
+    finishLaterRef.current(part != null ? laterKey(part) : laterKey({ ...replay.program, part: null }));
   };
+
+  // 稍后听里的一段：播到这一段的结尾就停。自己拖到后面去的，当成改听整档，不再管它。
+  const replayPosition = playback.replay?.positionMillis ?? null;
+  useEffect(() => {
+    const part = activePartRef.current;
+    const end = parseTokyoCompactTimestamp(part?.part?.to ?? "");
+    if (part == null || end == null || replayPosition == null || !playback.isPlaying || replayPosition < end) return;
+    activePartRef.current = null;
+    if (replayPosition < end + 15_000) {
+      stopPlayback();
+      finishLaterRef.current(laterKey(part));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [replayPosition, playback.isPlaying]);
+  useEffect(() => {
+    if (!playback.isLoading && !playback.isPlaying) return;
+    setUpNext(null);
+    setSharedWaiting(false);
+  }, [playback.isLoading, playback.isPlaying]);
 
   /** 停止。回听时等于暂停：先记下播到哪里，继续播放时从这里重建会话。 */
   function stopPlayback(): void {
@@ -1137,6 +1233,7 @@ export default function App() {
         const cacheNames = await window.caches.keys();
         await Promise.all(cacheNames.map((name) => window.caches.delete(name)));
       }
+      clearTexts();
       setCacheClearMessage(extra.cacheCleared);
     } catch {
       setCacheClearMessage(extra.cacheClearFailed);
@@ -1216,6 +1313,10 @@ export default function App() {
   }, [programQuery, stationCatalog]);
   const reminderIds = useMemo(() => new Set(libraryState.reminders.map(reminderId)), [libraryState.reminders]);
   const favoriteKeys = useMemo(() => new Set(libraryState.favoritePrograms.map(favoriteKey)), [libraryState.favoritePrograms]);
+  const laterKeys = useMemo(() => new Set(libraryState.later.map(laterKey)), [libraryState.later]);
+  useGuestAlerts(libraryState.people, preferredStations);
+  // 过了回听期的稍后听自动消失。
+  useEffect(() => library.pruneLater(clockNow.getTime()), [clockNow, libraryState.later]);
   const favoriteStationIds = useMemo(() => new Set(libraryState.favoriteStations), [libraryState.favoriteStations]);
   // 「我的」的电台格子写着现在在播什么：收藏的台可能在别的地区，按台去取（nowOnAir 会挑最少的地区一次取完）。
   const favoriteStationList = useMemo(
@@ -1266,8 +1367,9 @@ export default function App() {
   // 手机的返回键（Android 浏览器、装到桌面的 PWA）：在「搜索」「我的」时先回到「电台」，再按才离开。
   // 离开「电台」时压一条历史记录，回到「电台」时把它退掉。
   const tabHistoryRef = useRef(false);
-  // 节目详情开着时也压一条历史记录：手机的返回键先关详情，不离开当前分区。用界面关掉时把这条退掉（那次 popstate 不处理）。
-  const detailHistoryRef = useRef(false);
+  // 弹层开着几层就压几条历史记录：手机的返回键一层层退，不离开当前分区。用界面关掉时把它们退掉（那次 popstate 不处理）。
+  const sheetHistoryRef = useRef(0);
+  const minePageHistoryRef = useRef(false);
   const skipPopRef = useRef(false);
   // 整页字幕也一样：返回键先回到播放页。
   const subtitleHistoryRef = useRef(false);
@@ -1283,19 +1385,31 @@ export default function App() {
       }
     }
   }, [subtitlePageOpen]);
-  const detailOpen = detailTarget != null;
   useEffect(() => {
-    if (detailOpen && !detailHistoryRef.current) {
-      detailHistoryRef.current = true;
-      window.history.pushState({ radikallDetail: true }, "");
-    } else if (!detailOpen && detailHistoryRef.current) {
-      detailHistoryRef.current = false;
-      if ((window.history.state as { radikallDetail?: boolean } | null)?.radikallDetail) {
+    if (minePage != null && !minePageHistoryRef.current) {
+      minePageHistoryRef.current = true;
+      window.history.pushState({ radikallMinePage: true }, "");
+    } else if (minePage == null && minePageHistoryRef.current) {
+      minePageHistoryRef.current = false;
+      if ((window.history.state as { radikallMinePage?: boolean } | null)?.radikallMinePage) {
         skipPopRef.current = true;
         window.history.back();
       }
     }
-  }, [detailOpen]);
+  }, [minePage]);
+  const sheetDepth = sheets.length;
+  const detailOpen = sheetDepth > 0;
+  useEffect(() => {
+    const before = sheetHistoryRef.current;
+    sheetHistoryRef.current = sheetDepth;
+    for (let depth = before; depth < sheetDepth; depth += 1) {
+      window.history.pushState({ radikallSheet: depth + 1 }, "");
+    }
+    if (sheetDepth < before && (window.history.state as { radikallSheet?: number } | null)?.radikallSheet) {
+      skipPopRef.current = true;
+      window.history.go(sheetDepth - before);
+    }
+  }, [sheetDepth]);
   useEffect(() => {
     if (tab !== "radio" && !tabHistoryRef.current) {
       tabHistoryRef.current = true;
@@ -1313,20 +1427,27 @@ export default function App() {
         skipPopRef.current = false;
         return;
       }
+      // 后打开的先关：弹层能盖在整页字幕上面。
+      if (sheetHistoryRef.current > 0) {
+        sheetHistoryRef.current -= 1;
+        setSheets((previous) => previous.slice(0, -1));
+        return;
+      }
       if (subtitleHistoryRef.current) {
         subtitleHistoryRef.current = false;
         setSubtitlePage(false);
         return;
       }
-      if (detailHistoryRef.current) {
-        detailHistoryRef.current = false;
-        setDetailTarget(null);
+      if (minePageHistoryRef.current) {
+        minePageHistoryRef.current = false;
+        setMinePage(null);
+        setMineEditing(false);
         return;
       }
       if (tabHistoryRef.current) {
         tabHistoryRef.current = false;
         setReminderDraft(null);
-        setDetailTarget(null);
+        setSheets([]);
         setStationMenu(null);
         setMineEditing(false);
         setTab("radio");
@@ -1339,6 +1460,12 @@ export default function App() {
 
   /** 切分区：新的一页淡入，回到页面顶上；点当前这一格时平滑滚回顶上。 */
   function selectTab(next: MainTab): void {
+    if (next === tab && minePage != null) {
+      setMinePage(null);
+      setMineEditing(false);
+      window.scrollTo({ top: 0 });
+      return;
+    }
     if (next === tab) {
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
@@ -1346,12 +1473,13 @@ export default function App() {
     dismissKeyboard();
     setTab(next);
     setMineEditing(false);
-    setDetailTarget(null);
+    setMinePage(null);
+    setSheets([]);
     window.scrollTo({ top: 0 });
   }
 
   /** 从搜索、人气排行、收听记录开始回听：整页变成回听并打开播放页，从 positionMillis（默认节目开头）放起。 */
-  function replayProgram(program: ProgramEntry, positionMillis?: number): void {
+  function replayProgram(program: ProgramEntry, positionMillis?: number, openPage = true): void {
     const station = stationsById.get(program.stationId);
     const start = parseTokyoCompactTimestamp(program.startAt);
     if (station == null || start == null || !REPLAY_UI_ENABLED) {
@@ -1360,7 +1488,7 @@ export default function App() {
     haptic();
     dismissKeyboard();
     void startReplay(station, program, positionMillis ?? start, true);
-    openPlayerPage();
+    if (openPage) openPlayerPage();
   }
 
   function playStationNow(station: StationSummary): void {
@@ -1415,6 +1543,11 @@ export default function App() {
   };
 
   const searchActions: SearchActions = {
+    onOpenPerson: (person) => {
+      rememberQuery();
+      dismissKeyboard();
+      openSheet({ kind: "person", name: person.name });
+    },
     onQueryChange: (query) => {
       if (Date.now() < ignoreQueryUntilRef.current) {
         return;
@@ -1538,13 +1671,51 @@ export default function App() {
       haptic();
       setMineEditing((value) => !value);
     },
+    onPlayLater: (item) => playLater(item),
+    onOpenLater: (item) => openSheet({ kind: "program", target: { ...item } }),
+    onRemoveLater: (item) => {
+      haptic();
+      const index = library.removeLater(laterKey(item));
+      if (index >= 0) offerUndo(kcopy.removedFromLater, () => library.restoreLater(item, index));
+    },
+    onAutoNext: (on) => library.setLaterAutoNext(on),
+    onOpenSong: (song) => openSheet({ kind: "song", song: songRef(song), heard: null }),
+    onPlayHeard: (heard) => {
+      setSheets([]);
+      replayFrom({ ...heard, title: heard.programTitle }, heard.at);
+    },
+    onCopySongs: () => {
+      haptic();
+      void copyText(libraryState.songs.map((song) => `${song.title} - ${song.artist}`).join("\n")).then((ok) => say(ok ? kcopy.copied : kcopy.copyFailed));
+    },
+    onRemoveSong: (song) => {
+      haptic();
+      const index = library.removeSong(song);
+      if (index >= 0) offerUndo(lcopy.removedFavorite(song.title), () => library.restoreSong(song, index));
+    },
+    onOpenPerson: (person) => openSheet({ kind: "person", name: person.name }),
+    onRemovePerson: (person) => {
+      haptic();
+      const index = library.removePerson(person);
+      if (index >= 0) offerUndo(lcopy.removedFavorite(person.name), () => library.restorePerson(person, index));
+    },
+    onOpenList: (list) => {
+      haptic();
+      if (wideLayout) {
+        openSheet({ kind: list });
+      } else {
+        setMineEditing(false);
+        setMinePage(list);
+        window.scrollTo({ top: 0 });
+      }
+    },
   };
 
   /** 打开节目详情（手机：从下面推上来；桌面：右边一栏）。 */
   function openProgramDetail(target: DetailTarget): void {
     dismissKeyboard();
     setStationMenu(null);
-    setDetailTarget({ ...target, performer: target.performer ?? "" });
+    openSheet({ kind: "program", target: { ...target, performer: target.performer ?? "" } });
   }
 
   function openStationMenu(station: StationSummary, element: HTMLElement, withArt: boolean): void {
@@ -1555,28 +1726,172 @@ export default function App() {
   }
 
   /** 取消收藏后底部一条「已取消收藏 … 撤销」，4 秒后自己消失。 */
-  function offerUndo(label: string, restore: () => void): void {
-    setUndo({ id: Date.now(), label, restore });
+  function offerUndo(label: string, restore: () => void, action?: string): void {
+    setUndo({ id: Date.now(), label, restore, action });
   }
 
-  const detailActions: DetailActions = {
-    onDismiss: () => setDetailTarget(null),
+  const detailActions: ProgramHomeActions = {
     onPlayLive: (stationId) => {
       const station = stationsById.get(stationId);
       if (station == null) return;
-      setDetailTarget(null);
+      setSheets([]);
       playStationNow(station);
     },
-    onReplay: (program) => {
-      setDetailTarget(null);
-      replayProgram(program);
+    onReplay: (program, positionMillis) => {
+      setSheets([]);
+      replayProgram(program, positionMillis);
     },
     onRemind: (program) => openReminder(program),
+    onRemindEvery: (items, on) => {
+      if (on) {
+        requestNotificationPermission();
+        for (const item of items) library.setReminder(item);
+        say(lcopy.reminderWebNote);
+      } else {
+        for (const item of items) library.removeReminder(reminderId(item));
+      }
+    },
     onToggleFavorite: (program) => {
       haptic();
       library.toggleFavoriteProgram(toFavorite(program));
     },
+    onToggleLater: (item) => library.toggleLater(item),
   };
+
+  // ───── 歌、人、分享、稍后听（canvas「第二步：歌、人、分享、稍后听」） ─────
+  /** 打开一张弹层。[inside]：从弹层里点进去的，叠在上面，能退回来；从页面上点的，换掉原来那张。 */
+  function openSheet(sheet: Sheet, inside = false): void {
+    setStationMenu(null);
+    setSheets((previous) => {
+      if (previous.length > 0 && sheetKey(previous[previous.length - 1]) === sheetKey(sheet)) return previous;
+      return inside ? [...previous, sheet] : [sheet];
+    });
+  }
+
+  const dismissSheets = useCallback(() => setSheets([]), []);
+  const backSheet = useCallback(() => setSheets((previous) => previous.slice(0, -1)), []);
+  const dismissRowMenu = useCallback(() => setRowMenu(null), []);
+
+  function say(label: string): void {
+    setUndo({ id: Date.now(), label, restore: null });
+  }
+
+  // 用户点了翻译、没翻成时说明原因；自动翻的不打扰。
+  useEffect(() => {
+    onTranslateProblem((problem) => setUndo({ id: Date.now(), label: translateCopy(language).failed(problem), restore: null }));
+    return () => onTranslateProblem(null);
+  }, [language]);
+
+  /** 从「听到过」的那一刻、稍后听的那一档开始放。 */
+  function replayFrom(item: { stationId: string; title: string; performer?: string; startAt: string; endAt: string; imageUrl?: string | null }, at: string, openPage = true): void {
+    const position = parseTokyoCompactTimestamp(at);
+    if (position == null) return;
+    replayProgram(hitToProgram({ ...item, performer: item.performer ?? "", imageUrl: item.imageUrl ?? null }), position, openPage);
+  }
+
+  function playLater(item: LaterItem, openPage = true): void {
+    setUpNext(null);
+    setSheets([]);
+    replayFrom(item, item.part?.from ?? item.startAt, openPage);
+    activePartRef.current = item.part == null ? null : item;
+  }
+
+  /** 稍后听里的一档（一段）听完了：移走，能放回去；开着「接着播」就排上下一档。 */
+  function finishLater(key: string): void {
+    const item = library.state.later.find((it) => laterKey(it) === key);
+    if (item == null) return;
+    const index = library.removeLater(key);
+    const putBack = () => library.restoreLater(item, index);
+    const now = Date.now();
+    const next = laterQueue(library.state, now).find((it) => programStatusAt(it, now) === "replayable");
+    if (library.state.laterAutoNext && next != null) {
+      setUpNext({ item: next, putBack });
+    } else {
+      offerUndo(kcopy.finished, putBack, kcopy.putBack);
+    }
+  }
+  finishLaterRef.current = finishLater;
+
+  function toggleLater(item: LaterItem): void {
+    haptic();
+    const key = laterKey(item);
+    const index = library.removeLater(key);
+    if (index >= 0) {
+      offerUndo(kcopy.removedFromLater, () => library.restoreLater(item, index));
+    } else {
+      library.toggleLater(item);
+      offerUndo(kcopy.addedToLater, () => library.removeLater(key));
+    }
+  }
+
+  const songRef = (song: SongRef) => ({ title: song.title, artist: song.artist, imageUrl: isGreyCover(song.imageUrl) ? null : song.imageUrl, appleId: song.appleId ?? null });
+
+  async function shareSong(song: SongRef, heard: HeardAt): Promise<void> {
+    const at = parseTokyoCompactTimestamp(heard.at);
+    const program = await findSharedProgram({ stationId: heard.stationId, at: heard.at }).catch(() => null);
+    if (at != null) {
+      openSheet({
+        kind: "share",
+        moment: {
+          program: program ?? hitToProgram({ stationId: heard.stationId, title: heard.programTitle, performer: "", startAt: heard.startAt, endAt: heard.endAt, imageUrl: null }),
+          at,
+          about: { kind: "song", song, start: at },
+        },
+      }, true);
+    }
+  }
+
+  const momentsFor = (inside: boolean): Moments => ({
+    copy: kcopy,
+    openSong: (song, heard) => openSheet({ kind: "song", song: songRef(song), heard }, inside),
+    toggleSong: (song, heard) => library.toggleSong(songRef(song), heard),
+    openPerson: (person) => openSheet({ kind: "person", name: person.name }, inside),
+    openMenu: (element, label, items) => setRowMenu(rowMenuTarget(element, label, items)),
+    share: (moment) => {
+      haptic();
+      openSheet({ kind: "share", moment }, inside);
+    },
+    toggleLater,
+    openProgram: ({ stationId, title, performer, startAt, endAt, imageUrl }) =>
+      openSheet({ kind: "program", target: { stationId, title, performer: performer ?? "", startAt, endAt, imageUrl } }, inside),
+    openReader: (text) => openSheet({ kind: "read", text }, inside),
+    openTranslateSettings: () => {
+      setSheets([]);
+      openSubtitleSettings();
+    },
+    say,
+  });
+
+  /** 打开朋友分享的链接：能回听的停在那一刻等着点播放（浏览器不许网页自己出声）；还在播的是直播；过了期的写清是哪一期。 */
+  async function openSharedLink(link: SharedLink): Promise<void> {
+    const station = stationsById.get(link.stationId);
+    const at = parseTokyoCompactTimestamp(link.at);
+    const program = station == null || at == null ? null : await findSharedProgram(link).catch(() => null);
+    if (station == null || at == null || program == null) {
+      say(kcopy.linkBroken);
+      return;
+    }
+    const now = Date.now();
+    const status = programStatusAt(program, now);
+    if (status === "not-replayable") {
+      openSheet({ kind: "expired", program, at: link.at });
+      return;
+    }
+    if (status === "upcoming" || (status === "on-air" && (program.timefreeAvailable === false || at >= now - 30_000))) {
+      setPlayback((previous) => ({ ...previous, currentStation: station }));
+    } else {
+      setSharedWaiting(true);
+      void startReplay(station, program, at, false);
+    }
+    openPlayerPage();
+  }
+  const sharedOpened = useRef(false);
+  useEffect(() => {
+    if (SHARED_LINK == null || bootstrap == null || sharedOpened.current) return;
+    sharedOpened.current = true;
+    void openSharedLink(SHARED_LINK);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bootstrap]);
 
   const playerFavorites = detailStation == null
     ? null
@@ -1589,13 +1904,6 @@ export default function App() {
             haptic();
             library.toggleFavoriteStation(detailStation.id);
           },
-        },
-        isProgramSaved: (program: ProgramEntry) => favoriteKeys.has(favoriteKey(program)),
-        programLabel: lcopy.favoriteProgramAction,
-        programSavedLabel: lcopy.favoriteProgramDone,
-        onToggleProgram: (program: ProgramEntry) => {
-          haptic();
-          library.toggleFavoriteProgram(toFavorite(program));
         },
       };
 
@@ -1620,12 +1928,186 @@ export default function App() {
     );
   }
 
+  const savedListOf = (list: "songs" | "later", editing: boolean) => (list === "songs" ? (
+    <SongList
+      language={language}
+      copy={kcopy}
+      lcopy={lcopy}
+      songs={libraryState.songs}
+      stationName={stationNameOf}
+      now={clockNow.getTime()}
+      editing={editing}
+      onOpen={mineActions.onOpenSong}
+      onPlay={mineActions.onPlayHeard}
+      onCopyList={mineActions.onCopySongs}
+      onRemove={mineActions.onRemoveSong}
+    />
+  ) : (
+    <LaterList
+      language={language}
+      copy={kcopy}
+      lcopy={lcopy}
+      items={laterQueue(libraryState, clockNow.getTime())}
+      autoNext={libraryState.laterAutoNext}
+      stationName={stationNameOf}
+      now={clockNow.getTime()}
+      editing={editing}
+      onPlay={mineActions.onPlayLater}
+      onOpen={mineActions.onOpenLater}
+      onRemove={mineActions.onRemoveLater}
+      onAutoNext={mineActions.onAutoNext}
+    />
+  ));
+
+  const topSheet = sheets.length === 0 ? null : sheets[sheets.length - 1];
+  const sheetLabel = (sheet: Sheet): string => {
+    switch (sheet.kind) {
+      case "person":
+        return sheet.name;
+      case "song":
+        return sheet.song.title;
+      case "share":
+        return kcopy.share;
+      case "expired":
+        return sheet.program.title;
+      case "read":
+        return sheet.text.title;
+      case "songs":
+        return kcopy.songsTitle;
+      case "later":
+        return kcopy.laterTitle;
+      default:
+        return translateCopy(language).programHome;
+    }
+  };
+  const renderSheet = (sheet: Sheet) => {
+    const now = clockNow.getTime();
+    switch (sheet.kind) {
+      case "program":
+        return (
+          <ProgramHome
+            language={language}
+            copy={lcopy}
+            savedCopy={kcopy}
+            target={sheet.target}
+            stationName={stationNameOf(sheet.target.stationId)}
+            favorite={favoriteKeys.has(favoriteKey(sheet.target))}
+            laterKeys={laterKeys}
+            reminderIds={reminderIds}
+            reminders={libraryState.reminders}
+            now={now}
+            actions={detailActions}
+          />
+        );
+      case "read":
+        return <Reader language={language} text={sheet.text} />;
+      case "person":
+        return (
+          <PersonPage
+            language={language}
+            copy={kcopy}
+            lcopy={lcopy}
+            name={sheet.name}
+            stationName={stationNameOf}
+            preferredStations={preferredStations}
+            reminderIds={reminderIds}
+            now={now}
+            actions={{
+              onToggleSaved: (person) => library.togglePerson(person),
+              onGuestAlerts: (person, on) => {
+                if (on) requestNotificationPermission();
+                library.setGuestAlerts(person, on);
+              },
+              onReplay: (hit) => {
+                setSheets([]);
+                replayProgram(hitToProgram(hit));
+              },
+              onPlayLive: detailActions.onPlayLive,
+              onRemind: (hit) => openReminder(hit),
+              onOpenProgram: (hit) => openSheet({ kind: "program", target: hit }, true),
+            }}
+          />
+        );
+      case "song":
+        return (
+          <SongCard
+            language={language}
+            copy={kcopy}
+            song={sheet.song}
+            heard={sheet.heard}
+            stationName={stationNameOf}
+            now={now}
+            onToggle={() => {
+              haptic();
+              library.toggleSong(songRef(sheet.song), sheet.heard);
+            }}
+            onCopy={() => {
+              haptic();
+              void copyText(`${sheet.song.title} ${sheet.song.artist}`.trim()).then((ok) => say(ok ? kcopy.copied : kcopy.copyFailed));
+            }}
+            onShare={(heard) => {
+              haptic();
+              void shareSong(sheet.song, heard);
+            }}
+            onPlay={mineActions.onPlayHeard}
+            onOpenArtist={() => openSheet({ kind: "person", name: sheet.song.artist }, true)}
+          />
+        );
+      case "share":
+        return <ShareSheet language={language} copy={kcopy} moment={sheet.moment} stationName={stationNameOf(sheet.moment.program.stationId)} now={now} />;
+      case "expired":
+        return (
+          <ExpiredLink
+            language={language}
+            copy={kcopy}
+            lcopy={lcopy}
+            program={sheet.program}
+            at={sheet.at}
+            stationName={stationNameOf(sheet.program.stationId)}
+            reminderIds={reminderIds}
+            now={now}
+            onOpenSong={(song, at) => openSheet({ kind: "song", song: songRef(song), heard: heardIn(sheet.program, at) }, true)}
+            onReplay={detailActions.onReplay}
+            onRemind={(program) => openReminder({ ...program, performer: program.performer ?? "" })}
+          />
+        );
+      default:
+        return (
+          <>
+            <div className="saved-list-title">
+              <h2 className="detail-title">{sheetLabel(sheet)}</h2>
+              <button type="button" className={`text-button mine-edit ${mineEditing ? "done" : ""}`} onClick={mineActions.onToggleEdit}>
+                {mineEditing ? lcopy.doneAction : lcopy.editAction}
+              </button>
+            </div>
+            {savedListOf(sheet.kind, mineEditing)}
+          </>
+        );
+    }
+  };
+  const upNextCard = upNext == null ? null : (
+    <UpNext
+      key={laterKey(upNext.item)}
+      language={language}
+      copy={kcopy}
+      lcopy={lcopy}
+      item={upNext.item}
+      remaining={laterQueue(libraryState, clockNow.getTime()).length}
+      stationName={stationNameOf(upNext.item.stationId)}
+      now={clockNow.getTime()}
+      onPlay={() => playLater(upNext.item, overlay === "now-playing")}
+      onStay={() => setUpNext(null)}
+      onPutBack={upNext.putBack}
+    />
+  );
+
   // 播放页打开时主页退到后面（只在手机的触摸布局里有样式）：opening 先按关着摆好，下一帧变成 open 开始过渡。
   const sheetState = overlay === "now-playing" ? (overlayStage === "open" ? "open" : "closed") : undefined;
   // 首页卡片按顺序编号，换地区时前 8 张依次淡入（只在触摸设备上有动画）。
   let enterIndex = 0;
 
   return (
+    <MomentsContext.Provider value={momentsFor(false)}>
     <div
       ref={appShellRef}
       className={`app-shell ${settings?.drivingModeEnabled ? "driving" : ""} ${wideLayout ? "" : "has-tabs"}`}
@@ -1681,22 +2163,29 @@ export default function App() {
       ) : tab === "mine" ? (
         <header key="header-mine" className="home-header tab-view">
           <div className="home-bar mine-bar">
-            <h1 className="mine-title">{lcopy.tabMine}</h1>
+            {minePage != null ? (
+              <button type="button" className="mine-back" aria-label={kcopy.back} onClick={() => selectTab("mine")}>
+                <BackArrowIcon />
+              </button>
+            ) : null}
+            <h1 className="mine-title">{minePage == null ? lcopy.tabMine : minePage === "songs" ? kcopy.songsTitle : kcopy.laterTitle}</h1>
             <div className="home-bar-spacer" />
-            {libraryState.favoriteStations.length + libraryState.favoritePrograms.length > 0 || mineEditing ? (
+            {(minePage === "songs" ? libraryState.songs.length : minePage === "later" ? libraryState.later.length : libraryState.favoriteStations.length + libraryState.favoritePrograms.length + libraryState.songs.length + libraryState.people.length + libraryState.later.length) > 0 || mineEditing ? (
               <button type="button" className={`text-button mine-edit ${mineEditing ? "done" : ""}`} onClick={mineActions.onToggleEdit}>
                 {mineEditing ? lcopy.doneAction : lcopy.editAction}
               </button>
             ) : null}
-            <button
-              type="button"
-              className={`icon-button mine-gear ${mineEditing ? "hidden" : ""}`}
-              onClick={showSettings}
-              aria-label={t(language, "openSettings")}
-              tabIndex={mineEditing ? -1 : undefined}
-            >
-              <SettingsIcon />
-            </button>
+            {minePage == null ? (
+              <button
+                type="button"
+                className={`icon-button mine-gear ${mineEditing ? "hidden" : ""}`}
+                onClick={showSettings}
+                aria-label={t(language, "openSettings")}
+                tabIndex={mineEditing ? -1 : undefined}
+              >
+                <SettingsIcon />
+              </button>
+            ) : null}
           </div>
         </header>
       ) : null}
@@ -1822,11 +2311,14 @@ export default function App() {
             ) : null}
           />
         </div>
+      ) : minePage != null && !wideLayout ? (
+        <div key={`mine-${minePage}`} className="tab-view section-stage">{savedListOf(minePage, mineEditing)}</div>
       ) : (
         <div key="mine" className="tab-view section-stage">
           <MineView
             language={language}
             copy={lcopy}
+            savedCopy={kcopy}
             library={libraryState}
             stationsById={stationsById}
             playingStationId={playback.isPlaying ? playback.currentStation?.id ?? null : null}
@@ -2036,30 +2528,19 @@ export default function App() {
                       }}
                     />
                   </SettingsRow>
-                  <SettingsRow title={scopy.keyTitle} subtitle={scopy.keySubtitle} stack>
-                    <SubtitleKeyField language={language} />
+                  <SettingsRow title={scopy.displayTitle} stack>
+                    <Segmented
+                      label={scopy.displayTitle}
+                      options={DISPLAYS.map((display) => ({
+                        label: scopy.displays[display],
+                        selected: subtitleSettings.display === display,
+                        onSelect: () => updateSubtitleSettings({ display }),
+                      }))}
+                    />
                   </SettingsRow>
-                  <SettingsRow title={scopy.testTitle} subtitle={scopy.testSubtitle} stack>
-                    <SubtitleTestField language={language} />
-                  </SettingsRow>
-                  <SettingsRow title={scopy.spendTitle} subtitle={scopy.spendSubtitle} stack>
-                    <SubtitleSpending language={language} />
-                  </SettingsRow>
-                  <SettingsRow title={scopy.modelsTitle} subtitle={scopy.modelsSubtitle} stack>
-                    <SubtitleModels language={language} />
-                  </SettingsRow>
-                  <SettingsRow
-                    title={scopy.advancedTitle}
-                    subtitle={customReady(subtitleSettings.customAsr) || customReady(subtitleSettings.customMt)
-                      ? scopy.advancedInUse([customReady(subtitleSettings.customAsr) ? scopy.asrGroup : "", customReady(subtitleSettings.customMt) ? scopy.mtGroup : ""].filter(Boolean).join(" / "))
-                      : scopy.advancedSubtitle}
-                    stack
-                  >
-                    <SubtitleAdvanced language={language} />
-                  </SettingsRow>
-                  <SettingsRow title={scopy.modelTitle} subtitle={scopy.modelSubtitle(Math.round(YAMNET_DOWNLOAD_BYTES / 1e6))}>
-                    <span className="subtitle-model-state">{yamnetCached ? scopy.modelCached : scopy.modelNotCached}</span>
-                  </SettingsRow>
+                  <AutoTranslateRow language={language} />
+                  <SubtitleKeyRow language={language} />
+                  <SubtitleMore language={language} yamnetCached={yamnetCached} />
                 </SettingsSectionCard>
 
                 <SettingsSectionCard id="settings-general" title={extra.generalSectionTitle} description={extra.generalSectionDescription}>
@@ -2177,8 +2658,9 @@ export default function App() {
               subtitlePrompt={detailIsCurrent && liveSubtitlesAllowed && !liveSubtitlesOn ? (
                 <LiveSubtitlePrompt language={language} onOpen={() => switchLiveSubtitles(true)} />
               ) : null}
-              chapterTranslator={subtitleSettings.enabled ? subtitleProviders.mt : null}
               tourDemo={tour.active?.id === "scrub"}
+              shared={sharedWaiting}
+              upNext={upNextCard}
               onTourDone={tour.done}
             />
           </section>
@@ -2208,24 +2690,28 @@ export default function App() {
         </div>
       ) : null}
 
-      {tour.welcomeVisible ? (
+      {upNextCard != null && overlay !== "now-playing" ? <div className="up-next-float">{upNextCard}</div> : null}
+
+      {tour.welcomeVisible && SHARED_LINK == null ? (
         <WelcomeTour copy={tcopy} wide={wideLayout} onClose={tour.closeWelcome} />
       ) : (
         <TourTipLayer tip={tour.active} copy={tcopy} touch={isTouchDevice()} onDismiss={tour.dismiss} />
       )}
 
-      <ProgramDetailSheet
-        language={language}
-        copy={lcopy}
-        target={detailTarget}
+      <SheetLayer
+        depth={sheets.length}
+        contentKey={topSheet == null ? "" : sheetKey(topSheet)}
         wide={wideLayout}
-        stationsById={stationsById}
-        favoriteKeys={favoriteKeys}
-        reminderIds={reminderIds}
-        reminders={libraryState.reminders}
-        now={clockNow.getTime()}
-        actions={detailActions}
-      />
+        label={topSheet == null ? "" : sheetLabel(topSheet)}
+        closeLabel={lcopy.closeAction}
+        backLabel={kcopy.back}
+        onDismiss={dismissSheets}
+        onBack={backSheet}
+      >
+        <MomentsContext.Provider value={momentsFor(true)}>{topSheet == null ? null : renderSheet(topSheet)}</MomentsContext.Provider>
+      </SheetLayer>
+
+      <RowMenu target={rowMenu} onDismiss={dismissRowMenu} />
 
       <StationMenu
         copy={lcopy}
@@ -2249,17 +2735,19 @@ export default function App() {
       {undo != null ? (
         <div className="undo-toast" role="status" key={undo.id}>
           <span className="undo-toast-t clip1">{undo.label}</span>
-          <button
-            type="button"
-            className="undo-toast-u"
-            onClick={() => {
-              haptic();
-              undo.restore();
-              setUndo(null);
-            }}
-          >
-            {lcopy.undoAction}
-          </button>
+          {undo.restore != null ? (
+            <button
+              type="button"
+              className="undo-toast-u"
+              onClick={() => {
+                haptic();
+                undo.restore?.();
+                setUndo(null);
+              }}
+            >
+              {undo.action ?? lcopy.undoAction}
+            </button>
+          ) : null}
         </div>
       ) : null}
 
@@ -2276,6 +2764,7 @@ export default function App() {
         }}
       />
     </div>
+    </MomentsContext.Provider>
   );
 }
 
@@ -2389,28 +2878,6 @@ function SettingsSectionCard({
 }
 
 /** 一行一项：左边标题和说明，右边控件。stack：手机上控件放到说明下面一行。 */
-function SettingsRow({
-  title,
-  subtitle,
-  stack = false,
-  children,
-}: {
-  title: string;
-  subtitle?: string;
-  stack?: boolean;
-  children: ReactNode;
-}) {
-  return (
-    <div className={`settings-row ${stack ? "stack" : ""}`}>
-      <div className="settings-row-copy">
-        <strong>{title}</strong>
-        {subtitle ? <span>{subtitle}</span> : null}
-      </div>
-      <div className="settings-row-control">{children}</div>
-    </div>
-  );
-}
-
 /** 分段按钮：细边框胶囊，各格等宽；选中的那一格是韓紅花细框，换选项时细框滑过去（iOS 分段控件的做法）。 */
 function Segmented({
   label,

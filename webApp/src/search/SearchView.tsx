@@ -6,15 +6,18 @@ import type { LibraryCopy } from "../libraryCopy";
 import { dayLabel, monthDay } from "../nowPlaying/time";
 import { BellIcon, ChevronRightIcon, SearchTabIcon, SmallPlayIcon, StarIcon, XIcon } from "../sections/icons";
 import { SectionHead } from "../sections/MainTabs";
-import type { DetailTarget } from "../sections/ProgramDetailSheet";
+import type { DetailTarget } from "../program/week";
 import { useLongPress } from "../sections/StationMenu";
 import { StationLogo } from "../StationCard";
+import { PeopleResults } from "../people/PeopleResults";
+import { savedCopy } from "../savedCopy";
 import { haptic } from "../touchMotion";
 import type { LanguageCode, ProgramEntry, StationSummary } from "../types";
 import { isEmptyOutcome, seriesKey, type PopularProgram, type SearchGroup, type SearchHit } from "./understand";
 import type { ProgramSearchState, SearchFilter } from "./useProgramSearch";
 
 export interface SearchActions {
+  onOpenPerson: (person: { id: string | null; name: string }) => void;
   onQueryChange: (query: string) => void;
   onSubmit: (query: string) => void;
   onSearchOriginal: () => void;
@@ -222,6 +225,8 @@ export function SearchView({
                 ) : null}
               </div>
             ) : null}
+
+            {search.plan != null && filter === "all" ? <PeopleResults language={language} copy={savedCopy(language)} keys={search.plan.keys} onOpen={actions.onOpenPerson} /> : null}
 
             {stationMatches.length > 0 && filter === "all" ? (
               <StationMatches

@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { tokyoCompactTimestamp } from "../broadcastDay";
+import { heardIn, useMoments } from "../moments";
 import { SongArt } from "../nowPlaying/RecentSongStrip";
+import { HeartButton } from "../songs/HeartButton";
 import type { LanguageCode, OnAirSong } from "../types";
 import { subtitleCopy, type SubtitleCopy } from "./copy";
 import type { Cue, EngineStatus, MusicSpan, ProblemKind, SubtitleEngine } from "./engine/subtitleEngine";
 import { LyricFlow } from "./LyricFlow";
 import { MusicScore } from "./score/MusicScore";
-import { useSubtitleSettings } from "./settings";
+import { useSubtitleSettings, type SubtitleDisplay } from "./settings";
 import { useScreenWake } from "./useScreenWake";
 import type { SubtitleEngineState } from "./useSubtitleEngine";
 
@@ -20,6 +23,8 @@ export interface SubtitleSource {
   isLoading: boolean;
   live: boolean;
   /** 这段音乐是哪首歌（播出日志里的），不知道时为 null。 */
+  /** 正在听的那一档：收藏歌时记下是在哪一期听到的。 */
+  program: { stationId: string; title: string; startAt: string; endAt: string } | null;
   songFor: (span: MusicSpan, position: number) => { song: OnAirSong; startAt: number } | null;
   /** 跳到某一刻听；直播时为 null。 */
   onSeek: ((atMillis: number) => void) | null;
@@ -44,8 +49,9 @@ export function useEngineVersion(engine: SubtitleEngine | null): number {
   return useSyncExternalStore(subscribe, () => engine?.version ?? 0);
 }
 
-/** 大字显示什么：有译文用译文；没有翻译服务、或者翻译出了问题时用日文顶上，不留空白。 */
-function mainTextOf(engine: SubtitleEngine | null): (cue: Cue, current: boolean) => { text: string; japanese: boolean } {
+/** 大字显示什么：只看日文时是日文；否则有译文用译文，没有翻译服务、或者翻译出了问题时用日文顶上，不留空白。 */
+function mainTextOf(engine: SubtitleEngine | null, display: SubtitleDisplay): (cue: Cue, current: boolean) => { text: string; japanese: boolean } {
+  if (display === "ja") return (cue) => ({ text: cue.ja, japanese: true });
   const down = engine != null && (!engine.translating || engine.translateProblem != null);
   return (cue, current) => {
     if (cue.zh != null) return { text: cue.zh, japanese: false };
@@ -78,7 +84,7 @@ export function SubtitleBoard({ source, size }: { source: SubtitleSource; size: 
   }
   const lookup = engine == null || position == null ? null : engine.lookup(position);
   const span = engine == null || position == null || lookup?.cue != null ? null : engine.musicAt(position, MUSIC_AHEAD_MS);
-  const problem = subtitleProblem(copy, state, engine);
+  const problem = subtitleProblem(copy, state, engine, settings.display);
   // 停着没播：字幕要播起来才准备，不要一直转着说「马上就来」。
   const idle = !isPlaying && !source.isLoading;
   const mode = span != null ? "music" : index >= 0 || (lookup?.covered && cues.length > 0) ? "talk" : "wait";
@@ -101,6 +107,8 @@ export function SubtitleBoard({ source, size }: { source: SubtitleSource; size: 
   // 还没轮到第一句（刚打开、前面是停顿）时，先把下一句放在位置上、淡着。
   const upcoming = index >= 0 ? index : position == null ? -1 : cues.findIndex((cue) => cue.start > position) - 1;
   const song = lastSpan?.found ?? null;
+  const moments = useMoments();
+  const heard = song != null && source.program != null ? heardIn(source.program, tokyoCompactTimestamp(new Date(song.startAt))) : null;
   return (
     <div className="subtitle-board" data-size={size} data-mode={mode} data-text={settings.textSize}>
       <div className="subtitle-talk" aria-live="polite" aria-hidden={mode !== "talk"}>
@@ -110,8 +118,8 @@ export function SubtitleBoard({ source, size }: { source: SubtitleSource; size: 
             cues={cues}
             currentIndex={upcoming}
             version={version}
-            mainText={mainTextOf(engine)}
-            showJapanese={settings.showJapanese}
+            mainText={mainTextOf(engine, settings.display)}
+            showJapanese={settings.display === "both"}
             scrollable={size !== "inline"}
             offset={size === "inline" ? 0.16 : size === "wide" ? 0.34 : 0.28}
             clockOf={size === "wide" ? (cue) => clock.format(cue.start) : undefined}
@@ -124,11 +132,14 @@ export function SubtitleBoard({ source, size }: { source: SubtitleSource; size: 
           <MusicScore engine={engine} getPosition={getPosition} isPlaying={isPlaying} mode={live ? "live" : "replay"} rows={size === "inline" || size === "column" ? 5 : 10} />
           {song != null ? (
             <div key={song.song.title} className="subtitle-song appear">
-              <SongArt song={song.song} className="subtitle-song-art" />
-              <div className="subtitle-song-copy">
-                <div className="clip1 subtitle-song-title">{song.song.title}</div>
-                <div className="clip1 subtitle-song-artist">{song.song.artist}</div>
-              </div>
+              <button type="button" className="subtitle-song-open" disabled={moments == null} onClick={() => moments?.openSong(song.song, heard)}>
+                <SongArt song={song.song} className="subtitle-song-art" />
+                <span className="subtitle-song-copy">
+                  <span className="clip1 subtitle-song-title">{song.song.title}</span>
+                  <span className="clip1 subtitle-song-artist">{song.song.artist}</span>
+                </span>
+              </button>
+              <HeartButton song={song.song} heard={heard} />
               {onSeek != null ? (
                 <button type="button" className="subtitle-pill" onClick={() => onSeek(song.startAt)}>{copy.fromStart}</button>
               ) : null}
@@ -150,7 +161,7 @@ export function SubtitleBoard({ source, size }: { source: SubtitleSource; size: 
           ) : null}
         </div>
       ) : null}
-      {engine != null && !engine.translating && problem == null && mode === "talk" ? (
+      {engine != null && !engine.translating && settings.display !== "ja" && problem == null && mode === "talk" ? (
         <button type="button" className="subtitle-link subtitle-addkey" onClick={source.onOpenSettings}>{copy.addKey} ›</button>
       ) : null}
     </div>
@@ -172,7 +183,7 @@ function waitText(copy: SubtitleCopy, status: EngineStatus | null): string {
 }
 
 /** 要告诉用户的问题；正常时为 null（正常时什么状态都不写）。retrying：会自己再试。 */
-function subtitleProblem(copy: SubtitleCopy, state: SubtitleEngineState, engine: SubtitleEngine | null): { text: string; retrying: boolean } | null {
+function subtitleProblem(copy: SubtitleCopy, state: SubtitleEngineState, engine: SubtitleEngine | null, display: SubtitleDisplay): { text: string; retrying: boolean } | null {
   if (state.loadError != null) return { text: state.loadError, retrying: false };
   if (engine == null) return null;
   const { status, translateProblem } = engine;
@@ -180,7 +191,7 @@ function subtitleProblem(copy: SubtitleCopy, state: SubtitleEngineState, engine:
     const kind = status.error ?? "other";
     return { text: describeProblem(copy, kind, status.detail), retrying: kind === "network" || kind === "limit" || kind === "other" };
   }
-  if (translateProblem != null) return { text: copy.translateProblem(describeProblem(copy, translateProblem.kind, translateProblem.detail)), retrying: false };
+  if (translateProblem != null && display !== "ja") return { text: copy.translateProblem(describeProblem(copy, translateProblem.kind, translateProblem.detail)), retrying: false };
   return null;
 }
 

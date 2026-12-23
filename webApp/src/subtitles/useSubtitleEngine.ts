@@ -20,6 +20,8 @@ export interface SubtitleEngineParams {
   stationName: string;
   preferredAreaId: string;
   isPlaying: boolean;
+  /** 「只看日文」时为 false：不翻译。 */
+  wantsChinese: boolean;
   getPosition: () => number | null;
   getPlayerSession: () => TimefreeSessionResponse | null;
 }
@@ -96,6 +98,10 @@ export function useSubtitleEngine(params: SubtitleEngineParams): SubtitleEngineS
   useEffect(() => {
     state.engine?.setPlaying(isPlaying);
   }, [isPlaying, state.engine]);
+
+  useEffect(() => {
+    state.engine?.setWantsChinese(params.wantsChinese);
+  }, [params.wantsChinese, state.engine]);
 
   return state;
 }

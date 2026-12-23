@@ -1,16 +1,25 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, RefObject } from "react";
 import { broadcastDayKey, broadcastDayKeyAt, parseTokyoCompactTimestamp, tokyoCompactTimestamp } from "../broadcastDay";
-import { favoriteKey, historyKey, nextStart, reminderId, type FavoriteProgram, type HistoryEntry, type LibraryState, type Reminder } from "../library";
+import {
+  favoriteKey, historyKey, laterKey, laterQueue, isHalfHeard, nextStart, personKey, reminderId, songKey,
+  type FavoriteProgram, type HeardAt, type HistoryEntry, type LaterItem, type LibraryState, type Reminder, type SavedPerson, type SavedSong,
+} from "../library";
 import type { LibraryCopy } from "../libraryCopy";
 import { monthDay, weekdayOf } from "../nowPlaying/time";
+import { LaterRow } from "../later/LaterList";
+import { SongArt } from "../nowPlaying/RecentSongStrip";
+import { Face } from "../people/Face";
+import { useNextShow } from "../people/useNextShow";
+import type { SavedCopy } from "../savedCopy";
 import { BellButton, dayAndClock, RoundButton } from "../search/SearchView";
 import { StationArt, StationLogo } from "../StationCard";
 import { isTouchDevice } from "../touchMotion";
 import type { LanguageCode, StationProgramSlot, StationSummary } from "../types";
 import { SectionHead } from "./MainTabs";
-import { BellIcon, ClockIcon, SmallPlayIcon, StarIcon, XIcon } from "./icons";
-import type { DetailTarget } from "./ProgramDetailSheet";
+import { BellIcon, ChevronRightIcon, ClockIcon, SmallPlayIcon, StarIcon, XIcon } from "./icons";
+import type { DetailTarget } from "../program/week";
+import { RemovableList } from "./RemovableList";
 import { useLongPress } from "./StationMenu";
 
 export interface MineActions {
@@ -28,16 +37,33 @@ export interface MineActions {
   /** 长按 / 右键电台格子（withArt：按住的是带节目图的那种格子）。 */
   onStationMenu: (station: StationSummary, element: HTMLElement, withArt: boolean) => void;
   onToggleEdit: () => void;
+  onPlayLater: (item: LaterItem) => void;
+  onOpenLater: (item: LaterItem) => void;
+  onRemoveLater: (item: LaterItem) => void;
+  onAutoNext: (on: boolean) => void;
+  onOpenSong: (song: SavedSong) => void;
+  onPlayHeard: (heard: HeardAt) => void;
+  onCopySongs: () => void;
+  onRemoveSong: (song: SavedSong) => void;
+  onOpenPerson: (person: SavedPerson) => void;
+  onRemovePerson: (person: SavedPerson) => void;
+  /** 「全部 n ›」：打开整张列表。 */
+  onOpenList: (list: "songs" | "later") => void;
 }
 
+/** 「我的」里各节先露这么多，其余的点「全部」。 */
+const LATER_ROWS = { narrow: 3, wide: 5 };
+const SONG_TILES = { narrow: 6, wide: 8 };
+
 /**
- * 「我的」（canvas「第五轮 · 我的」）：继续收听（只有回听：从停下的地方接着听）、最近听过的台（直播，每个台一格）、
- * 收藏的电台（台标格子）、收藏的节目（铃铛 = 开播提醒）、即将提醒。桌面三栏。Compose 的 MineScreen 是同一套设计。
- * 直播和回听分开放：直播点了是「现在」的节目，不是记录里那一档，混在一起会让人以为能接着听那一档。
+ * 「我的」（canvas「⑤ 合在一起的「我的」」）：先是马上能听的（继续收听、稍后听），再是歌和人，然后是电台、节目、提醒、最近听过的台。
+ * 稍后听、歌、人没有内容时不出现。桌面三栏。
+ * 继续收听只有回听：从停下的地方接着听；直播点了是「现在」的节目，不是记录里那一档，所以分开放在「最近听过的台」。
  */
 export function MineView({
   language,
   copy,
+  savedCopy: scopy,
   library,
   stationsById,
   playingStationId,
@@ -49,6 +75,7 @@ export function MineView({
 }: {
   language: LanguageCode;
   copy: LibraryCopy;
+  savedCopy: SavedCopy;
   library: LibraryState;
   stationsById: Map<string, StationSummary>;
   playingStationId: string | null;
@@ -63,7 +90,8 @@ export function MineView({
   const stationName = (id: string) => stationsById.get(id)?.name ?? id;
   const weeklyKeys = new Set(library.reminders.filter((it) => it.weekly).map((it) => favoriteKey(it)));
   const favoriteStations = library.favoriteStations.map((id) => stationsById.get(id)).filter((it): it is StationSummary => it != null);
-  const replays = library.history.filter((entry) => entry.replay);
+  // 听完了的、过了回听期的不算「继续」；正在稍后听里排着的整档，听到一半就归这里。
+  const replays = library.history.filter((entry) => entry.replay && isHalfHeard(entry, now));
   // 直播的记录按台算（以前的记录里同一个台可能有好几档，只留最近的那次）。
   const liveStations: StationSummary[] = [];
   for (const entry of library.history) {
@@ -71,6 +99,86 @@ export function MineView({
     if (station && !liveStations.includes(station)) liveStations.push(station);
   }
 
+  const all = (count: number, list: "songs" | "later") => (
+    <button type="button" className="text-button section-all tnum" onClick={() => actions.onOpenList(list)}>
+      {scopy.all(count)}
+      <ChevronRightIcon size={14} />
+    </button>
+  );
+  const queue = laterQueue(library, now);
+  const later = queue.length === 0 ? null : (
+    <section className="mine-section">
+      <SectionHead title={scopy.laterTitle}>{all(queue.length, "later")}</SectionHead>
+      <RemovableList
+        items={queue.slice(0, wide ? LATER_ROWS.wide : LATER_ROWS.narrow)}
+        idOf={laterKey}
+        empty={null}
+        onRemove={actions.onRemoveLater}
+        render={(item, leave) => (
+          <LaterRow
+            language={language}
+            copy={scopy}
+            lcopy={copy}
+            item={item}
+            stationName={stationName(item.stationId)}
+            now={now}
+            editing={editing}
+            onPlay={() => actions.onPlayLater(item)}
+            onOpen={() => actions.onOpenLater(item)}
+            onRemove={leave}
+          />
+        )}
+      />
+    </section>
+  );
+  const songs = library.songs.length === 0 ? null : (
+    <section className="mine-section">
+      <SectionHead title={scopy.songsTitle}>{all(library.songs.length, "songs")}</SectionHead>
+      <div className="song-tiles">
+        {library.songs.slice(0, wide ? SONG_TILES.wide : SONG_TILES.narrow).map((song) => (
+          <button
+            key={songKey(song)}
+            type="button"
+            className="song-tile appear"
+            data-press="card"
+            aria-label={editing ? `${copy.removeFromFavorites} ${song.title}` : scopy.openSong(song.title)}
+            onClick={() => (editing ? actions.onRemoveSong(song) : actions.onOpenSong(song))}
+          >
+            <span className="song-tile-box">
+              <SongArt song={{ ...song, stampDate: "" }} className="song-tile-art" />
+              {editing ? <span className="tile-x" aria-hidden="true"><XIcon size={11} /></span> : null}
+            </span>
+            <span className="song-tile-t clip1">{song.title}</span>
+            <span className="song-tile-a clip1">{song.artist}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+  const people = library.people.length === 0 ? null : (
+    <section className="mine-section">
+      <SectionHead title={scopy.peopleTitle} />
+      <div className="people-strip">
+        {library.people.map((person) => (
+          <button
+            key={personKey(person)}
+            type="button"
+            className="cast-member appear"
+            data-press="card"
+            aria-label={editing ? `${copy.removeFromFavorites} ${person.name}` : person.name}
+            onClick={() => (editing ? actions.onRemovePerson(person) : actions.onOpenPerson(person))}
+          >
+            <span className="face-box">
+              <Face name={person.name} imageUrl={person.imageUrl} />
+              {editing ? <span className="tile-x" aria-hidden="true"><XIcon size={11} /></span> : null}
+            </span>
+            <span className="cast-name clip1">{person.name}</span>
+            <NextShow name={person.name} language={language} copy={copy} now={now} />
+          </button>
+        ))}
+      </div>
+    </section>
+  );
   const history = (
     <section className="mine-section">
       <SectionHead title={copy.continueListening} />
@@ -170,23 +278,41 @@ export function MineView({
     <div className="mine-view wide">
       <div className="mine-col">
         {history}
-        {recent}
+        {later}
       </div>
       <div className="mine-col">
-        {stations}
-        {programs}
+        {songs}
+        {people}
+        {songs == null && people == null ? stations : null}
       </div>
-      <div className="mine-col">{reminders}</div>
+      <div className="mine-col">
+        {songs == null && people == null ? null : stations}
+        {programs}
+        {reminders}
+        {recent}
+      </div>
     </div>
   ) : (
     <div className="mine-view">
       {history}
-      {recent}
+      {later}
+      {songs}
+      {people}
       {stations}
       {programs}
       {reminders}
+      {recent}
     </div>
   );
+}
+
+/** 收藏的人下面那行小字：下一次出演的日子（取到了淡入，没有就空着）。 */
+function NextShow({ name, language, copy, now }: { name: string; language: LanguageCode; copy: LibraryCopy; now: number }) {
+  const next = useNextShow(name, now);
+  if (next == null) return <span className="cast-role">{"\u00a0"}</span>;
+  const day = broadcastDayKey(next);
+  const text = day === broadcastDayKeyAt(now) ? `${copy.today} ${dayAndClock(next, language)[1]}` : `${monthDay(day)} ${weekdayOf(day, language)}`;
+  return <span className="cast-role tnum clip1 appear">{text}</span>;
 }
 
 /** 还没有内容的一节：虚线细框里写怎么用（新版导览：空的地方直接教，不用小纸条）。 */
@@ -503,58 +629,4 @@ function useFlip(ref: RefObject<HTMLElement | null>, signature: string) {
     });
     positions.current = next;
   }, [signature]);
-}
-
-/**
- * 删掉一行时先 280ms 淡出、高度收起，下面的行平滑补上来，然后才真的删（canvas MotionRound5 第 8 条）；
- * 最后一条也删掉时，换成一句淡入的空状态。
- */
-function RemovableList<T>({
-  items,
-  idOf,
-  render,
-  empty,
-  onRemove,
-}: {
-  items: T[];
-  idOf: (item: T) => string;
-  render: (item: T, leave: () => void) => ReactNode;
-  empty: ReactNode;
-  onRemove: (item: T) => void;
-}) {
-  const [leaving, setLeaving] = useState<Set<string>>(() => new Set());
-  const timers = useRef<number[]>([]);
-  useEffect(() => () => timers.current.forEach((timer) => window.clearTimeout(timer)), []);
-  const reduce = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  if (items.length === 0) return <>{empty}</>;
-  return (
-    <>
-      {items.map((item) => {
-        const id = idOf(item);
-        const leave = () => {
-          if (leaving.has(id)) return;
-          if (reduce) {
-            onRemove(item);
-            return;
-          }
-          setLeaving((previous) => new Set(previous).add(id));
-          timers.current.push(
-            window.setTimeout(() => {
-              onRemove(item);
-              setLeaving((previous) => {
-                const next = new Set(previous);
-                next.delete(id);
-                return next;
-              });
-            }, 280),
-          );
-        };
-        return (
-          <div key={id} className={`collapse-row ${leaving.has(id) ? "leaving" : ""}`}>
-            <div>{render(item, leave)}</div>
-          </div>
-        );
-      })}
-    </>
-  );
 }

@@ -1,16 +1,21 @@
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { broadcastDayKeyAt, groupByBroadcastDay, parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } from "../broadcastDay";
 import type { Chapter } from "../chapters/radikoContent";
 import { useChapters } from "../chapters/useChapters";
 import { useClock, useElementHeight, useMediaQuery, usePresence } from "../hooks";
 import { localizeText, t } from "../i18n";
+import { library } from "../library";
+import { heardIn, useMoments, type Moment } from "../moments";
+import { SectionHead } from "../sections/MainTabs";
+import { HeartButton } from "../songs/HeartButton";
+import { Face } from "../people/Face";
 import type { StationCatalog } from "../stationCatalog";
 import { subtitleCopy } from "../subtitles/copy";
-import type { Provider } from "../subtitles/providers";
 import type { SubtitleSource } from "../subtitles/SubtitleBoard";
 import { SubtitlePage, SubtitlePanel, SubtitleWide, type SubtitleTopic } from "../subtitles/SubtitlePanel";
 import { haptic } from "../touchMotion";
+import { translateCopy } from "../translate/copy";
 import type { TipId } from "../tour/useTour";
 import type { BootstrapResponse, LanguageCode, NowPlayingResponse, OnAirSong, ProgramEntry, ReplayState, StationSummary } from "../types";
 import { AboutProgram } from "./AboutProgram";
@@ -19,9 +24,10 @@ import { playerCopy } from "./copy";
 import { ChevronIcon, PauseIcon, PlayIcon, StopIcon } from "./icons";
 import { chapterTitle, chapterWho } from "./LogPart";
 import { PlayerHero, PlayerTopBar, type FavoriteToggle } from "./PlayerHero";
-import { programDescriptionBlocks } from "./programText";
+import { programParagraphs, type ProgramText } from "./programText";
+import { programLinks } from "./programLinks";
 import { ProgressScrubber } from "./ProgressScrubber";
-import { RecentSongStrip } from "./RecentSongStrip";
+import { RecentSongStrip, SongArt } from "./RecentSongStrip";
 import { RegionAreaButtons } from "./RegionAreaButtons";
 import { AreaMapSummary, ServiceAreaMap } from "./ServiceAreaMap";
 import { clockOf, dayLabel, fractionWithin, isOffAirTitle, minutesUntil, songStamp, songsWithin } from "./time";
@@ -44,14 +50,10 @@ const TALL_LAYOUT_MIN_HEIGHT = 740 + 36;
 
 export interface PlayerFavorites {
   station: FavoriteToggle;
-  isProgramSaved: (program: ProgramEntry) => boolean;
-  programLabel: string;
-  programSavedLabel: string;
-  onToggleProgram: (program: ProgramEntry) => void;
 }
 
 export interface PlayerSubtitles {
-  source: Omit<SubtitleSource, "songFor" | "onSeek">;
+  source: Omit<SubtitleSource, "songFor" | "onSeek" | "program">;
   /** 手机上的整页字幕开着。放在 App 里，因为手机的返回键要先关它。 */
   pageOpen: boolean;
   setPageOpen: (open: boolean) => void;
@@ -61,6 +63,8 @@ export interface PlayerSubtitles {
 const SONG_BEFORE_MS = 120_000;
 const SONG_AFTER_MS = 30_000;
 const SUBTITLE_PAGE_MS = 280;
+/** 没有章节可以对照时，一首歌登记了这么久以内，才当作「这一刻在放的歌」。 */
+const SONG_LENGTH_MS = 5 * 60_000;
 
 export interface NowPlayingPageProps {
   language: LanguageCode;
@@ -92,10 +96,12 @@ export interface NowPlayingPageProps {
   subtitles?: PlayerSubtitles | null;
   /** 直播时「打开直播字幕」的那一块。 */
   subtitlePrompt?: ReactNode;
-  /** 用来译章节标题和摘要的服务；没打开字幕、没填 key 时为 null，章节显示日文。 */
-  chapterTranslator?: Provider | null;
   /** 新版导览正在讲进度条：进度条上演示往回拖。 */
   tourDemo?: boolean;
+  /** 从朋友的分享链接进来、还没开始放：播放键换成「从 14:46 开始听」，下面写这一刻是什么。 */
+  shared?: boolean;
+  /** 听完了稍后听里的一档：下面接着放什么。 */
+  upNext?: ReactNode;
   /** 用户自己拖了进度条 / 点了歌旁的 ▶：导览里这一条不用再教。 */
   onTourDone?: (id: TipId) => void;
 }
@@ -128,10 +134,12 @@ export function NowPlayingPage({
   favorites = null,
   subtitles = null,
   subtitlePrompt = null,
-  chapterTranslator = null,
   tourDemo = false,
+  shared = false,
+  upNext = null,
   onTourDone,
 }: NowPlayingPageProps) {
+  const moments = useMoments();
   const copy = playerCopy(language);
   const nowMillis = useClock(replay != null ? 5_000 : 15_000).getTime();
   const desktop = useMediaQuery(DESKTOP_LAYOUT);
@@ -163,11 +171,11 @@ export function NowPlayingPage({
     replay != null && !replayOnAir ? replay.program.stationId : null,
     replay != null && !replayOnAir ? replay.program.startAt : null,
   );
-  const detailedProgram = nowPlaying?.currentProgram != null && program != null
+  const detailedProgram: ProgramText | null = nowPlaying?.currentProgram != null && program != null
     && nowPlaying.currentProgram.startAt === program.startAt
     ? nowPlaying.currentProgram
     : replayDetail.program ?? program;
-  const descriptionBlocks = useMemo(() => programDescriptionBlocks(detailedProgram), [detailedProgram]);
+  const descriptionLines = useMemo(() => programParagraphs(detailedProgram), [detailedProgram]);
 
   const liveSongs = useMemo(() => {
     if (liveProgram == null || nowPlaying == null) {
@@ -189,7 +197,7 @@ export function NowPlayingPage({
   const programSongs = replayProgram == null || replayOnAir ? liveSongs : fetchedReplaySongs ?? [];
 
   // 回听已经播完的节目：官方章节（谈话、嘉宾、栏目），日志升级成时间轴，进度条按它分段。
-  const content = useChapters(replayProgram != null && !replayOnAir ? replayProgram : null, language, chapterTranslator);
+  const content = useChapters(replayProgram != null && !replayOnAir ? replayProgram : null, language, replay?.positionMillis ?? null);
   const chapterAt = (epochMillis: number): Chapter | null =>
     content.chapters?.find((chapter) => epochMillis >= chapter.start && epochMillis < chapter.end) ?? null;
 
@@ -211,6 +219,25 @@ export function NowPlayingPage({
   // 舞台底部那首歌：直播时是最近播出的一首；回听时是回听位置正在放的那首。
   const stripSong = replay != null ? songAt(playMillis) : programSongs.length > 0 ? programSongs[programSongs.length - 1] : null;
   const stripStamp = stripSong == null ? null : songStamp(stripSong);
+
+  // 又听到了收藏的歌：记下是哪一期（歌曲卡里「在广播里听到过」）。
+  useEffect(() => {
+    if (!isPlaying || stripSong == null || program == null) return;
+    const heard = heardIn(program, stripStamp);
+    if (heard != null) library.noteHeard(stripSong, heard);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPlaying, stripStamp, stripSong?.title, program?.startAt]);
+
+  /** 某一刻在放的歌、在聊的事；说不准时为 null。 */
+  const aboutAt = (at: number): Moment["about"] => {
+    const chapter = chapterAt(at);
+    if (chapter != null && chapter.kind !== "music") {
+      return { kind: "part", title: chapterTitle(copy, chapter, content.texts.get(chapter.id)), who: chapterWho(copy, chapter), imageUrl: chapter.guestImageUrl, start: chapter.start };
+    }
+    const song = songAt(at);
+    const songStart = song == null ? null : parseTokyoCompactTimestamp(songStamp(song) ?? "");
+    return song != null && songStart != null && (chapter != null || at - songStart < SONG_LENGTH_MS) ? { kind: "song", song, start: songStart } : null;
+  };
 
   const todayProgramCount = useMemo(() => {
     const todayKey = broadcastDayKeyAt(nowMillis);
@@ -316,6 +343,7 @@ export function NowPlayingPage({
   }, [songStarts]);
   const subtitleSource: SubtitleSource | null = subtitles == null ? null : {
     ...subtitles.source,
+    program,
     songFor,
     onSeek: subtitles.source.live || onReplay == null || program == null || start == null || end == null
       ? null
@@ -366,10 +394,17 @@ export function NowPlayingPage({
     />
   ) : null;
 
+  const openHome = moments == null || program == null || isOffAirTitle(program.title) ? null : () => moments.openProgram(program);
   // 同一套部件，按窗口摆成三栏或方案 C（见 TALL_LAYOUT_MIN_HEIGHT）。
   const hero = (
-    <PlayerHero station={station} program={program} meta={meta}>
+    <PlayerHero station={station} program={program} meta={meta} onOpenProgram={openHome}>
       {scrubber}
+      {shared && replay != null && !isPlaying && !isLoading && moments != null ? (
+        <button type="button" className="shared-start tnum" data-press="pill" onClick={onTogglePlay}>
+          <PlayIcon size={24} />
+          {moments.copy.sharedStart(clockOf(playStamp))}
+        </button>
+      ) : (
       <TransportRow
         copy={copy}
         replay={replay != null}
@@ -380,29 +415,63 @@ export function NowPlayingPage({
         // 前进 30 秒只在回听时有意义（直播已经在最前面）。
         onForward={canSeek && replay != null ? () => skip(30) : null}
       />
-      {/* 字幕开着时歌名在字幕那一块里，这里不写第二遍。 */}
-      {stripSong != null && subtitles == null ? (
+      )}
+      {/* 字幕开着时、从分享链接进来时，歌名在下面那一块里，这里不写第二遍。 */}
+      {stripSong != null && subtitles == null && !shared ? (
         <RecentSongStrip
           song={stripSong}
+          heard={program == null ? null : heardIn(program, stripStamp)}
           note={stripStamp == null ? null : replay != null ? copy.from(clockOf(stripStamp)) : copy.airedAt(clockOf(stripStamp))}
         />
       ) : null}
     </PlayerHero>
   );
-  const programFavorite: FavoriteToggle | null = favorites != null && program != null
-    ? {
-        saved: favorites.isProgramSaved(program),
-        label: favorites.programLabel,
-        savedLabel: favorites.programSavedLabel,
-        onToggle: () => favorites.onToggleProgram(program),
-      }
-    : null;
-  const about = <AboutProgram copy={copy} blocks={descriptionBlocks} url={detailedProgram?.url ?? null} favorite={programFavorite} pending={replayDetail.loading} />;
-  const subtitlePanel = subtitleSource != null
+  const about = (
+    <AboutProgram
+      copy={copy}
+      language={language}
+      title={program?.title ?? ""}
+      text={{
+        kind: "about",
+        title: program?.title ?? "",
+        meta: program == null ? "" : `${dayLabel(program.startAt.slice(0, 8), language)} ${clockOf(program.startAt)}–${clockOf(program.endAt)}`,
+        lines: descriptionLines,
+        links: programLinks(detailedProgram, { website: copy.website, contact: translateCopy(language).contact }),
+      }}
+      onOpenHome={openHome}
+      pending={replayDetail.loading}
+    />
+  );
+  const sharedAbout = shared && replay != null ? aboutAt(playMillis) : null;
+  const sharedSection = shared && replay != null && moments != null ? (
+    <section className="shared-section">
+      <SectionHead title={moments.copy.sharedTitle} />
+      {sharedAbout?.kind === "song" ? (
+        <div className="shared-song appear">
+          <SongArt song={{ ...sharedAbout.song, stampDate: "" }} className="shared-song-art" />
+          <span className="shared-song-x">
+            <strong className="clip1">{sharedAbout.song.title}</strong>
+            <span className="clip1">{sharedAbout.song.artist}</span>
+          </span>
+          <HeartButton song={sharedAbout.song} heard={program == null ? null : heardIn(program, tokyoCompactTimestamp(new Date(sharedAbout.start)))} />
+        </div>
+      ) : sharedAbout?.kind === "part" ? (
+        <div className="shared-song appear">
+          {sharedAbout.imageUrl != null ? <Face name={sharedAbout.who} imageUrl={sharedAbout.imageUrl} className="shared-song-art" /> : null}
+          <span className="shared-song-x">
+            <strong className="clamp2">{sharedAbout.title}</strong>
+            <span className="clip1">{sharedAbout.who}</span>
+          </span>
+        </div>
+      ) : null}
+      <p>{moments.copy.sharedIntro}</p>
+    </section>
+  ) : null;
+  const subtitlePanel = upNext ?? sharedSection ?? (subtitleSource != null
     ? showWide || (wideScreen && !tallLayout)
       ? null
       : <SubtitlePanel source={subtitleSource} topic={topic} onExpand={() => (wideScreen ? setRightTab("subtitles") : subtitles?.setPageOpen(true))} />
-    : subtitlePrompt;
+    : subtitlePrompt);
   const tabs = wideScreen && subtitles != null ? (
     <div className="log-tabs" role="tablist">
       {(["timeline", "subtitles"] as const).map((value) => (
@@ -559,6 +628,14 @@ export function NowPlayingPage({
         onClose={onClose}
         onReturnToLive={replay != null ? onReturnToLive : null}
         favorite={favorites?.station ?? null}
+        share={moments == null || program == null || onReplay == null ? null : {
+          label: moments.copy.shareMoment,
+          onShare: () => {
+            // 直播时分享的是此刻，回听时是播到的那一刻。
+            const at = replay != null ? replay.positionMillis : Date.now();
+            moments.share({ program, at, about: aboutAt(at) });
+          },
+        }}
       />
 
       <div ref={layoutRef} className={`player-layout ${tallLayout ? "tall" : ""}`}>

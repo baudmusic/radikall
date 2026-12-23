@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from "react";
-import { parseTokyoCompactTimestamp, tokyoCompactTimestamp } from "./broadcastDay";
+import { isReplayableAt, parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } from "./broadcastDay";
+import { comparable } from "./covers/matchSong";
 
 /*
- * 「我的」里的东西：收藏的电台和节目、收听记录、开播提醒、最近搜索。都只存在这台设备的浏览器里（radiko 官网也是这样）。
+ * 「我的」里的东西：收藏的电台、节目、歌和人，稍后听，收听记录、开播提醒、最近搜索。
+ * 都只存在这台设备的浏览器里（radiko 官网也是这样）。
  * 和 Kotlin 的 shared/.../library/Library.kt 是同一套规则。时间都是东京时间 yyyyMMddHHmmss。
  */
 
@@ -42,9 +44,56 @@ export interface Reminder {
   performer: string;
 }
 
+/** 在广播里听到一首歌的那一次：哪个台、哪一期、几点几分。 */
+export interface HeardAt {
+  stationId: string;
+  programTitle: string;
+  startAt: string;
+  endAt: string;
+  at: string;
+}
+
+/** 收藏的歌。用歌名 + 歌手认同一首（写法略有不同也算同一首）。 */
+export interface SavedSong {
+  title: string;
+  artist: string;
+  /** radiko 给的封面；没给的时候为 null，显示时再去找（covers/songCovers.ts）。 */
+  imageUrl: string | null;
+  appleId: string | null;
+  /** 新的在前。 */
+  heard: HeardAt[];
+}
+
+/** 收藏的人。radiko 没有编号的（只在主持人一栏里出现过）id 为 null，按名字认。 */
+export interface SavedPerson {
+  id: string | null;
+  name: string;
+  imageUrl: string | null;
+  /** 做客别的节目时自动设开播提醒。 */
+  guestAlerts: boolean;
+  /** 已经设过提醒的那几次（reminderId），取消了也不再设第二遍。 */
+  alerted: string[];
+}
+
+/** 稍后听的一档，或者一档里的一段。 */
+export interface LaterItem {
+  stationId: string;
+  title: string;
+  performer: string;
+  imageUrl: string | null;
+  startAt: string;
+  endAt: string;
+  part: { title: string; from: string; to: string } | null;
+}
+
 export interface LibraryState {
   favoriteStations: string[];
   favoritePrograms: FavoriteProgram[];
+  songs: SavedSong[];
+  people: SavedPerson[];
+  later: LaterItem[];
+  /** 稍后听：听完一档接着播下一档。 */
+  laterAutoNext: boolean;
   history: HistoryEntry[];
   reminders: Reminder[];
   recentSearches: string[];
@@ -52,12 +101,20 @@ export interface LibraryState {
 
 const STORAGE_KEY = "radikall.library.v1";
 const MAX_HISTORY = 40;
+const MAX_HEARD = 6;
+const MAX_ALERTED = 40;
 const MAX_RECENT_SEARCHES = 8;
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
-const EMPTY: LibraryState = { favoriteStations: [], favoritePrograms: [], history: [], reminders: [], recentSearches: [] };
+const EMPTY: LibraryState = {
+  favoriteStations: [], favoritePrograms: [], songs: [], people: [], later: [], laterAutoNext: true, history: [], reminders: [], recentSearches: [],
+};
 
 export const favoriteKey = (program: { stationId: string; title: string }) => `${program.stationId}|${program.title}`;
+export const songKey = (song: { title: string; artist: string }) => `${comparable(song.title)}|${comparable(song.artist)}`;
+export const personKey = (person: { name: string }) => person.name.normalize("NFKC").replace(/\s+/gu, "").toLowerCase();
+export const laterKey = (item: Pick<LaterItem, "stationId" | "startAt" | "part">) =>
+  `${item.stationId}@${item.startAt}${item.part == null ? "" : `#${item.part.from}`}`;
 export const historyKey = (entry: HistoryEntry) =>
   entry.replay ? `R|${entry.stationId}|${entry.programStartAt}` : `L|${entry.stationId}`;
 export const reminderId = (reminder: { stationId: string; startAt: string }) => `${reminder.stationId}@${reminder.startAt}`;
@@ -75,6 +132,10 @@ function load(): LibraryState {
     return {
       favoriteStations: Array.isArray(parsed.favoriteStations) ? parsed.favoriteStations : [],
       favoritePrograms: Array.isArray(parsed.favoritePrograms) ? parsed.favoritePrograms : [],
+      songs: Array.isArray(parsed.songs) ? parsed.songs : [],
+      people: Array.isArray(parsed.people) ? parsed.people : [],
+      later: Array.isArray(parsed.later) ? parsed.later : [],
+      laterAutoNext: parsed.laterAutoNext !== false,
       history: Array.isArray(parsed.history) ? parsed.history : [],
       reminders: Array.isArray(parsed.reminders) ? parsed.reminders : [],
       recentSearches: Array.isArray(parsed.recentSearches) ? parsed.recentSearches : [],
@@ -184,6 +245,127 @@ export const library = {
     update((s) => (s.favoritePrograms.some((it) => favoriteKey(it) === key) ? s : { ...s, favoritePrograms: [program, ...s.favoritePrograms] }));
   },
 
+  // ───── 歌 ─────
+
+  /** 收藏 / 取消收藏一首歌；[heard] 是在哪一期听到的。 */
+  toggleSong(song: Omit<SavedSong, "heard">, heard: HeardAt | null): void {
+    const key = songKey(song);
+    update((s) => ({
+      ...s,
+      songs: s.songs.some((it) => songKey(it) === key)
+        ? s.songs.filter((it) => songKey(it) !== key)
+        : [{ ...song, heard: heard == null ? [] : [heard] }, ...s.songs],
+    }));
+  },
+
+  /** 又听到了收藏的歌：记下这一次（没收藏的不记）。 */
+  noteHeard(song: { title: string; artist: string }, heard: HeardAt): void {
+    const key = songKey(song);
+    const saved = state.songs.find((it) => songKey(it) === key);
+    if (saved == null || saved.heard.some((it) => it.stationId === heard.stationId && it.at === heard.at)) return;
+    update((s) => ({
+      ...s,
+      songs: s.songs.map((it) => (songKey(it) === key
+        ? { ...it, heard: [heard, ...it.heard].sort((a, b) => b.at.localeCompare(a.at)).slice(0, MAX_HEARD) }
+        : it)),
+    }));
+  },
+
+  /** 移出收藏的歌，返回原来的位置；没收藏时返回 -1。 */
+  removeSong(song: { title: string; artist: string }): number {
+    const key = songKey(song);
+    const index = state.songs.findIndex((it) => songKey(it) === key);
+    if (index >= 0) update((s) => ({ ...s, songs: s.songs.filter((it) => songKey(it) !== key) }));
+    return index;
+  },
+
+  restoreSong(song: SavedSong, index: number): void {
+    update((s) => (s.songs.some((it) => songKey(it) === songKey(song)) ? s : { ...s, songs: insertAt(s.songs, song, index) }));
+  },
+
+  // ───── 人 ─────
+
+  togglePerson(person: Pick<SavedPerson, "id" | "name" | "imageUrl">): void {
+    const key = personKey(person);
+    update((s) => ({
+      ...s,
+      people: s.people.some((it) => personKey(it) === key)
+        ? s.people.filter((it) => personKey(it) !== key)
+        : [{ ...person, guestAlerts: false, alerted: [] }, ...s.people],
+    }));
+  },
+
+  /** 「做客时提醒我」。打开时顺便收藏这个人（不收藏就没有地方记）。 */
+  setGuestAlerts(person: Pick<SavedPerson, "id" | "name" | "imageUrl">, on: boolean): void {
+    const key = personKey(person);
+    update((s) => {
+      if (s.people.some((it) => personKey(it) === key)) {
+        return { ...s, people: s.people.map((it) => (personKey(it) === key ? { ...it, guestAlerts: on } : it)) };
+      }
+      return on ? { ...s, people: [{ ...person, guestAlerts: true, alerted: [] }, ...s.people] } : s;
+    });
+  },
+
+  /** 替这个人的一次做客设好提醒（设过一次的不再设）。 */
+  alertGuest(person: { name: string }, reminder: Reminder): void {
+    const key = personKey(person);
+    const id = reminderId(reminder);
+    update((s) => {
+      const saved = s.people.find((it) => personKey(it) === key);
+      if (saved == null || !saved.guestAlerts || saved.alerted.includes(id)) return s;
+      return {
+        ...s,
+        people: s.people.map((it) => (it === saved ? { ...it, alerted: [id, ...it.alerted].slice(0, MAX_ALERTED) } : it)),
+        reminders: s.reminders.some((it) => reminderId(it) === id)
+          ? s.reminders
+          : [...s.reminders, reminder].sort((a, b) => a.startAt.localeCompare(b.startAt)),
+      };
+    });
+  },
+
+  removePerson(person: { name: string }): number {
+    const key = personKey(person);
+    const index = state.people.findIndex((it) => personKey(it) === key);
+    if (index >= 0) update((s) => ({ ...s, people: s.people.filter((it) => personKey(it) !== key) }));
+    return index;
+  },
+
+  restorePerson(person: SavedPerson, index: number): void {
+    update((s) => (s.people.some((it) => personKey(it) === personKey(person)) ? s : { ...s, people: insertAt(s.people, person, index) }));
+  },
+
+  // ───── 稍后听 ─────
+
+  toggleLater(item: LaterItem): void {
+    const key = laterKey(item);
+    update((s) => ({
+      ...s,
+      later: s.later.some((it) => laterKey(it) === key) ? s.later.filter((it) => laterKey(it) !== key) : [...s.later, item],
+    }));
+  },
+
+  /** 移出稍后听，返回原来的位置；本来就不在时返回 -1。 */
+  removeLater(key: string): number {
+    const index = state.later.findIndex((it) => laterKey(it) === key);
+    if (index >= 0) update((s) => ({ ...s, later: s.later.filter((it) => laterKey(it) !== key) }));
+    return index;
+  },
+
+  restoreLater(item: LaterItem, index: number): void {
+    update((s) => (s.later.some((it) => laterKey(it) === laterKey(item)) ? s : { ...s, later: insertAt(s.later, item, index) }));
+  },
+
+  /** 过了回听期的自动消失。 */
+  pruneLater(now = Date.now()): void {
+    if (state.later.some((it) => programStatusAt(it, now) === "not-replayable")) {
+      update((s) => ({ ...s, later: s.later.filter((it) => programStatusAt(it, now) !== "not-replayable") }));
+    }
+  },
+
+  setLaterAutoNext(on: boolean): void {
+    update((s) => ({ ...s, laterAutoNext: on }));
+  },
+
   /** 记一次收听：同一条移到最前面，最多留 40 条。 */
   recordListen(entry: HistoryEntry): void {
     const key = historyKey(entry);
@@ -248,6 +430,33 @@ export const library = {
     update((s) => (s.recentSearches.length === 0 ? s : { ...s, recentSearches: [] }));
   },
 };
+
+function insertAt<T>(list: readonly T[], item: T, index: number): T[] {
+  const next = [...list];
+  next.splice(Math.min(Math.max(index, 0), next.length), 0, item);
+  return next;
+}
+
+/** 回听听到一半的那几档（开头、结尾各留一分钟的余地）。 */
+export function isHalfHeard(entry: HistoryEntry, now: number): boolean {
+  if (!entry.replay || entry.programStartAt == null || entry.programEndAt == null || entry.positionAt == null) return false;
+  if (!isReplayableAt({ startAt: entry.programStartAt, endAt: entry.programEndAt }, now)) return false;
+  const start = parseTokyoCompactTimestamp(entry.programStartAt);
+  const end = parseTokyoCompactTimestamp(entry.programEndAt);
+  const at = parseTokyoCompactTimestamp(entry.positionAt);
+  return start != null && end != null && at != null && at - start > 60_000 && end - at > 60_000;
+}
+
+/**
+ * 稍后听要列出来的：快到期的排前面，还没播的排最后。听到一半的整档归「继续收听」，这里不列，免得同一档出现两次。
+ */
+export function laterQueue(library: Pick<LibraryState, "later" | "history">, now: number): LaterItem[] {
+  const half = new Set(library.history.filter((entry) => isHalfHeard(entry, now)).map((entry) => `${entry.stationId}@${entry.programStartAt}`));
+  const rank = (item: LaterItem) => (programStatusAt(item, now) === "replayable" ? 0 : 1);
+  return library.later
+    .filter((item) => programStatusAt(item, now) !== "not-replayable" && (item.part != null || !half.has(`${item.stationId}@${item.startAt}`)))
+    .sort((a, b) => rank(a) - rank(b) || a.startAt.localeCompare(b.startAt));
+}
 
 /** 每周的提醒：挪到 now 之后最近的那一周。 */
 export function nextWeek(reminder: Reminder, now: number): Reminder {

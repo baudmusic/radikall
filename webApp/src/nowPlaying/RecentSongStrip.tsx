@@ -1,28 +1,31 @@
 import { useMemo, useRef, useState } from "react";
 import { isGreyCover } from "../covers/greyCover";
 import { forgetCover, useSongCover } from "../covers/songCovers";
+import type { HeardAt } from "../library";
+import { useMoments } from "../moments";
+import { HeartButton } from "../songs/HeartButton";
 import type { OnAirSong } from "../types";
 import { colorBlocks } from "./colorBlocks";
-import { MusicIcon } from "./icons";
 
 /**
  * 舞台底部的那首歌：只在这档节目有歌（音乐节目）时出现。
  * 直播时是最近播出的一首（「YOASOBI · 14:34 播出」），回听时是回听位置正在放的那首（「luv · 14:14 起」）。
  */
-export function RecentSongStrip({ song, note }: { song: OnAirSong; note: string | null }) {
+export function RecentSongStrip({ song, note, heard }: { song: OnAirSong; note: string | null; heard: HeardAt | null }) {
+  const moments = useMoments();
   return (
     <div key={`${song.title}-${song.artist}`} className="song-strip appear">
-      <SongArt song={song} className="song-strip-art" />
-      <div className="song-strip-copy">
-        <div className="clip1 song-strip-title">{song.title}</div>
-        <div className="clip1 tnum song-strip-sub">
-          {song.artist}
-          {note != null ? ` · ${note}` : ""}
-        </div>
-      </div>
-      <span className="song-strip-icon">
-        <MusicIcon />
-      </span>
+      <button type="button" className="song-strip-open" disabled={moments == null} onClick={() => moments?.openSong(song, heard)}>
+        <SongArt song={song} className="song-strip-art" />
+        <span className="song-strip-copy">
+          <span className="clip1 song-strip-title">{song.title}</span>
+          <span className="clip1 tnum song-strip-sub">
+            {song.artist}
+            {note != null ? ` · ${note}` : ""}
+          </span>
+        </span>
+      </button>
+      <HeartButton song={song} heard={heard} />
     </div>
   );
 }

@@ -6,8 +6,8 @@ import { parseTokyoCompactTimestamp } from "../broadcastDay";
 import { songStamp } from "../nowPlaying/time";
 import type { OnAirSong } from "../types";
 
-const CONTENT_BASE = "https://api-next.annex-cf.radiko.jp/v1";
-const PEOPLE_BASE = "https://actor-and-article-next.annex-cf.radiko.jp/v1";
+export const CONTENT_BASE = "https://api-next.annex-cf.radiko.jp/v1";
+export const PEOPLE_BASE = "https://actor-and-article-next.annex-cf.radiko.jp/v1";
 const TIMEOUT_MS = 10_000;
 
 export type ChapterKind = "talk" | "guest" | "feature" | "news" | "traffic" | "music" | "other";
@@ -35,13 +35,23 @@ export interface TranscriptChunk {
   text: string;
 }
 
-interface ProgramInfo {
+/** radiko 登记的一次播出。 */
+export interface ProgramRecord {
   id: string;
   hasChapter: boolean;
   actorIds: string[];
+  /** 这一期的介绍（HTML）。有的台都写在 description 里，有的分成两处，合起来才全。 */
+  summary: string;
+  description: string;
+  performer: string;
+  url: string | null;
+  /** 哪档节目（同一档每一期都一样）。 */
+  seasonId: string | null;
+  /** 音乐节目：节目主页列最近放过的歌。 */
+  music: boolean;
 }
 
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T | null> {
+export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T | null> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), TIMEOUT_MS);
   const abort = () => controller.abort();
@@ -56,28 +66,86 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T | null> 
   }
 }
 
-/** 取到过的节目编号留着；没取到的不留，下次再问。 */
-const programs = new Map<string, ProgramInfo>();
+interface RawRecord {
+  id?: string;
+  startAt?: string;
+  hasChapter?: boolean;
+  actorIds?: string[];
+  summary?: string;
+  description?: string;
+  performer?: string;
+  url?: string;
+  rSeasonId?: string;
+  genre?: { program?: { name?: string } };
+}
 
-async function findProgram(stationId: string, startAt: string, signal?: AbortSignal): Promise<ProgramInfo | null> {
+/** 取到过的留着；章节还没生成的只留一会儿，过后再问。 */
+const records = new Map<string, { until: number; request: Promise<ProgramRecord | null> }>();
+const PENDING_MS = 5 * 60_000;
+
+/** 某个台、某个时刻开始的那一次播出；没有登记、对不上时为 null，网络出错时抛出。 */
+export function fetchRecord(stationId: string, startAt: string): Promise<ProgramRecord | null> {
   const key = `${stationId}@${startAt}`;
-  const known = programs.get(key);
-  if (known != null) return known;
-  const body = await getJson<{ program?: { id?: string; startAt?: string; hasChapter?: boolean; actorIds?: string[] } }>(
-    `${CONTENT_BASE}/programs/stations/${encodeURIComponent(stationId)}/at/${startAt}`,
-    signal,
+  const known = records.get(key);
+  if (known != null && Date.now() < known.until) return known.request;
+  const request = getJson<{ program?: RawRecord }>(`${CONTENT_BASE}/programs/stations/${encodeURIComponent(stationId)}/at/${startAt}`).then((body) => {
+    const program = body?.program;
+    // 按时刻查，给回来的可能是别的一档（节目表临时改过）：开始时间对不上就不用。
+    if (program?.id == null || program.startAt == null || Date.parse(program.startAt) !== parseTokyoCompactTimestamp(startAt)) return null;
+    return {
+      id: program.id,
+      hasChapter: program.hasChapter === true,
+      actorIds: program.actorIds ?? [],
+      summary: program.summary ?? "",
+      description: program.description ?? "",
+      performer: program.performer ?? "",
+      url: program.url || null,
+      seasonId: program.rSeasonId || null,
+      music: program.genre?.program?.name === "音楽",
+    };
+  });
+  const entry = { until: Date.now() + PENDING_MS, request };
+  records.set(key, entry);
+  request.then(
+    (record) => {
+      if (record?.hasChapter) entry.until = Infinity;
+    },
+    () => records.delete(key),
   );
-  const program = body?.program;
-  // 按时刻查，给回来的可能是别的一档（节目表临时改过）：开始时间对不上就不用。
-  if (program?.id == null || program.startAt == null || Date.parse(program.startAt) !== parseTokyoCompactTimestamp(startAt)) return null;
-  const info: ProgramInfo = { id: program.id, hasChapter: program.hasChapter === true, actorIds: program.actorIds ?? [] };
-  // 刚播完、章节还没生成的不记，过一会再问。
-  if (info.hasChapter) programs.set(key, info);
-  return info;
+  return request;
+}
+
+/** 一档节目（不分哪一期）：radiko 网站上「放送回一覧」那一页的资料。 */
+export interface Season {
+  website: string | null;
+  xAccount: string | null;
+  summary: string;
+}
+
+const seasons = new Map<string, Promise<Season | null>>();
+
+export function fetchSeason(id: string): Promise<Season | null> {
+  const known = seasons.get(id);
+  if (known != null) return known;
+  const request = getJson<{ rSeason?: { url?: string; twitterAccountId?: string; summary?: string } }>(`${CONTENT_BASE}/r_seasons/${encodeURIComponent(id)}`).then((body) => {
+    const season = body?.rSeason;
+    if (season == null) return null;
+    const account = (season.twitterAccountId ?? "").trim().replace(/^@/u, "");
+    return {
+      website: /^https?:\/\//u.test(season.url ?? "") ? season.url! : null,
+      xAccount: /^\w{1,15}$/u.test(account) ? account : null,
+      summary: (season.summary ?? "").trim(),
+    };
+  });
+  seasons.set(id, request);
+  request.catch(() => seasons.delete(id));
+  return request;
 }
 
 interface RawChapter {
   id?: string;
+  /** 看点接口里叫这个名字。 */
+  chapterId?: string;
   fromSec?: number;
   toSec?: number;
   chapterType?: string;
@@ -130,7 +198,7 @@ export function parseChapters(raw: readonly RawChapter[], programStart: number, 
     }
     if (title === "" && kind !== "music") continue;
     chapters.push({
-      id: item.id ?? `${item.fromSec}`,
+      id: item.id ?? item.chapterId ?? `${item.fromSec}`,
       start: programStart + item.fromSec * 1000,
       end: programStart + item.toSec * 1000,
       kind,
@@ -167,7 +235,7 @@ async function fetchFaces(actorIds: readonly string[], signal?: AbortSignal): Pr
 /** 一档节目的章节；还没生成、或者这个台没有时为 null。网络出错时抛出。 */
 export async function fetchChapters(stationId: string, startAt: string, signal?: AbortSignal): Promise<Chapter[] | null> {
   const start = parseTokyoCompactTimestamp(startAt);
-  const program = await findProgram(stationId, startAt, signal);
+  const program = await fetchRecord(stationId, startAt);
   if (program == null || start == null || !program.hasChapter) return null;
   const body = await getJson<{ chapters?: RawChapter[] }>(`${CONTENT_BASE}/programs/${program.id}/chapters`, signal);
   const raw = body?.chapters ?? [];
@@ -177,10 +245,30 @@ export async function fetchChapters(stationId: string, startAt: string, signal?:
   return chapters.length > 0 ? chapters : null;
 }
 
+const highlights = new Map<string, Promise<Chapter[]>>();
+
+/** 一期的看点：radiko 从章节里挑的三段。没有时为空。 */
+export function fetchHighlights(stationId: string, startAt: string): Promise<Chapter[]> {
+  const key = `${stationId}@${startAt}`;
+  const known = highlights.get(key);
+  if (known != null) return known;
+  const request = (async () => {
+    const start = parseTokyoCompactTimestamp(startAt);
+    const program = await fetchRecord(stationId, startAt);
+    if (program == null || start == null || !program.hasChapter) return [];
+    const body = await getJson<{ highlights?: RawChapter[] }>(`${CONTENT_BASE}/programs/${program.id}/chapters/highlights`);
+    return parseChapters(body?.highlights ?? [], start, new Map());
+  })();
+  highlights.set(key, request);
+  // 没有的不记：可能只是还没生成。
+  request.then((found) => { if (found.length === 0) highlights.delete(key); }, () => highlights.delete(key));
+  return request;
+}
+
 /** 一档节目的官方逐字稿；没有时为 null。只放在内存里，不存盘。 */
 export async function fetchTranscript(stationId: string, startAt: string, signal?: AbortSignal): Promise<TranscriptChunk[] | null> {
   const start = parseTokyoCompactTimestamp(startAt);
-  const program = await findProgram(stationId, startAt, signal);
+  const program = await fetchRecord(stationId, startAt);
   if (program == null || start == null) return null;
   const body = await getJson<{ chunks?: { fromSeconds?: number; toSeconds?: number; text?: string }[] }>(
     `${CONTENT_BASE}/programs/${program.id}/transcription`,

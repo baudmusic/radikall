@@ -2,9 +2,9 @@ import { useState, type CSSProperties, type ReactNode } from "react";
 import type { ProgramEntry, StationSummary } from "../types";
 import type { PlayerCopy } from "./copy";
 import { ChevronIcon } from "./icons";
-import { StarIcon } from "../sections/icons";
+import { ShareIcon, StarIcon } from "../sections/icons";
 
-/** 收藏开关（播放页顶栏的 ☆ 收藏这个台、「关于本节目」里的 ☆ 收藏这档节目）。 */
+/** 收藏开关（播放页顶栏的 ☆ 收藏这个台；收藏节目在节目主页里）。 */
 export interface FavoriteToggle {
   saved: boolean;
   label: string;
@@ -23,6 +23,7 @@ export function PlayerTopBar({
   onClose,
   onReturnToLive,
   favorite = null,
+  share = null,
 }: {
   copy: PlayerCopy;
   station: StationSummary | null;
@@ -32,6 +33,8 @@ export function PlayerTopBar({
   onReturnToLive: (() => void) | null;
   /** 台名右边的 ☆：收藏这个台（「我的」里点一下就能听）。 */
   favorite?: FavoriteToggle | null;
+  /** 分享现在这一刻。 */
+  share?: { label: string; onShare: () => void } | null;
 }) {
   return (
     <header className="player-topbar">
@@ -42,6 +45,11 @@ export function PlayerTopBar({
         <strong>{station?.name ?? ""}</strong>
         {subtitle ? <span> · {subtitle}</span> : null}
       </div>
+      {share != null ? (
+        <button type="button" className="player-star" data-press="round" aria-label={share.label} title={share.label} onClick={share.onShare}>
+          <ShareIcon />
+        </button>
+      ) : null}
       {favorite != null ? (
         <button
           type="button"
@@ -78,11 +86,14 @@ export function PlayerHero({
   station,
   program,
   meta,
+  onOpenProgram = null,
   children,
 }: {
   station: StationSummary;
   program: ProgramEntry | null;
   meta: string;
+  /** 点节目名：节目主页。 */
+  onOpenProgram?: (() => void) | null;
   children: ReactNode;
 }) {
   const [coverRatio, setCoverRatio] = useState<{ url: string; ratio: string } | null>(null);
@@ -114,7 +125,11 @@ export function PlayerHero({
       )}
       <div className="player-meta tnum">{meta}</div>
       {/* 节目信息取到、或者换了一档时淡入（key 变了就是新的一块）。 */}
-      <h1 key={program?.title ?? station.id} className="player-title clamp2 appear">{program?.title ?? station.name}</h1>
+      <h1 key={program?.title ?? station.id} className="player-title appear">
+        {onOpenProgram != null && program != null ? (
+          <button type="button" className="player-title-open clamp2" onClick={onOpenProgram}>{program.title}</button>
+        ) : <span className="clamp2">{program?.title ?? station.name}</span>}
+      </h1>
       {program?.performer ? (
         <div key={program.performer} className="player-performer clip1 appear">{program.performer}</div>
       ) : null}

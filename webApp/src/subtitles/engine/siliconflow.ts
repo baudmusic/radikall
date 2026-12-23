@@ -110,6 +110,7 @@ export async function streamChat(
   maxTokens: number,
   onText: (content: string) => void,
   signal?: AbortSignal,
+  tries = 3,
 ): Promise<ChatResult> {
   const t0 = performance.now();
   // 别家的接口只发 OpenAI 的标准参数：enable_thinking 是硅基流动的，有的服务见到不认识的参数会回 400。
@@ -127,7 +128,7 @@ export async function streamChat(
     headers: { ...authHeaders(provider), "Content-Type": "application/json" },
     body,
     signal,
-  }));
+  }), tries);
   if (!response.ok || response.body == null) {
     throw new ApiError(response.status, `翻译 HTTP ${response.status}：${await errorText(response)}`);
   }

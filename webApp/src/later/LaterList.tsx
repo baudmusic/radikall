@@ -1,0 +1,168 @@
+import { broadcastClock, broadcastDayKey, broadcastDayKeyAt, parseTokyoCompactTimestamp, programStatusAt, replayExpiresAt } from "../broadcastDay";
+import { laterKey, type LaterItem } from "../library";
+import type { LibraryCopy } from "../libraryCopy";
+import { dayLabel, monthDay } from "../nowPlaying/time";
+import type { SavedCopy } from "../savedCopy";
+import { RoundButton } from "../search/SearchView";
+import { SmallPlayIcon, XIcon } from "../sections/icons";
+import { RemovableList } from "../sections/RemovableList";
+import { haptic } from "../touchMotion";
+import type { LanguageCode } from "../types";
+
+const DAY_MS = 86_400_000;
+/** 从播出那天算起，最多有 8 个播出日能听。 */
+const MAX_DAYS = 8;
+
+/** 多长（分钟）：整档按节目，一段按那一段。 */
+export function laterMinutes(item: LaterItem): number {
+  const from = parseTokyoCompactTimestamp(item.part?.from ?? item.startAt);
+  const to = parseTokyoCompactTimestamp(item.part?.to ?? item.endAt);
+  return from == null || to == null ? 0 : Math.max(1, Math.round((to - from) / 60_000));
+}
+
+/** 还能听几个播出日（今天算一天）。 */
+function daysLeft(item: LaterItem, now: number): number {
+  const expires = replayExpiresAt(item.startAt);
+  const today = parseTokyoCompactTimestamp(`${broadcastDayKeyAt(now)}050000`);
+  return expires == null || today == null ? 0 : Math.min(MAX_DAYS, Math.max(1, Math.round((expires - today) / DAY_MS)));
+}
+
+/** 稍后听的一行：图、名字、哪个台哪天多长；下面是还能听几天的小方块（最后一天变红），还没播的写什么时候能听。 */
+export function LaterRow({
+  language,
+  copy,
+  lcopy,
+  item,
+  stationName,
+  now,
+  editing,
+  onPlay,
+  onOpen,
+  onRemove,
+}: {
+  language: LanguageCode;
+  copy: SavedCopy;
+  lcopy: LibraryCopy;
+  item: LaterItem;
+  stationName: string;
+  now: number;
+  editing: boolean;
+  onPlay: () => void;
+  onOpen: () => void;
+  onRemove: () => void;
+}) {
+  const ready = programStatusAt(item, now) === "replayable";
+  const day = broadcastDayKey(item.startAt);
+  const length = copy.hoursMinutes(laterMinutes(item));
+  const title = item.part?.title ?? item.title;
+  const days = daysLeft(item, now);
+  const last = ready && days <= 1;
+  // 0 点到 5 点之间，「明早 5 点」其实是今早。
+  const lateNight = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Tokyo", hour: "2-digit", hourCycle: "h23" }).format(now)) < 5;
+  return (
+    <div className="later-row">
+      <button type="button" className="row-open later-main" disabled={editing} onClick={onOpen}>
+        <span className="later-art">{item.imageUrl != null ? <img src={item.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" /> : null}</span>
+        <span className="later-x">
+          <span className="later-t clip1">{title}</span>
+          <span className="later-m clip1 tnum">
+            {item.part != null ? `${copy.partOf(length, item.title)} ${monthDay(day)}` : [stationName, monthDay(day), length].join(" · ")}
+          </span>
+          {ready ? (
+            <span className={`later-days tnum ${last ? "last" : ""}`}>
+              <span className="day-blocks" aria-hidden="true">
+                {Array.from({ length: MAX_DAYS }, (_, index) => <i key={index} className={index < days ? "on" : ""} />)}
+              </span>
+              {last ? (lateNight ? copy.expiresToday : copy.expiresTomorrow) : copy.daysLeft(days)}
+            </span>
+          ) : (
+            <span className="later-m clip1 tnum">{copy.readyWhen(`${dayLabel(day, language)} ${broadcastClock(item.endAt, day)}`)}</span>
+          )}
+        </span>
+      </button>
+      {editing ? (
+        <RoundButton className="quiet" label={copy.laterRemove} onClick={onRemove}>
+          <XIcon size={13} />
+        </RoundButton>
+      ) : ready ? (
+        <RoundButton label={`${lcopy.playAction} ${title}`} onClick={onPlay}>
+          <SmallPlayIcon />
+        </RoundButton>
+      ) : null}
+    </div>
+  );
+}
+
+/** 稍后听（canvas「② 稍后听：快到期的排前面」）。 */
+export function LaterList({
+  language,
+  copy,
+  lcopy,
+  items,
+  autoNext,
+  stationName,
+  now,
+  editing,
+  onPlay,
+  onOpen,
+  onRemove,
+  onAutoNext,
+}: {
+  language: LanguageCode;
+  copy: SavedCopy;
+  lcopy: LibraryCopy;
+  /** 已经排好的（library.laterQueue）。 */
+  items: LaterItem[];
+  autoNext: boolean;
+  stationName: (stationId: string) => string;
+  now: number;
+  editing: boolean;
+  onPlay: (item: LaterItem) => void;
+  onOpen: (item: LaterItem) => void;
+  onRemove: (item: LaterItem) => void;
+  onAutoNext: (on: boolean) => void;
+}) {
+  const ready = items.filter((item) => programStatusAt(item, now) === "replayable");
+  const waiting = items.filter((item) => programStatusAt(item, now) !== "replayable");
+  const row = (item: LaterItem, leave: () => void) => (
+    <LaterRow
+      language={language}
+      copy={copy}
+      lcopy={lcopy}
+      item={item}
+      stationName={stationName(item.stationId)}
+      now={now}
+      editing={editing}
+      onPlay={() => onPlay(item)}
+      onOpen={() => onOpen(item)}
+      onRemove={leave}
+    />
+  );
+  return (
+    <div className="saved-list">
+      <div className="saved-list-head">
+        <span className="tnum">{copy.laterSummary(items.length, copy.hoursMinutes(items.reduce((sum, item) => sum + laterMinutes(item), 0)))}</span>
+        <label className="later-auto">
+          <span>{copy.autoNext}</span>
+          <button
+            type="button"
+            className={`mini-switch ${autoNext ? "on" : ""}`}
+            role="switch"
+            aria-checked={autoNext}
+            aria-label={copy.autoNext}
+            onClick={() => {
+              haptic();
+              onAutoNext(!autoNext);
+            }}
+          >
+            <span />
+          </button>
+        </label>
+      </div>
+      <RemovableList items={ready} idOf={laterKey} empty={null} render={row} onRemove={onRemove} />
+      {waiting.length > 0 ? <h3 className="later-group">{copy.notAiredYet}</h3> : null}
+      <RemovableList items={waiting} idOf={laterKey} empty={null} render={row} onRemove={onRemove} />
+      <p className="mine-note">{copy.laterFoot}</p>
+    </div>
+  );
+}

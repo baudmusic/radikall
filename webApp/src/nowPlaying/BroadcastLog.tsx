@@ -4,6 +4,10 @@ import { parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } fr
 import { buildTimeline } from "../chapters/radikoContent";
 import type { ProgramChapters } from "../chapters/useChapters";
 import { useElementHeight, useMediaQuery } from "../hooks";
+import { heardIn, useMoments } from "../moments";
+import { HeartIcon, ShareIcon, SmallPlayIcon } from "../sections/icons";
+import { useLongPress } from "../sections/StationMenu";
+import { HeartButton, useSongSaved } from "../songs/HeartButton";
 import type { LanguageCode, OnAirSong, ProgramEntry } from "../types";
 import type { PlayerCopy } from "./copy";
 import { ChevronIcon, PlayIcon } from "./icons";
@@ -11,6 +15,8 @@ import { LogPart } from "./LogPart";
 import { SongArt } from "./RecentSongStrip";
 import { clockOf, dayLabel, songStamp } from "./time";
 import { useSongsBetween } from "./useSongsBetween";
+import { translateCopy } from "../translate/copy";
+import { TranslateButton } from "../translate/TranslateButton";
 
 type ProgramState = "past" | "current" | "future";
 
@@ -105,6 +111,8 @@ export function BroadcastLog({
   head?: ReactNode;
   columns?: boolean;
 }) {
+  const moments = useMoments();
+  const tcopy = translateCopy(language);
   const rowsRef = useRef<HTMLDivElement | null>(null);
   const fill = useMediaQuery(FILL_LAYOUT);
   const [logHeight, logRef] = useElementHeight<HTMLElement>();
@@ -267,11 +275,19 @@ export function BroadcastLog({
           copy={copy}
           chapter={chapter}
           text={content?.texts.get(chapter.id)}
+          tcopy={tcopy}
+          waiting={content?.waiting(chapter) ?? false}
+          onAsk={content == null || !content.translate.needed ? null : () => {
+            // 还没填 key：带用户去填。
+            if (content.translate.provider == null) moments?.openTranslateSettings();
+            else content.ask(chapter);
+          }}
           stamp={stamp}
           progress={active && positionMillis != null ? Math.min(1, (positionMillis - item.start) / (item.end - item.start)) : null}
           expanded={expanded}
           onToggle={() => setToggled((previous) => new Map(previous).set(chapter.id, !expanded))}
           onPlay={playable && onPlayAt != null ? () => onPlayAt(anchor, item.start) : null}
+          program={anchor}
           columns={columns}
         />,
       );
@@ -315,12 +331,15 @@ export function BroadcastLog({
       <div className="log-head">
         {head ?? <h2 className="section-title">{timeline != null ? copy.timelineTitle : copy.logTitle}</h2>}
         {timeline != null ? (
-          <div className="log-filter appear" role="group" aria-label={copy.timelineFilter}>
+          <div className="log-head-tools appear">
+          {content != null ? <TranslateButton translate={content.translate} kind="timeline" /> : null}
+          <div className="log-filter" role="group" aria-label={copy.timelineFilter}>
             {(["all", "talk", "songs"] as const).map((value) => (
               <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>
                 {value === "all" ? copy.filterAll : value === "talk" ? copy.filterTalk : copy.filterSongs}
               </button>
             ))}
+          </div>
           </div>
         ) : (
           <span className="tnum log-head-day">
@@ -495,6 +514,9 @@ function LogProgram({
   );
 }
 
+/**
+ * 日志里的一首歌。点封面、歌名打开歌曲卡；爱心收藏；▶ 从这首歌开始放；长按（电脑上右键）还能分享。
+ */
 function LogSong({
   copy,
   program,
@@ -514,7 +536,22 @@ function LogSong({
   onPlay: PlaySongHandler;
   columns: boolean;
 }) {
+  const moments = useMoments();
+  const saved = useSongSaved(song);
   const time = clockOf(stamp);
+  const heard = heardIn(program, stamp);
+  const start = parseTokyoCompactTimestamp(stamp);
+  const press = useLongPress((element) => {
+    if (moments == null) return;
+    const { copy: scopy } = moments;
+    moments.openMenu(element, song.title, [
+      ...(onPlay != null ? [{ icon: <SmallPlayIcon size={15} />, label: scopy.fromThisSong, note: time, run: () => onPlay(program, song) }] : []),
+      { icon: <HeartIcon on={saved} size={18} />, label: saved ? scopy.savedLabel : scopy.saveLabel, red: saved, run: () => moments.toggleSong(song, heard) },
+      ...(onPlay != null && start != null
+        ? [{ icon: <ShareIcon size={18} />, label: scopy.shareSong, run: () => moments.share({ program, at: start, about: { kind: "song", song, start } }) }]
+        : []),
+    ]);
+  });
   const playButton = (
     <button
       type="button"
@@ -527,40 +564,49 @@ function LogSong({
       <PlayIcon size={11} />
     </button>
   );
-  if (columns) {
-    // 宽栏：封面 + 歌名 | 歌手 | （空，对齐节目的「N 首歌」）| ▶。
-    return (
-      <div className={`log-row log-song ${active ? "active" : ""} ${future ? "future" : ""}`}>
-        <div className="log-time tnum">{time}</div>
-        <div className="log-rail">
-          <span className="log-dot" />
-        </div>
-        <div className="log-body log-grid">
-          <div className="log-title-cell">
-            <SongArt song={song} className="log-song-art" />
-            <span className="clip1 log-song-title">{song.title}</span>
-          </div>
-          <div className="clip1 log-song-artist">{song.artist}</div>
-          <div />
-          {playButton}
-        </div>
-      </div>
-    );
-  }
+  const open = (children: ReactNode, className: string) => (moments == null ? (
+    <div className={className}>{children}</div>
+  ) : (
+    <button type="button" className={`${className} log-song-open`} aria-label={moments.copy.openSong(song.title)} onClick={() => moments.openSong(song, heard)}>
+      {children}
+    </button>
+  ));
   return (
-    <div className={`log-row log-song ${active ? "active" : ""} ${future ? "future" : ""}`}>
+    <div className={`log-row log-song ${active ? "active" : ""} ${future ? "future" : ""}`} {...(moments == null ? {} : press)}>
       <div className="log-time tnum">{time}</div>
       <div className="log-rail">
         <span className="log-dot" />
       </div>
-      <div className="log-body">
-        <SongArt song={song} className="log-song-art" />
-        <div className="log-song-copy">
-          <div className="clip1 log-song-title">{song.title}</div>
+      {columns ? (
+        // 宽栏：封面 + 歌名 | 歌手 | 爱心（对齐节目的「N 首歌」）| ▶。
+        <div className="log-body log-grid">
+          {open(
+            <>
+              <SongArt song={song} className="log-song-art" />
+              <span className="clip1 log-song-title">{song.title}</span>
+            </>,
+            "log-title-cell",
+          )}
           <div className="clip1 log-song-artist">{song.artist}</div>
+          <HeartButton song={song} heard={heard} />
+          {playButton}
         </div>
-        {playButton}
-      </div>
+      ) : (
+        <div className="log-body">
+          {open(
+            <>
+              <SongArt song={song} className="log-song-art" />
+              <span className="log-song-copy">
+                <span className="clip1 log-song-title">{song.title}</span>
+                <span className="clip1 log-song-artist">{song.artist}</span>
+              </span>
+            </>,
+            "log-song-main",
+          )}
+          <HeartButton song={song} heard={heard} />
+          {playButton}
+        </div>
+      )}
     </div>
   );
 }

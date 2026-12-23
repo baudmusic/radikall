@@ -64,6 +64,12 @@ export function broadcastClock(compactTimestamp: string, dayKey = broadcastDayKe
   return `${String(shown).padStart(2, "0")}:${compactTimestamp.slice(10, 12)}`;
 }
 
+/** 这档节目的回听到什么时候为止：第 8 个播出日的 05:00（和 radiko 给的到期时间一致）。格式不对时为 null。 */
+export function replayExpiresAt(startAt: string): number | null {
+  const dayStart = parseTokyoCompactTimestamp(`${broadcastDayKey(startAt)}050000`);
+  return dayStart == null ? null : dayStart + (TIMEFREE_PAST_DAYS + 1) * DAY_MS;
+}
+
 /** 现在还能回听的最早一个播出日（yyyyMMdd）。 */
 export function oldestReplayableDay(nowMillis: number): string {
   return broadcastDayKeyAt(nowMillis - TIMEFREE_PAST_DAYS * DAY_MS);

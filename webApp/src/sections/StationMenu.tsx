@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from "react";
+import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { broadcastClock, broadcastDayKey } from "../broadcastDay";
 import type { LibraryCopy } from "../libraryCopy";
 import { StationArt, StationLogo } from "../StationCard";
@@ -60,37 +60,28 @@ export function useLongPress(onLongPress: (element: HTMLElement) => void) {
   };
 }
 
-export interface StationMenuTarget {
-  station: StationSummary;
-  rect: { left: number; top: number; width: number; height: number };
-  /** 按住的是「我的」里带节目图的格子（收藏的电台）：浮起来的那格也是节目图 + 台标。 */
-  withArt?: boolean;
-}
+type Rect = { left: number; top: number; width: number; height: number };
 
 /**
- * 长按台标格子的菜单（canvas「长按电台格子」）：按住的格子浮起来（放大到 1.06、带阴影），背后的页面虚化（不压灰），
- * 下面一张菜单：正在播什么（点了看节目详情，不用先开始播）、开始收听、收藏 / 取消收藏。点空白处收起。
+ * 长按弹出来的菜单（canvas「长按电台格子」「长按时间轴里的一段」）：按住的那一块浮起来（放大、带阴影），背后的页面虚化（不压灰），
+ * 下面一张菜单；下面放不下时放上面。点空白处、滚动、按 Esc 收起。
  */
-export function StationMenu({
-  copy,
+function MenuLayer<T extends { rect: Rect }>({
   target,
-  slot,
-  favorite,
   onDismiss,
-  onPlay,
-  onOpenProgram,
-  onToggleFavorite,
+  liftClass,
+  lift,
+  label,
+  children,
 }: {
-  copy: LibraryCopy;
-  target: StationMenuTarget | null;
-  slot: StationProgramSlot | null;
-  favorite: boolean;
+  target: T | null;
   onDismiss: () => void;
-  onPlay: (station: StationSummary) => void;
-  onOpenProgram: (station: StationSummary, slot: StationProgramSlot) => void;
-  onToggleFavorite: (station: StationSummary) => void;
+  liftClass: (target: T) => string;
+  lift: (target: T) => ReactNode;
+  label: (target: T) => string;
+  children: (target: T, act: (run: () => void) => () => void) => ReactNode;
 }) {
-  const [shown, setShown] = useState<StationMenuTarget | null>(target);
+  const [shown, setShown] = useState<T | null>(target);
   const [stage, setStage] = useState<"opening" | "open" | "closing">("opening");
   const menuRef = useRef<HTMLDivElement | null>(null);
   const downOnBackdrop = useRef(false);
@@ -127,7 +118,7 @@ export function StationMenu({
     };
   }, [target, onDismiss]);
 
-  // 菜单放在格子下面；下面放不下时放上面。左边和格子对齐，不超出屏幕。
+  // 菜单放在按住的那一块下面；下面放不下时放上面。左边对齐，不超出屏幕。
   useLayoutEffect(() => {
     const menu = menuRef.current;
     if (shown == null || menu == null) return;
@@ -138,12 +129,11 @@ export function StationMenu({
     const left = Math.min(Math.max(12, rect.left - 4), window.innerWidth - width - 12);
     const below = rect.top + rect.height + gap;
     const up = below + height > window.innerHeight - 12 && rect.top - gap - height > 12;
-    setPlace({ left, top: up ? rect.top - gap - height : below, up });
+    setPlace({ left, top: up ? rect.top - gap - height : Math.min(below, window.innerHeight - height - 12), up });
   }, [shown]);
 
   if (shown == null) return null;
-  const { station, rect } = shown;
-  const range = slot != null ? `${broadcastClock(slot.startAt, broadcastDayKey(slot.startAt))}–${broadcastClock(slot.endAt, broadcastDayKey(slot.startAt))}` : null;
+  const { rect } = shown;
   const act = (run: () => void) => () => {
     haptic();
     onDismiss();
@@ -167,50 +157,139 @@ export function StationMenu({
         }}
       />
       <div
-        className={`station-menu-lift logo-cell ${shown.withArt ? "art-cell" : ""}`}
+        className={`station-menu-lift ${liftClass(shown)}`}
         style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
         aria-hidden="true"
       >
-        {shown.withArt ? (
-          <StationArt station={station} coverUrl={slot?.imageUrl ?? null} scale={1.15} />
-        ) : (
-          <StationLogo station={station} size={{ maxW: 56, maxH: 16, area: 620 }} scale={1} />
-        )}
+        {lift(shown)}
       </div>
       <div
         ref={menuRef}
         className={`station-menu ${place?.up ? "up" : ""}`}
         role="menu"
-        aria-label={station.name}
+        aria-label={label(shown)}
         style={(place ? { left: place.left, top: place.top } : { left: rect.left, top: rect.top + rect.height + 12, visibility: "hidden" }) as CSSProperties}
       >
-        {slot != null ? (
-          <button type="button" role="menuitem" className="station-menu-now" onClick={act(() => onOpenProgram(station, slot))}>
-            <span className="station-menu-now-x">
-              <span className="station-menu-now-l">{copy.nowOnAirRange(range ?? "")}</span>
-              <span className="station-menu-now-t clamp2">{slot.title}</span>
-              {slot.performer ? <span className="station-menu-now-m clip1">{slot.performer}</span> : null}
-            </span>
-            <ChevronRightIcon size={16} />
-          </button>
-        ) : (
-          <div className="station-menu-name">{station.name}</div>
-        )}
-        <button type="button" role="menuitem" className="station-menu-item" onClick={act(() => onPlay(station))}>
-          <SmallPlayIcon size={15} />
-          {copy.listenAction}
-        </button>
-        <button type="button" role="menuitem" className={`station-menu-item ${favorite ? "red" : ""}`} onClick={act(() => onToggleFavorite(station))}>
-          <StarIcon on={favorite} size={18} />
-          {favorite ? copy.unfavoriteAction : copy.favoriteStationMenu}
-        </button>
+        {children(shown, act)}
       </div>
     </div>
   );
 }
 
+export interface StationMenuTarget {
+  station: StationSummary;
+  rect: Rect;
+  /** 按住的是「我的」里带节目图的格子（收藏的电台）：浮起来的那格也是节目图 + 台标。 */
+  withArt?: boolean;
+}
+
+/** 长按电台格子：正在播什么（点了看节目详情，不用先开始播）、开始收听、收藏 / 取消收藏。 */
+export function StationMenu({
+  copy,
+  target,
+  slot,
+  favorite,
+  onDismiss,
+  onPlay,
+  onOpenProgram,
+  onToggleFavorite,
+}: {
+  copy: LibraryCopy;
+  target: StationMenuTarget | null;
+  slot: StationProgramSlot | null;
+  favorite: boolean;
+  onDismiss: () => void;
+  onPlay: (station: StationSummary) => void;
+  onOpenProgram: (station: StationSummary, slot: StationProgramSlot) => void;
+  onToggleFavorite: (station: StationSummary) => void;
+}) {
+  const range = slot != null ? `${broadcastClock(slot.startAt, broadcastDayKey(slot.startAt))}–${broadcastClock(slot.endAt, broadcastDayKey(slot.startAt))}` : null;
+  return (
+    <MenuLayer
+      target={target}
+      onDismiss={onDismiss}
+      label={(shown) => shown.station.name}
+      liftClass={(shown) => `logo-cell ${shown.withArt ? "art-cell" : ""}`}
+      lift={(shown) => (shown.withArt ? (
+        <StationArt station={shown.station} coverUrl={slot?.imageUrl ?? null} scale={1.15} />
+      ) : (
+        <StationLogo station={shown.station} size={{ maxW: 56, maxH: 16, area: 620 }} scale={1} />
+      ))}
+    >
+      {({ station }, act) => (
+        <>
+          {slot != null ? (
+            <button type="button" role="menuitem" className="station-menu-now" onClick={act(() => onOpenProgram(station, slot))}>
+              <span className="station-menu-now-x">
+                <span className="station-menu-now-l">{copy.nowOnAirRange(range ?? "")}</span>
+                <span className="station-menu-now-t clamp2">{slot.title}</span>
+                {slot.performer ? <span className="station-menu-now-m clip1">{slot.performer}</span> : null}
+              </span>
+              <ChevronRightIcon size={16} />
+            </button>
+          ) : (
+            <div className="station-menu-name">{station.name}</div>
+          )}
+          <button type="button" role="menuitem" className="station-menu-item" onClick={act(() => onPlay(station))}>
+            <SmallPlayIcon size={15} />
+            {copy.listenAction}
+          </button>
+          <button type="button" role="menuitem" className={`station-menu-item ${favorite ? "red" : ""}`} onClick={act(() => onToggleFavorite(station))}>
+            <StarIcon on={favorite} size={18} />
+            {favorite ? copy.unfavoriteAction : copy.favoriteStationMenu}
+          </button>
+        </>
+      )}
+    </MenuLayer>
+  );
+}
+
+export interface RowMenuItem {
+  icon: ReactNode;
+  label: string;
+  /** 右边的小字（从几点听、多长）。 */
+  note?: string;
+  red?: boolean;
+  run: () => void;
+}
+
+export interface RowMenuTarget {
+  rect: Rect;
+  /** 按住的那一行的样子，浮起来时用。 */
+  html: string;
+  className: string;
+  label: string;
+  items: RowMenuItem[];
+}
+
+/** 长按（电脑上右键）时间轴里的一行：从这里听、稍后听、分享。 */
+export function RowMenu({ target, onDismiss }: { target: RowMenuTarget | null; onDismiss: () => void }) {
+  return (
+    <MenuLayer
+      target={target}
+      onDismiss={onDismiss}
+      label={(shown) => shown.label}
+      liftClass={() => "row-lift"}
+      // 复制的是页面上已经画好的那一行（React 转义过的内容），不是外来的 HTML。
+      lift={(shown) => <div className={shown.className} dangerouslySetInnerHTML={{ __html: shown.html }} />}
+    >
+      {(shown, act) => shown.items.map((item) => (
+        <button key={item.label} type="button" role="menuitem" className={`station-menu-item ${item.red ? "red" : ""}`} onClick={act(item.run)}>
+          {item.icon}
+          <span className="station-menu-item-t">{item.label}</span>
+          {item.note ? <span className="station-menu-item-n tnum">{item.note}</span> : null}
+        </button>
+      ))}
+    </MenuLayer>
+  );
+}
+
+export function rowMenuTarget(element: HTMLElement, label: string, items: RowMenuItem[]): RowMenuTarget {
+  return { rect: rectOf(element), html: element.innerHTML, className: element.className, label, items };
+}
+
 /** 取一个元素在视口里的位置（打开菜单时记下按住的那一格）。 */
-export function rectOf(element: HTMLElement): StationMenuTarget["rect"] {
+export function rectOf(element: HTMLElement): Rect {
   const r = element.getBoundingClientRect();
   return { left: r.left, top: r.top, width: r.width, height: r.height };
 }

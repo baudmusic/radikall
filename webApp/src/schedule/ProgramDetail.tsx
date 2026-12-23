@@ -1,11 +1,16 @@
-import { useLayoutEffect, useRef, useState } from "react";
 import { broadcastClock, broadcastDayKey } from "../broadcastDay";
 import type { ProgramStatus } from "../broadcastDay";
 import type { PlayerCopy } from "../nowPlaying/copy";
 import { CloseIcon, ExternalIcon, ImageIcon } from "../nowPlaying/icons";
-import { programDescriptionBlocks } from "../nowPlaying/programText";
+import { useMoments } from "../moments";
+import { programLinks } from "../nowPlaying/programLinks";
+import { programParagraphs, type ProgramText } from "../nowPlaying/programText";
 import { dayLabel, minutesUntil } from "../nowPlaying/time";
 import { useProgramDetail } from "../nowPlaying/useProgramDetail";
+import { translateCopy } from "../translate/copy";
+import { GistText } from "../translate/GistText";
+import { TranslateButton } from "../translate/TranslateButton";
+import { useTranslate } from "../translate/useTranslate";
 import type { LanguageCode, ProgramEntry } from "../types";
 
 /**
@@ -34,9 +39,9 @@ export function ProgramDetail({
 }) {
   const dayKey = broadcastDayKey(program.startAt);
   const detail = useProgramDetail(program.stationId, program.startAt);
-  const full = detail.program ?? program;
+  const full: ProgramText = detail.program ?? program;
   // 还在取的时候先空着：节目表里那一小段和完整的不一样，先显示它再换掉会跳一下。
-  const description = detail.loading ? "" : programDescriptionBlocks(full).join("\n");
+  const lines = detail.loading ? [] : programParagraphs(full);
   const url = full.url ?? program.url;
   const statusText = (() => {
     switch (status) {
@@ -85,30 +90,34 @@ export function ProgramDetail({
       ) : (
         <div className="program-detail-when tnum">{statusText}</div>
       )}
-      <DetailText key={program.startAt} copy={copy} text={description} url={url} />
+      <DetailText key={program.startAt} copy={copy} language={language} program={program} full={full} when={when} lines={lines} url={url} />
     </div>
   );
 }
 
-/** 简介先显示几行，放不下时能展开（和播放页的「关于本节目」一样）；右边是「节目网站」。 */
-function DetailText({ copy, text, url }: { copy: PlayerCopy; text: string; url: string | null }) {
-  const ref = useRef<HTMLParagraphElement | null>(null);
-  const [expanded, setExpanded] = useState(false);
-  const [overflowing, setOverflowing] = useState(false);
-
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (element != null && !expanded) setOverflowing(element.scrollHeight > element.clientHeight + 1);
-  }, [text, expanded]);
-
+/** 简介最多三行（开着「译」时是译好的要点），旁边「译」、下面「读全文」和「节目网站」：和播放页的「关于本节目」一样。 */
+function DetailText({ copy, language, program, full, when, lines, url }: { copy: PlayerCopy; language: LanguageCode; program: ProgramEntry; full: ProgramText; when: string; lines: readonly string[]; url: string | null }) {
+  const translate = useTranslate(language);
+  const moments = useMoments();
+  const tcopy = translateCopy(language);
+  const source = lines.join("\n");
   return (
     <>
-      {text ? <p ref={ref} className={`program-detail-text appear ${expanded ? "expanded" : ""}`}>{text}</p> : null}
-      {overflowing || url ? (
+      {source !== "" ? (
+        <div className="program-detail-gist appear">
+          <GistText translate={translate} kind="about" format="about" context={program.title} source={source} className="program-detail-text" />
+          <TranslateButton translate={translate} kind="about" />
+        </div>
+      ) : null}
+      {source !== "" || url ? (
         <div className="program-detail-actions">
-          {overflowing ? (
-            <button type="button" className="link-button" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>
-              {expanded ? copy.showLess : copy.showFull}
+          {source !== "" && moments != null ? (
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => moments.openReader({ kind: "about", title: program.title, meta: when, lines, links: programLinks(full, { website: copy.website, contact: tcopy.contact }) })}
+            >
+              {tcopy.readFull}
             </button>
           ) : null}
           {url ? (

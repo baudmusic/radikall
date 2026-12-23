@@ -26,6 +26,7 @@ import { HALLUCINATIONS, cleanFillers, cutNormalized, nonJapanese, norm, seamMat
 import { TimefreeSource, mapLimit, type AudioSource } from "./timefree";
 import { Glossary, MAX_NEW_TERMS, absorbGlossaryNotes, buildPrompt, parseTranslations } from "./translator";
 import { directRouteBlocked } from "../../audioRoute";
+import { setSubtitleTurn } from "../../translate/turn";
 import { providerLabel, type Provider } from "../providers";
 import { recordAsr, recordChat } from "../usage";
 import { GIVE_UP_MS, SPLIT_AFTER_MS, listen, type Heard } from "./listen";
@@ -240,6 +241,9 @@ export class SubtitleEngine {
   /** 翻译连着失败了几批，和下次什么时候再试（performance.now()）。 */
   private mtFailures = 0;
   private mtRetryAt = 0;
+  /** 「只看日文」时不翻译，不花钱；切回来再从现在这一句翻起。 */
+  private wantsChinese = true;
+  private releaseTurn: (() => void) | null = null;
   /** 翻译出了问题、字幕只剩日文时有，播放页上提示。 */
   translateProblem: { kind: ProblemKind; detail: string } | null = null;
   /** 连续听了多久，决定提前处理多远（lead.ts）。 */
@@ -277,6 +281,7 @@ export class SubtitleEngine {
   }
 
   start(): void {
+    this.releaseTurn = setSubtitleTurn((withinMs) => this.needsTurn(withinMs));
     document.addEventListener("visibilitychange", this.onVisibility);
     this.memoryTimer = window.setInterval(() => this.diag.sampleMemory(), 10_000);
     this.diag.event("start", `${this.options.program.stationId} ${this.live != null ? "直播 " : ""}${this.options.program.startAt}「${this.options.program.title}」`);
@@ -330,6 +335,7 @@ export class SubtitleEngine {
 
   stop(): void {
     this.stopped = true;
+    this.releaseTurn?.();
     this.abort.abort();
     this.yamnet.dispose();
     document.removeEventListener("visibilitychange", this.onVisibility);
@@ -348,6 +354,22 @@ export class SubtitleEngine {
     }
     this.mtRetryAt = 0;
     this.pumpTranslation();
+  }
+
+  setWantsChinese(on: boolean): void {
+    if (this.wantsChinese === on) return;
+    this.wantsChinese = on;
+    this.diag.event("mt", on ? "显示中文，开始翻译" : "只看日文，不翻译");
+    this.pumpTranslation();
+  }
+
+  /** 播放位置往后这么久以内还有没翻好的：页面上别的翻译先等一等。 */
+  private needsTurn(withinMs: number): boolean {
+    if (this.stopped || !this.playing || !this.wantsChinese || this.options.mt == null) return false;
+    if (this.translateProblem?.kind === "limit") return true;
+    const position = this.position();
+    if (position == null) return false;
+    return this.cues.some((cue) => (cue.zhState === "pending" || cue.zhState === "streaming") && cue.end >= position && cue.start <= position + withinMs);
   }
 
   setPlaying(playing: boolean): void {
@@ -997,7 +1019,7 @@ export class SubtitleEngine {
    * 播放位置附近又出现没翻的句子（刚拖动过、或者刚开字幕），另开一个请求先翻它们，不排队。
    */
   private pumpTranslation(): void {
-    if (this.options.mt == null || performance.now() < this.mtRetryAt) return;
+    if (this.options.mt == null || !this.wantsChinese || performance.now() < this.mtRetryAt) return;
     while (!this.stopped && this.inflight < 2) {
       const position = this.position() ?? 0;
       const pending = this.cues.filter((c) => c.zhState === "pending" && c.end >= position - 5_000);

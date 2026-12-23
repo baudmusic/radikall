@@ -1,10 +1,13 @@
 import type { ProgramEntry } from "../types";
 
+/** 一次播出的文字：简介（两段 HTML）和网站。 */
+export type ProgramText = Pick<ProgramEntry, "description" | "info" | "url">;
+
 /**
  * 节目简介（radiko 的 desc / info 是 HTML）整理成纯文本段落。
  * 去掉脚本和样式、把换行类标签换成换行；只剩「番組Webサイト：URL」这种导航行的整行丢掉，网站另有按钮。
  */
-export function programDescriptionBlocks(program: ProgramEntry | null | undefined): string[] {
+export function programDescriptionBlocks(program: Pick<ProgramText, "description" | "info"> | null | undefined): string[] {
   if (program == null) {
     return [];
   }
@@ -12,6 +15,28 @@ export function programDescriptionBlocks(program: ProgramEntry | null | undefine
     .filter((value): value is string => value != null && value.trim().length > 0)
     .map(stripHtml)
     .filter((value) => value.length > 0);
+}
+
+/** 只写着账号、话题、投稿表单、网站的短行：另有按钮（programLinks.ts），不当正文。 */
+const LINK_LINE = /(?:ハッシュタグ|アカウント|フォーム|メールアドレス|Webサイト|ホームページ|番組HP|番組サイト)/iu;
+/** 另起一段的记号。 */
+const NEW_PARAGRAPH = /^[■□◆◇●○◎★☆▼▽▲△♪※・►▶＜<【[〈《(（*＊\-―—⇒→◯〇\d]/u;
+
+/** 简介按段落：radiko 的文字常在句子中间手动换行，接回一段；只剩账号、投稿的行去掉。 */
+export function programParagraphs(program: Pick<ProgramText, "description" | "info"> | null | undefined): string[] {
+  const paragraphs: string[] = [];
+  let joinable = false;
+  for (const line of programDescriptionBlocks(program).flatMap((block) => block.split("\n"))) {
+    if (LINK_LINE.test(line) && line.length <= 50) {
+      joinable = false;
+      continue;
+    }
+    if (joinable && !NEW_PARAGRAPH.test(line)) paragraphs[paragraphs.length - 1] += line;
+    else paragraphs.push(line);
+    // 停在逗号、或者没有句末标点的长行：下一行是接着说的。
+    joinable = /[、，,]$/u.test(line) || (line.length >= 16 && !/[。．.！!？?♪♬☆★」』】)）〉》…:：]$/u.test(line));
+  }
+  return paragraphs;
 }
 
 function stripHtml(html: string): string {
