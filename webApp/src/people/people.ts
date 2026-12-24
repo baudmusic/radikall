@@ -3,6 +3,7 @@
  * 结果只留在内存里；接口没有公开承诺，取不到时出演、人物主页空着，别的功能照旧。
  */
 import { CONTENT_BASE, fetchRecord, getJson, nameKey, PEOPLE_BASE } from "../chapters/radikoContent";
+import { randomId } from "../radiko/randomId";
 import { cleanQuery, foldText, groupHits, hitKey, parseSearchHits, seriesKey, toHiragana, type SearchHit } from "../search/understand";
 
 export interface Person {
@@ -172,7 +173,7 @@ const SEARCHES: ReadonlyArray<{ area: string; page: number }> = [
 export async function searchPage(name: string, area: string, page: number): Promise<SearchHit[]> {
   const params = new URLSearchParams({
     key: name, filter: "", start_day: "", end_day: "", area_id: area, region_id: "", cur_area_id: area,
-    uid: crypto.randomUUID().replace(/-/gu, ""), row_limit: "40", page_idx: String(page), app_id: "pc", action_id: "0",
+    uid: randomId(), row_limit: "40", page_idx: String(page), app_id: "pc", action_id: "0",
   });
   return parseSearchHits(await getJson(`${CONTENT_BASE}/programs/legacy/perl/program/search?${params}`));
 }

@@ -1,5 +1,6 @@
 import { api } from "../api/client";
 import { directFetch, directFirst } from "./direct";
+import { randomId } from "./randomId";
 
 const HOST = "api-next.annex-cf.radiko.jp";
 /** radiko 一页最多 40 条，再大就报错。 */
@@ -13,7 +14,7 @@ export function searchPrograms(key: string, area: string, pages = 1): Promise<un
   return directFirst(
     HOST,
     async (signal) => {
-      const uid = crypto.randomUUID().replace(/-/gu, "");
+      const uid = randomId();
       const page = async (index: number): Promise<unknown[]> => {
         const params = new URLSearchParams({
           key, filter: "", start_day: "", end_day: "", area_id: area, region_id: "", cur_area_id: area,

@@ -13,6 +13,7 @@ import { api } from "../api/client";
 import { DirectRouteError, directRouteBlocked, withDirectRoute } from "../audioRoute";
 import { parseTokyoCompactTimestamp, tokyoCompactTimestamp } from "../broadcastDay";
 import type { LiveSessionResponse, ProgramEntry, StationSummary, TimefreeSessionResponse } from "../types";
+import { randomId } from "./randomId";
 
 export type StreamRoute = "radiko" | "worker" | "proxy";
 
@@ -161,8 +162,6 @@ export function routesOf(session: StreamSession): StreamRoute[] {
 }
 
 // ───────────── master ─────────────
-
-const randomId = (): string => [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 
 /** 夹到节目范围里，也不能晚于现在（正在播的节目只能追到比实时晚一点的地方）；留 10 秒，最后一刻也还有一段可放。 */
 function clampSeek(value: string | undefined, program: ProgramEntry): string {
