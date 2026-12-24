@@ -118,6 +118,8 @@ def build_slice(job: tuple[int, str, list[int]]) -> tuple[int, str, list[int], b
     selectors = {selector for selector, _ in variation_sequences(font)}
     subsetter.populate(unicodes=[*codepoints, *selectors])
     subsetter.subset(font)
+    # 补一次字整个文件的修改时间就变了，不固定下来，没改到的片也会换名字、让人重新下载。
+    font['head'].modified = font['head'].created
     font.flavor = 'woff2'
     buffer = io.BytesIO()
     font.save(buffer)

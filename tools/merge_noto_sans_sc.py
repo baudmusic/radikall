@@ -5,9 +5,9 @@
 （Windows 上是微软雅黑），同一行里字形和粗细忽大忽小。Noto Sans SC 和 Noto Sans JP 是同一套设计
 （同一个 1000 单位的字身、同样的字重），把缺的字从 SC 里按同样的字重取出来补进去，整行就是一种字。
 
-补两部分，每个字重只多几百 KB：
-- 界面文案：Kotlin / TypeScript 源码里出现的字，三个字重都补；
-- 字幕译文：什么字都可能出现，补 GB2312 的 6763 个简体字，只补字幕用到的 Regular 和 Medium。
+补两部分，三个字重都补，每个只多几百 KB：
+- 界面文案：Kotlin / TypeScript 源码里出现的字；
+- 字幕译文：什么字都可能出现，补 GB2312 的 6763 个简体字（字幕的中文行、译过的标题用粗体，所以 Bold 也要）。
 以后文案里加了新字，重新跑一遍就行（已经补过的字会跳过）。韩文（Hangul）Google Fonts 版的 Noto Sans SC 里没有，照旧用系统字体。
 
 用法：
@@ -31,7 +31,6 @@ from fontTools.varLib import instancer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMPOSE_FONT_DIR = os.path.join(ROOT, 'shared', 'src', 'commonMain', 'composeResources', 'font')
 WEIGHTS = {'regular': 400, 'medium': 500, 'bold': 700}
-SUBTITLE_WEIGHTS = {'regular', 'medium'}
 # 搜索用的简繁、日中对照表，不是界面文案，里面有两千多个冷僻字。
 NOT_UI_TEXT = {'SearchLexiconData.kt', 'lexiconData.ts'}
 SOURCE_GLOBS = [
@@ -125,9 +124,8 @@ def main() -> None:
     parser.add_argument('noto_sans_sc', help='NotoSansSC[wght].ttf（Google Fonts 的可变字体）')
     args = parser.parse_args()
 
-    ui = ui_codepoints()
+    wanted = ui_codepoints() | subtitle_codepoints()
     for name, weight in WEIGHTS.items():
-        wanted = ui | subtitle_codepoints() if name in SUBTITLE_WEIGHTS else ui
         file_name = f'noto_sans_jp_{name}.ttf'
         jp_path = os.path.join(COMPOSE_FONT_DIR, file_name)
         jp = TTFont(jp_path)
