@@ -93,3 +93,15 @@ export function ImageIcon({ size = 18 }: { size?: number }) {
     </svg>
   );
 }
+
+/** 上一档 / 下一档：三角加一道竖线。 */
+export function StepIcon({ direction, size = 24 }: { direction: "previous" | "next"; size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+      <g transform={direction === "previous" ? "matrix(-1 0 0 1 24 0)" : undefined} fill="currentColor">
+        <path d="M5.5 5.5v13L15 12z" />
+        <rect x="16.1" y="5.5" width="2.4" height="13" rx="1" />
+      </g>
+    </svg>
+  );
+}

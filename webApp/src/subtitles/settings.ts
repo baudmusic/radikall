@@ -17,8 +17,8 @@ export type SubtitleTextSize = "small" | "medium" | "large";
 export type SubtitleDisplay = "ja" | "zh" | "both";
 
 /** 会自动翻译的几类文字；页面上的「译」和设置页是同一个开关。 */
-export type TranslateKind = "timeline" | "about" | "bio" | "episode";
-export const TRANSLATE_KINDS: readonly TranslateKind[] = ["timeline", "about", "bio", "episode"];
+export type TranslateKind = "timeline" | "about" | "bio" | "episode" | "discover";
+export const TRANSLATE_KINDS: readonly TranslateKind[] = ["timeline", "about", "bio", "episode", "discover"];
 
 export interface SubtitleSettings {
   enabled: boolean;

@@ -5269,10 +5269,6 @@ img[data-still] {
 }
 
 /* 分区之间是平级的：点了马上换，不淡入也不滑（切来切去时整页淡入就是闪）。页面里后到的内容照旧淡入。 */
-/* 「大家在回听」：数据到了才整块出现，标题淡入，下面一行行错开 35ms 浮上来。 */
-.popular-block > .section-head {
-  animation: appear 320ms var(--ease) both;
-}
 
 /* 「我的」→ 最近听过的台：直播按台记，一排小台标，点了接着听直播；手机上横着滑。 */
 .recent-strip {
@@ -5571,67 +5567,6 @@ img[data-still] {
 }
 
 .query-chip .query-chip-x:hover {
-  color: var(--accent);
-}
-
-/* 「大家在回听」：像目录一样的一列字，没有图片；前三名的号码是韓紅花。 */
-.rank-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.rank-row {
-  display: flex;
-  align-items: baseline;
-  gap: 14px;
-  width: 100%;
-  padding: 11px 0;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.rank-n {
-  flex: none;
-  width: 20px;
-  color: var(--ink-3);
-  font-size: 13px;
-  font-weight: 600;
-  text-align: right;
-}
-
-.rank-n.top {
-  color: var(--accent);
-}
-
-.rank-x {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.rank-t {
-  font-size: 15px;
-  line-height: 21px;
-  font-weight: 500;
-  transition: color 240ms var(--ease);
-}
-
-.rank-m {
-  margin-top: 2px;
-  color: var(--ink-2);
-  font-size: 12px;
-  line-height: 17px;
-}
-
-.rank-row:hover .rank-t,
-.rank-row[data-pressed] .rank-t {
   color: var(--accent);
 }
 
@@ -6670,10 +6605,6 @@ img[data-still] {
 
 /* 减少动态效果：缩放、滑动、弹簧、摇铃都换成 150ms 淡入淡出；结果不再错开出现。 */
 @media (prefers-reduced-motion: reduce) {
-  .popular-block > .section-head {
-    animation: none;
-  }
-
   .stagger,
   .best.stagger,
   .bell-wobble[data-run],

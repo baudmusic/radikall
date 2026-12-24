@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { broadcastDayKeyAt, groupByBroadcastDay, parseTokyoCompactTimestamp, isOnAirAt, programStatusAt, tokyoCompactTimestamp } from "../broadcastDay";
 import type { Chapter } from "../chapters/radikoContent";
 import { useChapters } from "../chapters/useChapters";
+import type { Topic } from "../discover/topics";
+import { useTopicTexts } from "../discover/useTopicText";
 import { useClock, useElementHeight, useMediaQuery, usePresence } from "../hooks";
 import { Reveal } from "../Reveal";
 import { localizeText, t } from "../i18n";
@@ -22,6 +24,7 @@ import type { TipId } from "../tour/useTour";
 import type { BootstrapResponse, LanguageCode, NowPlayingResponse, OnAirSong, ProgramEntry, ReplayState, StationSummary } from "../types";
 import { AboutProgram } from "./AboutProgram";
 import { BroadcastLog } from "./BroadcastLog";
+import { ChainBar, ChainHeading, chainMeta, ChainQueue, ChainStay, type PlayerChain } from "./ChainPlayer";
 import { playerCopy } from "./copy";
 import { ChevronIcon, PauseIcon, PlayIcon, StopIcon } from "./icons";
 import { chapterTitle, chapterWho } from "./LogPart";
@@ -37,6 +40,7 @@ import { TransportRow } from "./TransportRow";
 import { useProgramDetail } from "./useProgramDetail";
 import { useSongsBetween } from "./useSongsBetween";
 
+const NO_TOPICS: readonly Topic[] = [];
 const ALL_PREFECTURE_IDS = Array.from({ length: 47 }, (_, index) => `JP${index + 1}`);
 /** 拖到离直播点这么近（占节目长度的比例）就当成「回到直播」。 */
 const LIVE_EDGE = 0.005;
@@ -120,6 +124,8 @@ export interface NowPlayingPageProps {
   shared?: boolean;
   /** 听完了稍后听里的一档：下面接着放什么。 */
   upNext?: ReactNode;
+  /** 正在连着听一个话题：顶栏写话题，进度条一段是一档，下面是后面还有哪几档。 */
+  chain?: PlayerChain | null;
   /** 用户自己拖了进度条 / 点了歌旁的 ▶：导览里这一条不用再教。 */
   onTourDone?: (id: TipId) => void;
 }
@@ -155,6 +161,7 @@ export function NowPlayingPage({
   tourDemo = false,
   shared = false,
   upNext = null,
+  chain = null,
   onTourDone,
 }: NowPlayingPageProps) {
   const moments = useMoments();
@@ -185,9 +192,11 @@ export function NowPlayingPage({
 
   // 完整简介（HTML）只在 now-playing 里有；节目表里只有一小段纯文本。
   // 回听的那一档（不是正在播的）单独取完整信息：节目表里只有一小段简介、没有 info。
+  // 连着听时一档只放一两分钟，整档的介绍、歌、章节都用不上，不去取；留在这一档以后再取。
+  const chained = chain != null;
   const replayDetail = useProgramDetail(
-    replay != null && !replayOnAir ? replay.program.stationId : null,
-    replay != null && !replayOnAir ? replay.program.startAt : null,
+    replay != null && !replayOnAir && !chained ? replay.program.stationId : null,
+    replay != null && !replayOnAir && !chained ? replay.program.startAt : null,
   );
   const detailedProgram: ProgramText | null = nowPlaying?.currentProgram != null && program != null
     && nowPlaying.currentProgram.startAt === program.startAt
@@ -208,14 +217,14 @@ export function NowPlayingPage({
   }, [liveProgram, nowPlaying]);
   // 回听已经播完的节目：按节目时段取歌；回听正在播的那一档时，歌和直播一样来自 now-playing。
   const fetchedReplaySongs = useSongsBetween(
-    replayProgram != null && !replayOnAir && station != null ? station.id : null,
+    replayProgram != null && !replayOnAir && !chained && station != null ? station.id : null,
     replayProgram?.startAt ?? null,
     replayProgram?.endAt ?? null,
   );
   const programSongs = replayProgram == null || replayOnAir ? liveSongs : fetchedReplaySongs ?? [];
 
   // 回听已经播完的节目：官方章节（谈话、嘉宾、栏目），日志升级成时间轴，进度条按它分段。
-  const content = useChapters(replayProgram != null && !replayOnAir ? replayProgram : null, language, replay?.positionMillis ?? null);
+  const content = useChapters(replayProgram != null && !replayOnAir && !chained ? replayProgram : null, language, replay?.positionMillis ?? null);
   const chapterAt = (epochMillis: number): Chapter | null =>
     content.chapters?.find((chapter) => epochMillis >= chapter.start && epochMillis < chapter.end) ?? null;
 
@@ -248,11 +257,11 @@ export function NowPlayingPage({
 
   // 节目主页要的资料，等播放页滑上来、安静下来以后先取好，点开就是齐的。
   useEffect(() => {
-    if (program == null) return;
+    if (program == null || chained) return;
     const timer = window.setTimeout(() => void prefetchHome(program), PREFETCH_MS);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [program?.stationId, program?.startAt]);
+  }, [program?.stationId, program?.startAt, chained]);
 
   /** 某一刻在放的歌、在聊的事；说不准时为 null。 */
   const aboutAt = (at: number): Moment["about"] => {
@@ -302,7 +311,7 @@ export function NowPlayingPage({
     [content.chapters, span, start],
   );
   const minutesLeft = liveProgram == null ? null : minutesUntil(nowMillis, liveProgram.endAt);
-  const meta = program == null
+  const meta = chain != null ? chainMeta(chain, language) : program == null
     ? detailsLoading ? t(language, "loadingDetails") : copy.live
     : replay != null
       ? [dayLabel(program.startAt.slice(0, 8), language), `${clockOf(program.startAt)} – ${clockOf(program.endAt)}`, copy.replay].join(" · ")
@@ -352,7 +361,8 @@ export function NowPlayingPage({
   // 窗口高时左边另有一小块字幕，右栏先放时间轴；窗口矮（笔记本）时没有地方放那一小块，字幕只在这里，所以先放字幕。
   const [pickedTab, setRightTab] = useState<"timeline" | "subtitles" | null>(null);
   const rightTab = pickedTab ?? (tallLayout ? "timeline" : "subtitles");
-  const showWide = wideScreen && subtitles != null && rightTab === "subtitles";
+  // 连着听时右边是后面还有哪几档，字幕放在左边那一小块里。
+  const showWide = wideScreen && subtitles != null && !chained && rightTab === "subtitles";
   const songStarts = useMemo(
     () => programSongs.flatMap((song) => {
       const at = parseTokyoCompactTimestamp(songStamp(song) ?? "");
@@ -373,13 +383,16 @@ export function NowPlayingPage({
     ...subtitles.source,
     program,
     songFor,
-    songs: replay != null && !replayOnAir && fetchedReplaySongs == null || replay == null && nowPlaying == null ? "loading" : songStarts.length > 0 ? "some" : "none",
+    songs: chained ? "none" : replay != null && !replayOnAir && fetchedReplaySongs == null || replay == null && nowPlaying == null ? "loading" : songStarts.length > 0 ? "some" : "none",
     onSeek: subtitles.source.live || onReplay == null || program == null || start == null || end == null
       ? null
       : (at) => onReplay(program, Math.min(Math.max(at, start), end - 10_000), true),
   };
+  const said = useTopicTexts(language, NO_TOPICS, chain?.chain.topic ?? null).said;
+  const chainTalk = chain?.chain.items[chain.chain.index] ?? null;
+  const chainSaid = chainTalk?.said == null ? null : said(chainTalk.said).text;
   const topicChapter = replay != null ? chapterAt(playMillis) : null;
-  const topic: SubtitleTopic | null = topicChapter == null || topicChapter.kind === "music"
+  const topic: SubtitleTopic | null = chainSaid != null ? { who: "", title: chainSaid, imageUrl: null } : topicChapter == null || topicChapter.kind === "music"
     ? null
     : { who: chapterWho(copy, topicChapter), title: chapterTitle(copy, topicChapter, content.texts.get(topicChapter.id)), imageUrl: topicChapter.guestImageUrl };
   const page = usePresence(subtitles != null && subtitles.pageOpen && !wideScreen, SUBTITLE_PAGE_MS);
@@ -407,7 +420,7 @@ export function NowPlayingPage({
     );
   }
 
-  const scrubber = program != null ? (
+  const scrubber = chain != null ? <ChainBar player={chain} positionMillis={playMillis} /> : program != null ? (
     <ProgressScrubber
       position={position}
       available={available}
@@ -441,9 +454,15 @@ export function NowPlayingPage({
         isPlaying={isPlaying}
         isLoading={isLoading}
         onToggle={onTogglePlay}
-        onBack={canSeek ? () => skip(-15) : null}
+        onBack={canSeek ? () => (chain != null ? chain.onSkip(-15) : skip(-15)) : null}
         // 前进 30 秒只在回听时有意义（直播已经在最前面）。
-        onForward={canSeek && replay != null ? () => skip(30) : null}
+        onForward={canSeek && replay != null ? () => (chain != null ? chain.onSkip(30) : skip(30)) : null}
+        steps={chain == null ? null : {
+          previousLabel: chain.copy.previousProgram,
+          nextLabel: chain.copy.nextProgram,
+          onPrevious: chain.chain.index > 0 ? () => chain.onJump(chain.chain.index - 1) : null,
+          onNext: chain.chain.index < chain.chain.items.length - 1 ? () => chain.onJump(chain.chain.index + 1) : null,
+        }}
       />
       )}
       {/* 字幕开着时、从分享链接进来时，歌名在下面那一块里，这里不写第二遍。 */}
@@ -460,7 +479,7 @@ export function NowPlayingPage({
   );
   /** 这个台的节目表、正在播出还没到（出错了就不再等）。 */
   const waiting = nowPlaying == null && detailsError == null;
-  const about = (
+  const about = chain != null ? <ChainStay player={chain} /> : (
     <AboutProgram
       copy={copy}
       language={language}
@@ -502,11 +521,11 @@ export function NowPlayingPage({
     </section>
   ) : null;
   const subtitlePanel = upNext ?? sharedSection ?? (subtitleSource != null
-    ? showWide || (wideScreen && !tallLayout)
+    ? showWide || (wideScreen && !tallLayout && !chained)
       ? null
-      : <SubtitlePanel source={subtitleSource} topic={topic} onExpand={() => (wideScreen ? setRightTab("subtitles") : subtitles?.setPageOpen(true))} />
+      : <SubtitlePanel source={subtitleSource} topic={topic} onExpand={wideScreen && chained ? null : () => (wideScreen ? setRightTab("subtitles") : subtitles?.setPageOpen(true))} />
     : subtitlePrompt);
-  const tabs = wideScreen && subtitles != null ? (
+  const tabs = wideScreen && subtitles != null && !chained ? (
     <div className="log-tabs" role="tablist">
       {(["timeline", "subtitles"] as const).map((value) => (
         <button key={value} type="button" role="tab" aria-selected={rightTab === value} onClick={() => setRightTab(value)}>
@@ -515,7 +534,7 @@ export function NowPlayingPage({
       ))}
     </div>
   ) : null;
-  const log = showWide && subtitleSource != null ? (
+  const log = chain != null ? <ChainQueue player={chain} /> : showWide && subtitleSource != null ? (
     <SubtitleWide
       source={subtitleSource}
       compact={!tallLayout}
@@ -662,13 +681,17 @@ export function NowPlayingPage({
         subtitle={subtitle}
         onClose={onClose}
         onReturnToLive={replay != null ? onReturnToLive : null}
+        heading={chain == null ? null : <ChainHeading language={language} player={chain} />}
         favorite={favorites?.station ?? null}
         share={moments == null || program == null || onReplay == null ? null : {
           label: moments.copy.shareMoment,
           onShare: () => {
             // 直播时分享的是此刻，回听时是播到的那一刻。
             const at = replay != null ? replay.positionMillis : Date.now();
-            moments.share({ program, at, about: aboutAt(at) });
+            const spoken: Moment["about"] = chainTalk == null || !chained ? null : {
+              kind: "part", title: chainSaid ?? program.title, who: chainTalk.performer || program.title, imageUrl: null, start: chainTalk.parts[0].start,
+            };
+            moments.share({ program, at, about: spoken ?? aboutAt(at) });
           },
         }}
       />
@@ -716,12 +739,12 @@ export function NowPlayingPage({
         ) : (
           <>
             {hero}
-            <div className="player-main">
+            <div className={`player-main ${chained ? "chain" : ""}`.trim()}>
               {subtitlePanel}
               {about}
               {log}
             </div>
-            {areasAside}
+            {chained && !desktop ? null : areasAside}
           </>
         )}
       </div>

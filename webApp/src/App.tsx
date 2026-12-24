@@ -16,6 +16,16 @@ import {
 import { broadcastClock, broadcastDayKey, parseTokyoCompactTimestamp, programStatusAt } from "./broadcastDay";
 import { REPLAY_UI_ENABLED } from "./features";
 import { APP_VERSION } from "./version";
+import { chainPoint, chainStep, chainTimeline, playableTalks, plays, talkProgram, type Chain } from "./discover/chain";
+import { discoverCopy } from "./discover/copy";
+import { Discover, DiscoverAside, DiscoverFull, discoverPageTitle, type DiscoverPage, type DiscoverProps } from "./discover/Discover";
+import type { ChartTab } from "./discover/ProgramChart";
+import type { ChainNow } from "./discover/TopicList";
+import { TopicPage } from "./discover/TopicPage";
+import { usedTopics, type Topic, type TopicTalk } from "./discover/topics";
+import { useTopicTexts } from "./discover/useTopicText";
+import { useTopics } from "./discover/useTopics";
+import { useTrend } from "./discover/trend";
 import { LaterList } from "./later/LaterList";
 import { UpNext } from "./later/UpNext";
 import {
@@ -26,7 +36,8 @@ import { libraryCopy } from "./libraryCopy";
 import { heardIn, MomentsContext, type Moment, type Moments, type ReaderText, type SongRef } from "./moments";
 import { useMediaSession } from "./mediaSession";
 import { playerCopy } from "./nowPlaying/copy";
-import { ChevronIcon, ExternalIcon } from "./nowPlaying/icons";
+import type { PlayerChain } from "./nowPlaying/ChainPlayer";
+import { ChevronIcon, ExternalIcon, StepIcon } from "./nowPlaying/icons";
 import { NowPlayingPage } from "./nowPlaying/NowPlayingPage";
 import { useSheetDrag } from "./nowPlaying/useSheetDrag";
 import { SchedulePage } from "./schedule/SchedulePage";
@@ -35,7 +46,7 @@ import { useGuestAlerts } from "./people/useGuestAlerts";
 import { savedCopy } from "./savedCopy";
 import { hitToProgram, ProgramSearchField, SearchView, type SearchActions } from "./search/SearchView";
 import { usePopular, useProgramSearch, type SearchFilter } from "./search/useProgramSearch";
-import type { SearchHit } from "./search/understand";
+import type { PopularProgram, SearchHit } from "./search/understand";
 import { HeaderNav, TabBar, type MainTab } from "./sections/MainTabs";
 import { MineView, type MineActions } from "./sections/MineView";
 import { ReminderSheet, type ReminderDraft } from "./sections/ReminderSheet";
@@ -155,6 +166,8 @@ type Sheet =
   | { kind: "song"; song: SongRef; heard: HeardAt | null }
   | { kind: "share"; moment: Moment }
   | { kind: "expired"; program: ProgramEntry; at: string }
+  | { kind: "topic"; topic: Topic; dayKey: string; areaId: string }
+  | { kind: "discover"; page: DiscoverPage }
   | { kind: "songs" }
   | { kind: "later" };
 
@@ -172,10 +185,27 @@ function sheetKey(sheet: Sheet): string {
       return `share|${sheet.moment.program.stationId}|${sheet.moment.at}`;
     case "expired":
       return `expired|${sheet.program.stationId}|${sheet.at}`;
+    case "topic":
+      return `topic|${sheet.topic.id}`;
+    case "discover":
+      return `discover|${sheet.page}`;
     default:
       return sheet.kind;
   }
 }
+
+const NO_TOPICS: readonly Topic[] = [];
+/** 离这一段的结尾这么近时，精确地定一个时间换台（平时一秒才看一次位置）。 */
+const CHAIN_EXACT_MS = 1_600;
+/** 换台时旧的声音这么快淡掉：一点就有反应，不等新的流接上。 */
+const FADE_MS = 160;
+/** 淡到这么轻就听不见了。不能真的静音：系统会当成没有东西在放，把状态条收掉。 */
+const INAUDIBLE = 0.001;
+/** 连着听时手上最多留几档的会话（前一档、这一档、后一档，加一点余量）。 */
+const MAX_SESSIONS = 5;
+const TOPICS_AHEAD_MS = 6_000;
+/** 一连这么多档都放不了，就不再往下跳了。 */
+const CHAIN_MAX_FAILURES = 2;
 
 const DETAILS_REFRESH_MS = 60_000;
 /** 点分享以后最多等节目表这么久。 */
@@ -195,6 +225,17 @@ const HOME_SWIPE_EDGE_ZONE_PX = 180;
 
 export default function App() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  /**
+   * 备用的 <audio>：换台、跳到没缓冲的地方时，新的流先接在它上面，出声了再和正在放的那个交接。
+   * 中间一直有一个播放器在放，手机通知栏和锁屏上的状态条就不会消失一下。
+   * 只给 hls.js 用；iPhone 用系统自带的 HLS，只认用户点过的那个元素，照旧在同一个上面换。
+   */
+  const spareAudioRef = useRef<HTMLAudioElement | null>(null);
+  /** 正在交接：这时旧的那个还在（听不见地）放，它的事件、位置都不算数。 */
+  const handingOverRef = useRef(false);
+  /** 用户暂停着，播放器还留在那里：这时出的错不管，再按播放会重新接流。 */
+  const restingRef = useRef(false);
+  const fadeTimerRef = useRef(0);
   const hlsRef = useRef<Hls | null>(null);
   /** 正在试直连的那次播放请求。这时 <audio> 报错由 attachAndPlay 换路处理，不触发自动重连。 */
   const directProbeRef = useRef<number | null>(null);
@@ -229,6 +270,21 @@ export default function App() {
   const [rowMenu, setRowMenu] = useState<RowMenuTarget | null>(null);
   /** 手机上「我的」里打开的整张列表（桌面在右侧抽屉里）。 */
   const [minePage, setMinePage] = useState<"songs" | "later" | null>(null);
+  /** 手机上「发现」里打开的整张列表（桌面在右侧抽屉里），和榜单现在看哪一边。 */
+  const [discoverPage, setDiscoverPage] = useState<DiscoverPage | null>(null);
+  const [chartTab, setChartTab] = useState<ChartTab>("trend");
+  /** 正在连着听的话题（discover/chain.ts）。 */
+  const [chain, setChainState] = useState<Chain | null>(null);
+  const chainRef = useRef<Chain | null>(null);
+  const setChain = (next: Chain | null) => {
+    chainRef.current = next;
+    setChainState(next);
+  };
+  const chainFailuresRef = useRef(0);
+  /** 位置连着几次不在这一段里。刚换台时可能读到一次旧的位置，两次才算用户真的去了别处。 */
+  const chainAwayRef = useRef(0);
+  /** 连着听时建好的会话：下一档的提前备好，退回上一档也不用重新认证。 */
+  const chainSessionsRef = useRef(new Map<string, Promise<TimefreeSessionResponse | null>>());
   /** 听完了稍后听里的一档，接着要播的。 */
   const [upNext, setUpNext] = useState<{ item: LaterItem; putBack: () => void } | null>(null);
   /** 正在听的是稍后听里的一段（不是整档）：到这一段结尾就算听完。 */
@@ -257,6 +313,7 @@ export default function App() {
   const language = settings?.language ?? "en";
   const lcopy = libraryCopy(language);
   const kcopy = savedCopy(language);
+  const dcopy = discoverCopy(language);
   const libraryState = useLibrary();
   const extra = settingsCopy(language);
   const scopy = subtitleCopy(language);
@@ -269,7 +326,8 @@ export default function App() {
     { id: "settings-about", title: extra.aboutTitle },
   ];
   const detailStation = playback.currentStation ?? findStation(bootstrap, settings?.lastStationId ?? null);
-  const detailRequestStation = overlay === "now-playing" ? detailStation : null;
+  // 连着听时一两分钟就换一个台，节目表、正在播出都用不上：不取，省 Worker 的请求。
+  const detailRequestStation = overlay === "now-playing" && chain == null ? detailStation : null;
   // 换了台以后，手上的还是上一个台的：不是这个台的一律不用，不然播放页先显示别的台的节目，等数据到了才整页换掉。
   const stationNowPlaying = nowPlaying?.stationId === detailStation?.id ? nowPlaying : null;
   const stationPrograms = schedule?.stationId === detailStation?.id ? schedule?.weeklyPrograms ?? EMPTY_PROGRAMS : EMPTY_PROGRAMS;
@@ -398,7 +456,7 @@ export default function App() {
     }
     const timerId = window.setInterval(() => {
       const audio = audioRef.current;
-      const position = audio == null ? null : playbackDateMillis(audio, hlsRef.current);
+      const position = audio == null || handingOverRef.current ? null : playbackDateMillis(audio, hlsRef.current);
       if (position == null) {
         return;
       }
@@ -416,7 +474,7 @@ export default function App() {
   const subtitleSettings = useSubtitleSettings();
   const getPlaybackPosition = useCallback((): number | null => {
     const audio = audioRef.current;
-    const position = audio == null ? null : playbackDateMillis(audio, hlsRef.current);
+    const position = audio == null || handingOverRef.current ? null : playbackDateMillis(audio, hlsRef.current);
     return position ?? (replayRef.current != null ? replayPositionRef.current : null);
   }, []);
   const subtitleProviders = useMemo(() => resolveProviders(subtitleSettings), [subtitleSettings]);
@@ -584,12 +642,12 @@ export default function App() {
   }, [dipPending, overlay, overlayStage]);
 
   useEffect(() => {
-    const audio = audioRef.current;
-    if (audio == null) {
-      return;
-    }
+    const elements = [audioRef.current, spareAudioRef.current].filter((it): it is HTMLAudioElement => it != null);
+    // 只认正在用的那个；交接的时候旧的那个说什么都不算。
+    const stale = (event: Event) => event.currentTarget !== audioRef.current || handingOverRef.current;
 
-    const handlePlaying = (): void => {
+    const handlePlaying = (event: Event): void => {
+      if (stale(event)) return;
       setPlayback((previous) => ({
         ...previous,
         isLoading: false,
@@ -597,14 +655,16 @@ export default function App() {
         error: null,
       }));
     };
-    const handlePause = (): void => {
+    const handlePause = (event: Event): void => {
+      if (stale(event)) return;
       setPlayback((previous) => ({
         ...previous,
         isLoading: false,
         isPlaying: false,
       }));
     };
-    const handleWaiting = (): void => {
+    const handleWaiting = (event: Event): void => {
+      if (stale(event)) return;
       setPlayback((previous) =>
         previous.currentStation == null
           ? previous
@@ -614,37 +674,27 @@ export default function App() {
             },
       );
     };
-    const handleError = (): void => {
-      if (directProbeRef.current != null) {
+    const handleError = (event: Event): void => {
+      if (stale(event) || directProbeRef.current != null) {
         return;
       }
       reconnectRef.current();
     };
-    const handleEnded = (): void => {
+    const handleEnded = (event: Event): void => {
+      if (stale(event)) return;
       replayEndedRef.current();
     };
 
-    audio.addEventListener("playing", handlePlaying);
-    audio.addEventListener("pause", handlePause);
-    audio.addEventListener("waiting", handleWaiting);
-    audio.addEventListener("error", handleError);
-    audio.addEventListener("ended", handleEnded);
-
+    const handlers = [["playing", handlePlaying], ["pause", handlePause], ["waiting", handleWaiting], ["error", handleError], ["ended", handleEnded]] as const;
+    for (const audio of elements) for (const [name, handler] of handlers) audio.addEventListener(name, handler);
     return () => {
-      audio.removeEventListener("playing", handlePlaying);
-      audio.removeEventListener("pause", handlePause);
-      audio.removeEventListener("waiting", handleWaiting);
-      audio.removeEventListener("error", handleError);
-      audio.removeEventListener("ended", handleEnded);
+      for (const audio of elements) for (const [name, handler] of handlers) audio.removeEventListener(name, handler);
     };
   }, []);
 
   useEffect(() => {
-    return () => {
-      if (audioRef.current != null) {
-        hlsRef.current = cleanupAudio(audioRef.current, hlsRef.current);
-      }
-    };
+    return () => releaseAudio();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -832,19 +882,77 @@ export default function App() {
       ?? currentAreaRef.current;
   }
 
+  /** 停下来，两个播放器都清空。 */
+  function releaseAudio(): void {
+    window.clearInterval(fadeTimerRef.current);
+    handingOverRef.current = false;
+    restingRef.current = false;
+    for (const element of [audioRef.current, spareAudioRef.current]) {
+      if (element == null) continue;
+      if (element === audioRef.current) hlsRef.current = cleanupAudio(element, hlsRef.current);
+      else if (element.hasAttribute("src")) cleanupAudio(element, null);
+      element.volume = 1;
+    }
+  }
+
   /**
-   * 把串流接到 <audio> 上并开始播放。被更新的一次请求取代时返回 false，调用方什么都不用做。
+   * 暂停：声音停下、不再下载，但播放器留着。清掉的话，手机的状态条会跟着消失，没法从那里接着放。
+   * iPhone 用系统自带的 HLS，停不住它在后台继续要列表，照旧清掉。
+   */
+  function restAudio(): void {
+    const current = audioRef.current;
+    if (current == null || hlsRef.current == null || usesNativeHls(current)) {
+      releaseAudio();
+      return;
+    }
+    window.clearInterval(fadeTimerRef.current);
+    handingOverRef.current = false;
+    const spare = spareAudioRef.current;
+    if (spare?.hasAttribute("src")) cleanupAudio(spare, null);
+    restingRef.current = true;
+    current.pause();
+    hlsRef.current.stopLoad();
+    current.volume = 1;
+  }
+
+  /** 旧的声音很快淡掉，但不停。 */
+  function fadeAway(audio: HTMLAudioElement): void {
+    window.clearInterval(fadeTimerRef.current);
+    const from = audio.volume;
+    const start = performance.now();
+    fadeTimerRef.current = window.setInterval(() => {
+      const left = 1 - (performance.now() - start) / FADE_MS;
+      audio.volume = Math.max(INAUDIBLE, from * left);
+      if (left <= 0) window.clearInterval(fadeTimerRef.current);
+    }, 20);
+  }
+
+  /**
+   * 把串流接上并开始播放。被更新的一次请求取代时返回 false，调用方什么都不用做。
    * 音频先由浏览器直接向 radiko 要，拿不到再经 Worker（audioRoute.ts）。
+   * 正在放着别的时，新的流接在备用的 <audio> 上，出声了再交接（见 spareAudioRef）。
+   * [targetMillis]：回听要去的那一刻，交接之前先跳准。
    */
   async function attachAndPlay(
-    audio: HTMLAudioElement,
     requestId: number,
     streamUrl: string,
     fromWindowStart: boolean,
     liveDelaySec?: number,
+    targetMillis?: number,
   ): Promise<boolean> {
-    let attachedPlayer = hlsRef.current;
+    const current = audioRef.current;
+    if (current == null) {
+      return false;
+    }
+    const spare = spareAudioRef.current;
+    // 暂停着的也交接：状态条从「暂停」直接变成「在放」。
+    const relay = spare != null && hlsRef.current != null && !usesNativeHls(current);
+    restingRef.current = false;
+    const audio = relay ? spare : current;
+    let attachedPlayer = relay ? null : hlsRef.current;
     let directFailed = false;
+    handingOverRef.current = relay;
+    if (relay && !current.paused) fadeAway(current);
 
     for (const candidate of buildPlaybackCandidates(audio, streamUrl)) {
       try {
@@ -886,16 +994,47 @@ export default function App() {
       }
     }
 
-    hlsRef.current = attachedPlayer;
-    return requestId === playbackAttemptRef.current;
+    if (requestId !== playbackAttemptRef.current) {
+      // 刚出声就被换掉、停掉了。
+      attachedPlayer?.destroy();
+      return false;
+    }
+    if (targetMillis != null) {
+      // radiko 的分片 5 秒一个，接上以后从要去的地方前面几秒开始：补上差的这一点。
+      skipToTarget(audio, attachedPlayer, targetMillis);
+    }
+    if (relay) {
+      const old = hlsRef.current;
+      audioRef.current = audio;
+      spareAudioRef.current = current;
+      hlsRef.current = attachedPlayer;
+      handingOverRef.current = false;
+      window.clearInterval(fadeTimerRef.current);
+      cleanupAudio(current, old);
+      current.volume = 1;
+    } else {
+      hlsRef.current = attachedPlayer;
+    }
+    return true;
   }
 
   /** 播放失败：清掉播放器，显示错误。被新请求打断、浏览器自己中断的错误不算。 */
-  function handlePlaybackFailure(audio: HTMLAudioElement, station: StationSummary, error: unknown): void {
+  function handlePlaybackFailure(station: StationSummary, error: unknown): void {
     if (isIgnorablePlaybackError(error)) {
       return;
     }
-    hlsRef.current = cleanupAudio(audio, hlsRef.current);
+    // 连着听时有一档放不了：跳到下一档，不停在错误上。没网、浏览器不支持、不让自动出声时跳了也没用。
+    const current = chainRef.current;
+    if (
+      current != null && navigator.onLine && !(error instanceof UnsupportedPlaybackError) && (error as { name?: string })?.name !== "NotAllowedError"
+      && chainFailuresRef.current < CHAIN_MAX_FAILURES && current.index < current.items.length - 1
+    ) {
+      chainFailuresRef.current += 1;
+      say(dcopy.skipped);
+      playChainAt(current, current.index + 1);
+      return;
+    }
+    releaseAudio();
     setPlayback((previous) => ({
       ...previous,
       currentStation: station,
@@ -916,6 +1055,7 @@ export default function App() {
 
     const requestId = ++playbackAttemptRef.current;
     activePartRef.current = null;
+    setChain(null);
     const preferredAreaId = pickPreferredAreaId(station);
     replaySessionRef.current = null;
     liveSessionRef.current = null;
@@ -941,7 +1081,7 @@ export default function App() {
       liveSessionRef.current = session;
       const delayed = liveSubtitlesRef.current && !station.liveOnly;
       const streamUrl = delayed ? withLiveDelay(session.streamUrl, usesNativeHls(audio)) : session.streamUrl;
-      if (!(await attachAndPlay(audio, requestId, streamUrl, false, delayed ? LIVE_DELAY_SEC : undefined))) {
+      if (!(await attachAndPlay(requestId, streamUrl, false, delayed ? LIVE_DELAY_SEC : undefined))) {
         return;
       }
 
@@ -967,7 +1107,7 @@ export default function App() {
             },
       );
     } catch (error) {
-      handlePlaybackFailure(audio, station, error);
+      handlePlaybackFailure(station, error);
     }
   }
 
@@ -991,6 +1131,10 @@ export default function App() {
     if (part != null && (part.stationId !== program.stationId || part.startAt !== program.startAt)) {
       activePartRef.current = null;
     }
+    // 改放别的节目了：不再连着听。
+    if (chainRef.current != null && !plays(chainRef.current.items[chainRef.current.index], program)) {
+      setChain(null);
+    }
 
     // 正在听这一档、要去的地方又已经缓冲好了：直接跳，马上就响，不用重新接流。
     const current = replayRef.current;
@@ -1011,7 +1155,7 @@ export default function App() {
       replaySessionRef.current = null;
     }
     if (!autoPlay) {
-      hlsRef.current = cleanupAudio(audio, hlsRef.current);
+      releaseAudio();
     }
     setPlayback((previous) => ({
       ...previous,
@@ -1027,7 +1171,8 @@ export default function App() {
 
     const seek = tokyoCompactTimestamp(new Date(positionMillis));
     const playFrom = (session: TimefreeSessionResponse) =>
-      attachAndPlay(audio, requestId, `${session.streamUrl}?seek=${seek}`, true);
+      attachAndPlay(requestId, `${session.streamUrl}?seek=${seek}`, true, undefined, positionMillis);
+    const sessionKey = `${program.stationId}@${program.startAt}`;
 
     try {
       let session = replaySessionRef.current;
@@ -1046,6 +1191,26 @@ export default function App() {
         session = null;
       }
 
+      const prepared = chainRef.current == null ? undefined : chainSessionsRef.current.get(sessionKey);
+      if (session == null && prepared != null) {
+        const ready = await prepared;
+        if (requestId !== playbackAttemptRef.current) {
+          return;
+        }
+        if (ready != null && Date.now() < ready.expiresAtEpochMillis - 60_000) {
+          replaySessionRef.current = ready;
+          try {
+            played = await playFrom(ready);
+            session = ready;
+          } catch (error) {
+            if (isIgnorablePlaybackError(error) || requestId !== playbackAttemptRef.current) {
+              return;
+            }
+            chainSessionsRef.current.delete(sessionKey);
+          }
+        }
+      }
+
       if (session == null) {
         session = await api.createTimefreeSession({
           stationId: station.id,
@@ -1058,14 +1223,12 @@ export default function App() {
           return;
         }
         replaySessionRef.current = session;
+        if (chainRef.current != null) keepSession(sessionKey, Promise.resolve(session));
         played = await playFrom(session);
       }
       if (!played) {
         return;
       }
-      // radiko 的分片 5 秒一个，接上以后从要去的地方前面几秒开始：补上差的这一点。
-      skipToTarget(audio, hlsRef.current, positionMillis);
-
       const resolvedAreaId = session.resolvedAreaId;
       playbackAreaRef.current = resolvedAreaId;
       setPlayback((previous) => ({
@@ -1078,7 +1241,7 @@ export default function App() {
         error: null,
       }));
     } catch (error) {
-      handlePlaybackFailure(audio, station, error);
+      handlePlaybackFailure(station, error);
     }
   }
 
@@ -1110,7 +1273,7 @@ export default function App() {
   }
 
   reconnectRef.current = () => {
-    void reconnectCurrentStation();
+    if (!restingRef.current) void reconnectCurrentStation();
   };
 
   // 回听播到节目结尾（播放列表出现 ENDLIST、audio 触发 ended）：停在结尾，不自动接下一档。
@@ -1120,6 +1283,11 @@ export default function App() {
       return;
     }
     replayPositionRef.current = parseTokyoCompactTimestamp(replay.program.endAt) ?? replayPositionRef.current;
+    // 这一段正好到节目结尾：接着放下一档。
+    if (chainRef.current != null) {
+      advanceChain();
+      return;
+    }
     stopPlayback();
     const part = activePartRef.current;
     activePartRef.current = null;
@@ -1139,6 +1307,35 @@ export default function App() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [replayPosition, playback.isPlaying]);
+  // 连着听：每秒看一次播到哪儿了。快到结尾时定好准确的时间换下一段；自己去了别处的，当成改听整档。
+  useEffect(() => {
+    const current = chainRef.current;
+    if (current == null || replayPosition == null || !playback.isPlaying) return;
+    if (!plays(current.items[current.index], playback.replay?.program)) return;
+    chainFailuresRef.current = 0;
+    const step = chainStep(current, replayPosition);
+    if (step.kind === "away") {
+      chainAwayRef.current += 1;
+      if (chainAwayRef.current >= 2) setChain(null);
+      return;
+    }
+    chainAwayRef.current = 0;
+    if (step.kind === "part") {
+      setChain({ ...current, part: step.part });
+      return;
+    }
+    if (step.kind === "next") {
+      advanceChain();
+      return;
+    }
+    prepareNext(current);
+    if (step.left > CHAIN_EXACT_MS) return;
+    const timer = window.setTimeout(() => {
+      if (chainRef.current === current) advanceChain();
+    }, step.left);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [replayPosition, playback.isPlaying]);
   useEffect(() => {
     if (!playback.isLoading && !playback.isPlaying) return;
     setUpNext(null);
@@ -1148,7 +1345,7 @@ export default function App() {
   /** 停止。回听时等于暂停：先记下播到哪里，继续播放时从这里重建会话。 */
   function stopPlayback(): void {
     const audio = audioRef.current;
-    if (replayRef.current != null && audio != null && !audio.ended) {
+    if (replayRef.current != null && audio != null && !audio.ended && !handingOverRef.current) {
       const position = playbackDateMillis(audio, hlsRef.current);
       if (position != null) {
         replayPositionRef.current = position;
@@ -1156,9 +1353,7 @@ export default function App() {
     }
     playbackAttemptRef.current += 1;
     reconnectingRef.current = false;
-    if (audio != null) {
-      hlsRef.current = cleanupAudio(audio, hlsRef.current);
-    }
+    restAudio();
     setPlayback((previous) => ({
       ...previous,
       replay: previous.replay == null ? null : { ...previous.replay, positionMillis: replayPositionRef.current },
@@ -1289,13 +1484,26 @@ export default function App() {
     }
   }
 
+  const chainTopics = useMemo(() => (chain == null ? NO_TOPICS : [chain.topic]), [chain]);
+  const chainTexts = useTopicTexts(language, chainTopics);
+  const chainTitle = chain == null ? null : chainTexts.topic(chain.topic).title;
   // 锁屏、通知栏、媒体键：回听时还有可拖动的进度条（见 mediaSession.ts）。
   useMediaSession({
     playback,
     liveProgramTitle: playback.currentStation != null ? playingSlot?.title ?? activeProgram?.title ?? null : null,
-    replayLabel: playerCopy(language).replay,
+    replayLabel: chainTitle ?? playerCopy(language).replay,
+    onStep: chain == null ? null : (by) => jumpChain(chain.index + by),
+    timeline: chain == null || playback.replay == null ? null : {
+      key: `topic|${chain.topic.id}`,
+      ...chainTimeline(chain, playback.replay.positionMillis),
+      onSeek: seekChain,
+    },
     onToggle: togglePlaybackFromBar,
-    onStop: stopPlayback,
+    // 系统控件上的「停止」是不听了：连状态条一起收掉。
+    onStop: () => {
+      stopPlayback();
+      releaseAudio();
+    },
     onSeek: (station, program, positionMillis) => {
       void startReplay(station, program, positionMillis, true);
     },
@@ -1331,6 +1539,16 @@ export default function App() {
   const programSearch = useProgramSearch(programQuery, browsingAreaId, preferredStations);
   // 一打开就预先取好「大家在回听」，切到搜索页时整块直接出现。
   const popular = usePopular(popularAreaId, bootstrap != null);
+  const discoverActive = bootstrap != null && tab === "search";
+  const trend = useTrend(bootstrap != null, discoverActive);
+  // 话题一天要取一次，几十个请求（都直接问 radiko）：打开发现页才取。以前打开过的，打开网页过几秒先在后台取好，点过去就是齐的。
+  const [topicsAhead, setTopicsAhead] = useState(false);
+  useEffect(() => {
+    if (bootstrap == null || !usedTopics()) return;
+    const timer = window.setTimeout(() => setTopicsAhead(true), TOPICS_AHEAD_MS);
+    return () => window.clearTimeout(timer);
+  }, [bootstrap]);
+  const topics = useTopics(popularAreaId, discoverActive || topicsAhead);
   // 电台也能搜，和以前首页的电台搜索一样跨区：台名、台号、地区名（「大阪」列出大阪的台）。
   const stationMatches = useMemo(() => {
     if (stationCatalog == null || normalizeForSearch(programQuery) === "") {
@@ -1370,7 +1588,7 @@ export default function App() {
     body: lcopy.reminderNotificationBody(stationNameOf(reminder.stationId), broadcastClock(reminder.startAt, broadcastDayKey(reminder.startAt))),
   });
 
-  useListeningRecorder(playback, playingSlot);
+  useListeningRecorder(playback, playingSlot, chain != null);
   useReminderAlarms(libraryState.reminders, reminderText, (reminder) => {
     setReminderToast({ id: reminderId(reminder), ...reminderText(reminder), stationId: reminder.stationId });
   });
@@ -1412,6 +1630,7 @@ export default function App() {
     setMinePage(null);
     setMineEditing(false);
   });
+  useBackLayer(discoverPage != null, () => setDiscoverPage(null));
   useBackLayer(mineEditing, () => setMineEditing(false));
   // 从播放页去的设置：关掉设置回到播放页，所以播放页那一层还在。
   useBackLayer(overlayOpen && (overlay === "now-playing" || settingsFromPlayer), () => hideOverlay());
@@ -1432,6 +1651,19 @@ export default function App() {
       window.scrollTo({ top: 0 });
       return;
     }
+    if (next === tab && discoverPage != null) {
+      setDiscoverPage(null);
+      window.scrollTo({ top: 0 });
+      return;
+    }
+    // 看着搜索结果时再点「发现」：回到话题和榜单。
+    if (next === tab && next === "search" && programQuery.trim() !== "") {
+      dismissKeyboard();
+      openQuietly();
+      setProgramQuery("");
+      window.scrollTo({ top: 0 });
+      return;
+    }
     if (next === tab) {
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
@@ -1441,9 +1673,118 @@ export default function App() {
     setTab(next);
     setMineEditing(false);
     setMinePage(null);
+    setDiscoverPage(null);
     setSheets([]);
     window.scrollTo({ top: 0 });
   }
+
+  // ───── 今日话题、连着听、飙升榜（canvas「第三步」） ─────
+  /** 从第几档开始放。调用前已经知道这一档能放。 */
+  function playChainAt(from: Chain, index: number, openPage = false): void {
+    const talk = from.items[index];
+    const station = talk == null ? undefined : stationsById.get(talk.stationId);
+    if (talk == null || station == null) return;
+    setChain({ ...from, index, part: 0 });
+    void startReplay(station, talkProgram(talk), talk.parts[0].start, true);
+    if (openPage) openPlayerPage();
+  }
+
+  /** 这一段放完了：同一档还有一段就接那一段，没有就换下一档；都放完了就停。 */
+  function advanceChain(): void {
+    const current = chainRef.current;
+    if (current == null) return;
+    const talk = current.items[current.index];
+    const station = stationsById.get(talk.stationId);
+    if (current.part + 1 < talk.parts.length && station != null) {
+      setChain({ ...current, part: current.part + 1 });
+      void startReplay(station, talkProgram(talk), talk.parts[current.part + 1].start, true);
+    } else if (current.index + 1 < current.items.length) {
+      playChainAt(current, current.index + 1);
+    } else {
+      finishChain();
+    }
+  }
+
+  function finishChain(): void {
+    setChain(null);
+    stopPlayback();
+    say(dcopy.finished);
+  }
+
+  function jumpChain(index: number): void {
+    const current = chainRef.current;
+    if (current != null && index >= 0 && index < current.items.length && index !== current.index) playChainAt(current, index);
+  }
+
+  /** 去整个话题的第 [offset] 毫秒：可能还在这一档，也可能是前面、后面的某一档。过了最后一档的结尾就是听完了。 */
+  function seekChain(offset: number): void {
+    const current = chainRef.current;
+    if (current == null) return;
+    const point = chainPoint(current, offset);
+    if (point == null) {
+      finishChain();
+      return;
+    }
+    const talk = current.items[point.index];
+    const station = stationsById.get(talk.stationId);
+    if (station == null) return;
+    setChain({ ...current, index: point.index, part: point.part });
+    void startReplay(station, talkProgram(talk), point.at, true);
+  }
+
+  /** 后退、前进几秒，能跨节目。连着点时从刚才要去的地方接着算。 */
+  function skipChain(seconds: number): void {
+    const current = chainRef.current;
+    if (current == null || replayRef.current == null) return;
+    seekChain(chainTimeline(current, getPlaybackPosition() ?? replayPositionRef.current).position + seconds * 1000);
+  }
+
+  function keepSession(key: string, session: Promise<TimefreeSessionResponse | null>): void {
+    const sessions = chainSessionsRef.current;
+    sessions.delete(key);
+    sessions.set(key, session);
+    for (const old of [...sessions.keys()].slice(0, Math.max(0, sessions.size - MAX_SESSIONS))) sessions.delete(old);
+  }
+
+  /** 这一档一开始放，就把下一档的会话建好：点「下一档」、放到结尾时都少等一次网络。 */
+  function prepareNext(current: Chain): void {
+    const talk = current.items[current.index + 1];
+    const station = talk == null ? undefined : stationsById.get(talk.stationId);
+    if (talk == null || station == null) return;
+    const key = `${talk.stationId}@${talk.startAt}`;
+    if (chainSessionsRef.current.has(key)) return;
+    keepSession(key, api.createTimefreeSession({
+      stationId: station.id,
+      preferredAreaId: pickPreferredAreaId(station),
+      ft: talk.startAt,
+      to: talk.endAt,
+      seek: tokyoCompactTimestamp(new Date(talk.parts[0].start)),
+    }).catch(() => null));
+  }
+
+  const talksOf = (topic: Topic) => playableTalks(topic, clockNow.getTime(), (id) => stationsById.has(id));
+  const chainNow: ChainNow | null = chain == null ? null : { topicId: chain.topic.id, talkId: chain.items[chain.index].id, playing: playback.isPlaying || playback.isLoading };
+
+  /** 开始连着听；正在听的就是这个话题时，是暂停、接着放。 */
+  function playTopic(topic: Topic, dayKey: string, from: TopicTalk | null, openPage: boolean): void {
+    const current = chainRef.current;
+    if (from == null && current?.topic.id === topic.id && playback.currentStation != null) {
+      togglePlayback(playback.currentStation);
+      return;
+    }
+    const items = talksOf(topic);
+    const index = from == null ? 0 : items.findIndex((item) => item.id === from.id);
+    if (index < 0 || items.length === 0) return;
+    haptic();
+    dismissKeyboard();
+    chainFailuresRef.current = 0;
+    playChainAt({ topic, dayKey, items, index, part: 0 }, index, openPage);
+  }
+
+  const openTopic = (topic: Topic, dayKey: string, areaId: string, inside = false) => {
+    dismissKeyboard();
+    openSheet({ kind: "topic", topic, dayKey, areaId }, inside);
+  };
 
   /** 从搜索、人气排行、收听记录开始回听：整页变成回听并打开播放页，从 positionMillis（默认节目开头）放起。 */
   function replayProgram(program: ProgramEntry, positionMillis?: number, openPage = true): void {
@@ -1945,6 +2286,57 @@ export default function App() {
     />
   ));
 
+  const discoverProps: DiscoverProps = {
+    language,
+    copy: dcopy,
+    lcopy,
+    scopy: kcopy,
+    topics,
+    trend,
+    popular,
+    topicArea: areaLabel(bootstrap, topics.day?.areaId ?? popularAreaId, language),
+    popularArea: areaLabel(bootstrap, popularAreaId, language),
+    nationwide: areaLabel(bootstrap, ALL_AREAS_ID, language),
+    stationName: stationNameOf,
+    now: clockNow.getTime(),
+    chain: chainNow,
+    chartTab,
+    onChartTab: setChartTab,
+    canPlayTopic: (topic) => talksOf(topic).length > 0,
+    onOpenTopic: (topic) => {
+      if (topics.day != null) openTopic(topic, topics.day.dayKey, topics.day.areaId, wideLayout && sheets.length > 0);
+    },
+    onPlayTopic: (topic) => {
+      if (topics.day != null) playTopic(topic, topics.day.dayKey, null, true);
+    },
+    onSeeAll: (page) => {
+      haptic();
+      if (wideLayout) {
+        openSheet({ kind: "discover", page });
+      } else {
+        openQuietly();
+        setDiscoverPage(page);
+        window.scrollTo({ top: 0 });
+      }
+    },
+    chart: {
+      onReplay: (program: PopularProgram, atMillis) => {
+        setSheets([]);
+        replayProgram(hitToProgram(program), atMillis);
+      },
+      onOpenDetail: (target) => openSheet({ kind: "program", target: { ...target, performer: target.performer ?? "" } }, sheets.length > 0),
+    },
+  };
+  const playerChain: PlayerChain | null = chain == null ? null : {
+    copy: dcopy,
+    chain,
+    stationName: stationNameOf,
+    onJump: jumpChain,
+    onSkip: skipChain,
+    onStay: () => setChain(null),
+    onOpenTopic: () => openTopic(chain.topic, chain.dayKey, topics.day?.areaId ?? popularAreaId),
+  };
+
   const topSheet = sheets.length === 0 ? null : sheets[sheets.length - 1];
   const sheetLabel = (sheet: Sheet): string => {
     switch (sheet.kind) {
@@ -1958,6 +2350,10 @@ export default function App() {
         return sheet.program.title;
       case "read":
         return sheet.text.title;
+      case "topic":
+        return sheet.topic.title;
+      case "discover":
+        return discoverPageTitle(sheet.page, dcopy, lcopy);
       case "songs":
         return kcopy.songsTitle;
       case "later":
@@ -1987,6 +2383,28 @@ export default function App() {
         );
       case "read":
         return <Reader language={language} text={sheet.text} />;
+      case "topic":
+        return (
+          <TopicPage
+            language={language}
+            copy={dcopy}
+            topic={sheet.topic}
+            dayKey={sheet.dayKey}
+            areaName={areaLabel(bootstrap, sheet.areaId, language)}
+            stationName={stationNameOf}
+            playable={talksOf(sheet.topic)}
+            chain={chainNow?.topicId === sheet.topic.id ? chainNow : null}
+            nowMillis={now}
+            onToggle={() => playTopic(sheet.topic, sheet.dayKey, null, false)}
+            onPlayFrom={(talk) => playTopic(sheet.topic, sheet.dayKey, talk, false)}
+            onPlayPart={(talk) => {
+              setSheets([]);
+              replayProgram(talkProgram(talk), talk.parts[0].start);
+            }}
+          />
+        );
+      case "discover":
+        return <DiscoverFull {...discoverProps} page={sheet.page} />;
       case "person":
         return (
           <PersonPage
@@ -2102,6 +2520,7 @@ export default function App() {
       data-detail={wideLayout && detailOpen ? "open" : undefined}
     >
       <audio ref={audioRef} preload="metadata" />
+      <audio ref={spareAudioRef} preload="metadata" />
 
       <div className="home-layer">
 
@@ -2173,6 +2592,15 @@ export default function App() {
                 <SettingsIcon />
               </button>
             ) : null}
+          </div>
+        </header>
+      ) : discoverPage != null ? (
+        <header key="header-discover" className="home-header tab-view">
+          <div className="home-bar mine-bar">
+            <button type="button" className="mine-back" aria-label={kcopy.back} onClick={() => selectTab("search")}>
+              <BackArrowIcon />
+            </button>
+            <h1 className="mine-title">{discoverPageTitle(discoverPage, dcopy, lcopy)}</h1>
           </div>
         </header>
       ) : null}
@@ -2266,6 +2694,8 @@ export default function App() {
         ))}
       </main>
       </div>
+      ) : tab === "search" && discoverPage != null && !wideLayout ? (
+        <div key={`search-${discoverPage}`} className="tab-view section-stage"><DiscoverFull {...discoverProps} page={discoverPage} /></div>
       ) : tab === "search" ? (
         <div key="search" className="tab-view section-stage">
           <SearchView
@@ -2274,10 +2704,7 @@ export default function App() {
             query={programQuery}
             search={programSearch}
             filter={searchFilter}
-            popular={popular}
-            areaLabel={areaLabel(bootstrap, popularAreaId, language)}
             scopeLabel={areaLabel(bootstrap, ALL_AREAS_ID, language)}
-            recentSearches={libraryState.recentSearches}
             stationMatches={stationMatches}
             stationsById={stationsById}
             reminderIds={reminderIds}
@@ -2286,16 +2713,27 @@ export default function App() {
             wide={wideLayout}
             showField={!wideLayout}
             actions={searchActions}
-            hint={tour.searchHintVisible ? (
-              <SearchHint
-                copy={tcopy}
-                onTry={(query) => {
-                  searchActions.onQueryChange(query);
-                  searchActions.onSubmit(query);
-                }}
-                onClose={tour.dismissSearchHint}
+            aside={<DiscoverAside {...discoverProps} />}
+            discover={
+              <Discover
+                {...discoverProps}
+                wide={wideLayout}
+                recentSearches={libraryState.recentSearches}
+                onSearch={searchActions.onSubmit}
+                onRemoveRecent={searchActions.onRemoveRecent}
+                onClearRecent={searchActions.onClearRecent}
+                hint={tour.searchHintVisible ? (
+                  <SearchHint
+                    copy={tcopy}
+                    onTry={(query) => {
+                      searchActions.onQueryChange(query);
+                      searchActions.onSubmit(query);
+                    }}
+                    onClose={tour.dismissSearchHint}
+                  />
+                ) : null}
               />
-            ) : null}
+            }
           />
         </div>
       ) : minePage != null && !wideLayout ? (
@@ -2336,7 +2774,7 @@ export default function App() {
             <span className="player-bar-copy">
               <span className="player-bar-title">
                 {playback.currentStation != null ? <i aria-hidden="true" /> : null}
-                {playback.currentStation != null
+                {chain != null && chainTitle != null ? `${chainTitle} · ${chain.index + 1} / ${chain.items.length}` : playback.currentStation != null
                   ? `${playback.currentStation.name} · ${playback.replay != null ? playerCopy(language).replay : playerCopy(language).live}`
                   : t(language, "playerIdleTitle")}
               </span>
@@ -2348,6 +2786,11 @@ export default function App() {
           </button>
           {playback.currentStation != null && playback.replay == null && playingSlot != null ? (
             <span className="player-bar-time tnum">{formatUntil(language, playingSlot.endAt)}</span>
+          ) : null}
+          {chain != null && chain.index < chain.items.length - 1 ? (
+            <button type="button" className="player-bar-next" data-press="round" aria-label={dcopy.nextProgram} onClick={() => { haptic(); jumpChain(chain.index + 1); }}>
+              <StepIcon direction="next" />
+            </button>
           ) : null}
           <button
             type="button"
@@ -2626,6 +3069,7 @@ export default function App() {
                 }
               }}
               favorites={playerFavorites}
+              chain={detailIsCurrent ? playerChain : null}
               subtitles={detailIsCurrent && subtitleSettings.enabled && (playback.replay != null || liveSubtitlesOn)
                 ? {
                     source: {

@@ -4,7 +4,7 @@ import { haptic } from "../touchMotion";
 import type { LibraryCopy } from "../libraryCopy";
 import { RadioIcon, PersonIcon, SearchTabIcon } from "./icons";
 
-/** 主页的三个分区（canvas「第五轮 · 分区导航」）。手机底部三格；桌面顶栏里只有「电台 · 我的」，搜索框本身就是搜索的入口。 */
+/** 主页的三个分区（canvas「第五轮 · 分区导航」）。手机底部三格；桌面在顶栏里；「发现」（search）是搜索框加今日话题、飙升榜。 */
 export type MainTab = "radio" | "search" | "mine";
 
 const TABS: MainTab[] = ["radio", "search", "mine"];
@@ -42,10 +42,11 @@ export function TabBar({ tab, copy, onSelect }: { tab: MainTab; copy: LibraryCop
   );
 }
 
-/** 桌面顶栏里的分区：文字按钮，当前一项墨色加粗；左边的韓紅花小点 320ms 滑到当前项（搜索时没有当前项，小点淡出）。 */
+/** 桌面顶栏里的分区：文字按钮，当前一项墨色加粗；左边的韓紅花小点 320ms 滑到当前项。 */
 export function HeaderNav({ tab, copy, onSelect }: { tab: MainTab; copy: LibraryCopy; onSelect: (tab: MainTab) => void }) {
   const items: Array<[MainTab, string]> = [
     ["radio", copy.tabRadio],
+    ["search", copy.tabSearch],
     ["mine", copy.tabMine],
   ];
   const refs = useRef<Partial<Record<MainTab, HTMLButtonElement | null>>>({});
@@ -59,7 +60,7 @@ export function HeaderNav({ tab, copy, onSelect }: { tab: MainTab; copy: Library
     } else {
       setDotX(null);
     }
-  }, [tab, copy.tabRadio, copy.tabMine]);
+  }, [tab, copy.tabRadio, copy.tabSearch, copy.tabMine]);
   return (
     <nav className="header-nav" aria-label={copy.mainTabsLabel}>
       {items.map(([item, label]) => (

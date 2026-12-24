@@ -1,6 +1,6 @@
 import { haptic } from "../touchMotion";
 import type { PlayerCopy } from "./copy";
-import { PauseIcon, PlayIcon, SkipIcon, StopIcon } from "./icons";
+import { PauseIcon, PlayIcon, SkipIcon, StepIcon, StopIcon } from "./icons";
 
 /**
  * 后退 15 秒 / 播放 / 前进 30 秒。直播时前进 30 秒置灰；回听入口关着时后退 15 秒也置灰。
@@ -14,6 +14,7 @@ export function TransportRow({
   onToggle,
   onBack,
   onForward,
+  steps = null,
 }: {
   copy: PlayerCopy;
   replay: boolean;
@@ -22,10 +23,28 @@ export function TransportRow({
   onToggle: () => void;
   onBack: (() => void) | null;
   onForward: (() => void) | null;
+  /** 连着听时最外边多两个键：上一档、下一档。 */
+  steps?: { previousLabel: string; nextLabel: string; onPrevious: (() => void) | null; onNext: (() => void) | null } | null;
 }) {
   const label = isLoading ? copy.loading : isPlaying ? (replay ? copy.pause : copy.stop) : copy.play;
+  const step = (direction: "previous" | "next", text: string, run: (() => void) | null) => (
+    <button
+      type="button"
+      className="transport-skip"
+      data-press="round"
+      aria-label={text}
+      disabled={run == null}
+      onClick={() => {
+        haptic();
+        run?.();
+      }}
+    >
+      <StepIcon direction={direction} />
+    </button>
+  );
   return (
-    <div className="transport">
+    <div className={`transport ${steps != null ? "chain" : ""}`.trim()}>
+      {steps != null ? step("previous", steps.previousLabel, steps.onPrevious) : null}
       <button
         type="button"
         className="transport-skip"
@@ -70,6 +89,7 @@ export function TransportRow({
       >
         <SkipIcon direction="forward" seconds={30} />
       </button>
+      {steps != null ? step("next", steps.nextLabel, steps.onNext) : null}
     </div>
   );
 }

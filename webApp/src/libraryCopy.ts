@@ -13,7 +13,8 @@ export function libraryCopy(language: LanguageCode) {
   const p = (values: Five) => values[i];
   return {
     tabRadio: p(["电台", "電台", "Stations", "放送局", "방송국"]),
-    tabSearch: p(["搜索", "搜尋", "Search", "検索", "검색"]),
+    /** 网页版第三步起叫「发现」：搜索框下面多了今日话题和飙升榜。原生端还只有搜索，暂时仍叫「搜索」。 */
+    tabSearch: p(["发现", "發現", "Discover", "見つける", "둘러보기"]),
     tabMine: p(["我的", "我的", "Library", "マイ", "보관함"]),
     mainTabsLabel: p(["分区", "分區", "Sections", "セクション", "섹션"]),
     searchPlaceholder: p(["搜索节目、主持人、电台", "搜尋節目、主持人、電台", "Search programs, hosts, stations", "番組・出演者・放送局を検索", "프로그램, 진행자, 방송국 검색"]),

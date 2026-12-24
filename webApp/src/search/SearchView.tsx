@@ -13,7 +13,7 @@ import { PeopleResults } from "../people/PeopleResults";
 import { savedCopy } from "../savedCopy";
 import { haptic } from "../touchMotion";
 import type { LanguageCode, ProgramEntry, StationSummary } from "../types";
-import { isEmptyOutcome, seriesKey, type PopularProgram, type SearchGroup, type SearchHit } from "./understand";
+import { isEmptyOutcome, seriesKey, type SearchGroup, type SearchHit } from "./understand";
 import type { ProgramSearchState, SearchFilter } from "./useProgramSearch";
 
 export interface SearchActions {
@@ -61,9 +61,9 @@ const STAGGER_ROWS = 8;
 
 /**
  * 节目搜索（canvas「第五轮 · 搜索」「多语言搜索」）。Compose 的 SearchScreen 是同一套设计。
- * 还没输入：最近搜索 + 「大家在回听」（回听人气排行，一列像目录一样的字，前三名的号码是韓紅花）。
+ * 还没输入：最近搜索、今日话题、飙升榜和「大家在回听」（discover/Discover.tsx，由 App 给）。
  * 有结果：「按 … 搜索」一行（换过写法时）、筛选、最佳匹配、正在播 / 将播出 / 可以回听、折起来的「只在介绍里提到」。
- * 桌面：搜索框在顶栏里，人气排行放右边一栏。
+ * 桌面：搜索框在顶栏里。
  */
 export function SearchView({
   language,
@@ -71,10 +71,7 @@ export function SearchView({
   query,
   search,
   filter,
-  popular,
-  areaLabel,
   scopeLabel,
-  recentSearches,
   stationMatches,
   stationsById,
   reminderIds,
@@ -83,19 +80,16 @@ export function SearchView({
   wide,
   showField,
   actions,
-  hint = null,
+  discover,
+  aside,
 }: {
   language: LanguageCode;
   copy: LibraryCopy;
   query: string;
   search: ProgramSearchState;
   filter: SearchFilter;
-  popular: PopularProgram[];
-  /** 人气排行的地区（「东京 · 过去 7 天」）。 */
-  areaLabel: string;
   /** 节目搜索的范围（「全国 · 共 12 档」）。 */
   scopeLabel: string;
-  recentSearches: string[];
   stationMatches: StationSummary[];
   stationsById: Map<string, StationSummary>;
   reminderIds: Set<string>;
@@ -104,44 +98,16 @@ export function SearchView({
   wide: boolean;
   showField: boolean;
   actions: SearchActions;
-  /** 还没输入时最上面的提示（新版导览「用中文也能搜」）。 */
-  hint?: ReactNode;
+  /** 还没输入时的内容。 */
+  discover: ReactNode;
+  /** 桌面上搜索结果右边那一栏（榜单）。 */
+  aside: ReactNode;
 }) {
   const stationName = (id: string) => stationsById.get(id)?.name ?? id;
   const blank = query.trim() === "";
   // 筛选和结果一变，整块重新淡入、前几行依次出现。
   const outcome = search.outcome;
   const version = outcome == null ? "none" : `${search.plan?.original}|${search.originalOnly}|${filter}`;
-
-  // 「大家在回听」：数据到了才整块出现（不先出一个空标题），标题淡入，下面一行行错开 35ms 浮上来。
-  const popularBlock = popular.length === 0 ? null : (
-    <section className="search-section popular-block" key={`popular-${areaLabel}`}>
-      <SectionHead title={copy.popularTitle}>
-        <span className="section-sub">{copy.popularSubtitle(areaLabel)}</span>
-      </SectionHead>
-      <ol className="rank-list">
-        {popular.slice(0, wide ? 10 : 8).map((program, index) => {
-          const [day, clock] = dayAndClock(program.startAt, language);
-          return (
-            <li key={`${program.stationId}@${program.startAt}`} className="stagger" style={{ "--i": index + 1 } as CSSProperties}>
-              <button
-                type="button"
-                className="rank-row"
-                data-press="row"
-                onClick={() => actions.onOpenDetail({ ...program })}
-              >
-                <span className={`rank-n tnum ${index < 3 ? "top" : ""}`}>{index + 1}</span>
-                <span className="rank-x">
-                  <span className="rank-t clamp2">{program.title}</span>
-                  <span className="rank-m clip1">{[stationName(program.stationId), `${day} ${clock}`, program.performer].filter(Boolean).join(" · ")}</span>
-                </span>
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-    </section>
-  );
 
   return (
     <div className={`search-view ${wide ? "wide" : ""}`}>
@@ -155,43 +121,16 @@ export function SearchView({
             actions.onSubmit(query);
           }}
         >
-          <ProgramSearchField copy={copy} value={query} onChange={actions.onQueryChange} autoFocus={blank} />
+          <ProgramSearchField copy={copy} value={query} onChange={actions.onQueryChange} />
         </form>
       ) : null}
-      <span className={`search-line ${search.loading ? "run" : ""}`} aria-hidden="true">
-        <i />
-      </span>
+      {blank ? null : (
+        <span className={`search-line ${search.loading ? "run" : ""}`} aria-hidden="true">
+          <i />
+        </span>
+      )}
 
-      {blank ? (
-        <div className="search-columns">
-          <div className="search-main">
-            {hint}
-            {recentSearches.length > 0 ? (
-              <section className="search-section">
-                <SectionHead title={copy.recentSearches}>
-                  <button type="button" className="text-button" onClick={actions.onClearRecent}>
-                    {copy.clearAction}
-                  </button>
-                </SectionHead>
-                <div className="chip-row">
-                  {recentSearches.map((item) => (
-                    <span key={item} className="query-chip">
-                      <button type="button" onClick={() => actions.onSubmit(item)}>
-                        {item}
-                      </button>
-                      <button type="button" className="query-chip-x" aria-label={`${copy.removeAction} ${item}`} onClick={() => actions.onRemoveRecent(item)}>
-                        <XIcon />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              </section>
-            ) : null}
-            {wide ? null : popularBlock}
-          </div>
-          {wide ? <aside className="search-aside">{popularBlock}</aside> : null}
-        </div>
-      ) : (
+      {blank ? discover : (
         <div className="search-columns">
           <div className="search-main">
             {outcome != null || search.failed ? (
@@ -261,7 +200,7 @@ export function SearchView({
               />
             ) : null}
           </div>
-          {wide ? <aside className="search-aside">{popularBlock}</aside> : null}
+          {wide ? <aside className="search-aside">{aside}</aside> : null}
         </div>
       )}
     </div>

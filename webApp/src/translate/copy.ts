@@ -15,6 +15,7 @@ export function translateCopy(language: LanguageCode) {
     timeline: p(["时间轴摘要", "時間軸摘要", "Timeline", "タイムライン", "타임라인"]),
     about: p(["节目详情", "節目詳情", "Program details", "番組情報", "프로그램 정보"]),
     bio: p(["人物简介", "人物簡介", "Bios", "プロフィール", "인물 소개"]),
+    discover: p(["话题和看点", "話題和看點", "Topics and highlights", "話題と聴きどころ", "화제와 하이라이트"]),
     episode: p(["每一期的介绍", "每一期的介紹", "Episodes", "各回の紹介", "회차 소개"]),
   };
   const problems: Record<TranslateProblem, string> = {

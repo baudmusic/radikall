@@ -23,15 +23,17 @@ export interface SubtitleTopic {
 const TEXT_SIZES: readonly SubtitleTextSize[] = ["small", "medium", "large"];
 export const DISPLAYS: readonly SubtitleDisplay[] = ["ja", "zh", "both"];
 
-export function SubtitlePanel({ source, topic, onExpand }: { source: SubtitleSource; topic: SubtitleTopic | null; onExpand: () => void }) {
+export function SubtitlePanel({ source, topic, onExpand }: { source: SubtitleSource; topic: SubtitleTopic | null; onExpand: (() => void) | null }) {
   const copy = subtitleCopy(source.language);
   return (
     <section className="subtitle-panel" aria-label={copy.panelTitle}>
       <header className="subtitle-head">
         <TopicLine topic={topic} fallback={copy.panelTitle} />
-        <button type="button" className="subtitle-icon" aria-label={copy.expand} title={copy.expand} onClick={onExpand}>
-          <ExpandIcon />
-        </button>
+        {onExpand == null ? null : (
+          <button type="button" className="subtitle-icon" aria-label={copy.expand} title={copy.expand} onClick={onExpand}>
+            <ExpandIcon />
+          </button>
+        )}
         <SubtitleMenu source={source} />
       </header>
       <SubtitleBoard source={source} size="inline" />

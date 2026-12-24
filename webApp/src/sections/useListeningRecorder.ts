@@ -8,14 +8,15 @@ const SAVE_EVERY_MS = 15_000;
 /**
  * 把正在放的东西记进收听记录（「我的」→ 继续收听）。开始出声时记一条；放着的时候每 15 秒更新一次
  * （回听的位置、直播听了多久）；停下、关掉页面时再记一次最后的位置。和 Kotlin 的 ListeningRecorder 同一套规则。
+ * [skip]：连着听一个话题时不记——每档只听一两分钟，十几档会把「继续收听」塞满。留在某一档以后照常记。
  */
-export function useListeningRecorder(playback: PlaybackState, liveProgram: StationProgramSlot | null): void {
+export function useListeningRecorder(playback: PlaybackState, liveProgram: StationProgramSlot | null, skip = false): void {
   const session = useRef<{ key: string; startedAt: number; savedAt: number; entry: HistoryEntry } | null>(null);
 
   const station = playback.currentStation;
   const now = Date.now();
   let entry: HistoryEntry | null = null;
-  if (station != null && playback.isPlaying) {
+  if (station != null && playback.isPlaying && !skip) {
     const replay = playback.replay;
     entry = replay != null
       ? {

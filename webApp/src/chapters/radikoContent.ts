@@ -66,7 +66,7 @@ export async function getJson<T>(url: string, signal?: AbortSignal): Promise<T |
   }
 }
 
-interface RawRecord {
+export interface RawRecord {
   id?: string;
   startAt?: string;
   hasChapter?: boolean;
@@ -78,6 +78,18 @@ interface RawRecord {
   rSeasonId?: string;
   genre?: { program?: { name?: string } };
 }
+
+const recordOf = (program: RawRecord, id: string): ProgramRecord => ({
+  id,
+  hasChapter: program.hasChapter === true,
+  actorIds: program.actorIds ?? [],
+  summary: program.summary ?? "",
+  description: program.description ?? "",
+  performer: program.performer ?? "",
+  url: program.url || null,
+  seasonId: program.rSeasonId || null,
+  music: program.genre?.program?.name === "音楽",
+});
 
 /** 取到过的留着；章节还没生成的只留一会儿，过后再问。 */
 const records = new Map<string, { until: number; request: Promise<ProgramRecord | null>; value?: ProgramRecord | null }>();
@@ -92,17 +104,7 @@ export function fetchRecord(stationId: string, startAt: string): Promise<Program
     const program = body?.program;
     // 按时刻查，给回来的可能是别的一档（节目表临时改过）：开始时间对不上就不用。
     if (program?.id == null || program.startAt == null || Date.parse(program.startAt) !== parseTokyoCompactTimestamp(startAt)) return null;
-    return {
-      id: program.id,
-      hasChapter: program.hasChapter === true,
-      actorIds: program.actorIds ?? [],
-      summary: program.summary ?? "",
-      description: program.description ?? "",
-      performer: program.performer ?? "",
-      url: program.url || null,
-      seasonId: program.rSeasonId || null,
-      music: program.genre?.program?.name === "音楽",
-    };
+    return recordOf(program, program.id);
   });
   const entry: { until: number; request: typeof request; value?: ProgramRecord | null } = { until: Date.now() + PENDING_MS, request };
   records.set(key, entry);
@@ -114,6 +116,14 @@ export function fetchRecord(stationId: string, startAt: string): Promise<Program
     () => records.delete(key),
   );
   return request;
+}
+
+/** 飙升榜一次给了十几档的全部资料：先记下，点开时不用再一档档去问。 */
+export function seedRecord(stationId: string, startAt: string, program: RawRecord): void {
+  const key = `${stationId}@${startAt}`;
+  if (program.id == null || (records.get(key)?.until ?? 0) > Date.now()) return;
+  const value = recordOf(program, program.id);
+  records.set(key, { until: value.hasChapter ? Infinity : Date.now() + PENDING_MS, request: Promise.resolve(value), value });
 }
 
 /** 已经取到的那一次播出；还没取、正在取时是 undefined。 */
@@ -149,7 +159,7 @@ export function fetchSeason(id: string): Promise<Season | null> {
   return request;
 }
 
-interface RawChapter {
+export interface RawChapter {
   id?: string;
   /** 看点接口里叫这个名字。 */
   chapterId?: string;
@@ -165,7 +175,7 @@ interface RawChapter {
   musicImageUrl?: string;
 }
 
-function kindOf(raw: RawChapter): ChapterKind {
+export function kindOf(raw: RawChapter): ChapterKind {
   if (raw.isMusic) return "music";
   switch ((raw.chapterType ?? "").replace("PROGRAM_CHAPTER_TYPE_", "")) {
     case "MUSIC":

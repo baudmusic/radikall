@@ -25,6 +25,7 @@ export function PlayerTopBar({
   onReturnToLive,
   favorite = null,
   share = null,
+  heading = null,
 }: {
   copy: PlayerCopy;
   station: StationSummary | null;
@@ -36,22 +37,26 @@ export function PlayerTopBar({
   favorite?: FavoriteToggle | null;
   /** 分享现在这一刻。 */
   share?: { label: string; onShare: () => void } | null;
+  /** 连着听时换成话题名：这时右边只留分享，台名写在舞台上。 */
+  heading?: ReactNode;
 }) {
   return (
     <header className="player-topbar">
       <button type="button" className="player-topbar-close" aria-label={copy.collapse} onClick={onClose}>
         <ChevronIcon direction="down" />
       </button>
-      <div className="player-topbar-title clip1">
-        <strong>{station?.name ?? ""}</strong>
-        {subtitle ? <span> · {subtitle}</span> : null}
-      </div>
+      {heading ?? (
+        <div className="player-topbar-title clip1">
+          <strong>{station?.name ?? ""}</strong>
+          {subtitle ? <span> · {subtitle}</span> : null}
+        </div>
+      )}
       {share != null ? (
         <button type="button" className="player-star" data-press="round" aria-label={share.label} title={share.label} onClick={share.onShare}>
           <ShareIcon />
         </button>
       ) : null}
-      {favorite != null ? (
+      {heading == null && favorite != null ? (
         <button
           type="button"
           className={`player-star ${favorite.saved ? "on" : ""}`}
@@ -64,7 +69,7 @@ export function PlayerTopBar({
           <StarIcon on={favorite.saved} />
         </button>
       ) : null}
-      {onReturnToLive != null ? (
+      {heading != null ? null : onReturnToLive != null ? (
         <button type="button" className="player-live-pill" onClick={onReturnToLive} data-tour="replay">
           <i aria-hidden="true" />
           {copy.returnToLive}

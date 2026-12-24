@@ -1,0 +1,754 @@
+/*
+ * 发现页、今日话题、连着听、飙升榜（canvas「第三步：今日话题、飙升榜」）。在 styles.css 之后载入，用它的颜色和小节标题、圆按钮、时间轴的行。
+ * 一天的谱用五音谱回听的那组颜色（用户定的，见 subtitles/score/scoreColors.ts），越往上越浅。
+ */
+:root {
+  --day-0: #ef6f76;
+  --day-1: #f7828a;
+  --day-2: #fe9495;
+  --day-3: #ffafa2;
+  --day-4: #ffc9ae;
+}
+
+:root[data-theme="dark"] {
+  --day-1: #fe9495;
+  --day-2: #ffb5a9;
+  --day-3: #ffd6c6;
+  --day-4: #fff4e5;
+}
+
+/* ───── 发现页 ───── */
+.recent-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px -16px 0;
+  padding: 0 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.recent-row::-webkit-scrollbar {
+  display: none;
+}
+
+.recent-row .query-chip {
+  flex: none;
+}
+
+.recent-row .text-button {
+  flex: none;
+  height: 44px;
+  padding: 0 6px;
+}
+
+.search-view.wide .recent-row {
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
+}
+
+.search-view.wide .search-columns.discover {
+  grid-template-columns: minmax(0, 1fr) 420px;
+}
+
+.discover .section-head h2 {
+  white-space: nowrap;
+}
+
+.discover-full > .search-section:first-child {
+  margin-top: 6px;
+}
+
+/* 弹层里的整张列表：右上角的 ✕ 让开。 */
+.detail-scroll .discover-full .section-head {
+  padding-right: 44px;
+}
+
+.see-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.see-all:hover {
+  color: var(--accent);
+}
+
+/* ───── 一天的谱 ───── */
+.day-score {
+  position: relative;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.day-score i {
+  position: absolute;
+  display: block;
+  width: 6px;
+  height: 6px;
+  background: var(--k);
+  transition:
+    background-color 240ms var(--ease),
+    transform 320ms var(--ease-spring);
+}
+
+.day-score i.long {
+  width: 14px;
+}
+
+.day-score i.news {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--k);
+}
+
+.day-score i.on {
+  z-index: 1;
+  background: var(--accent);
+  box-shadow: none;
+  transform: scaleY(1.7);
+}
+
+.day-score-axis {
+  position: relative;
+  height: 18px;
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.day-score-axis span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.day-score-axis span:first-child {
+  transform: none;
+}
+
+.day-score-axis span:last-child {
+  transform: translateX(-100%);
+}
+
+/* ───── 话题列表 ───── */
+.topic-axis {
+  margin-top: 9px;
+}
+
+.topic-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px 12px;
+  align-items: center;
+  padding-top: 13px;
+}
+
+.topic-item .day-score {
+  grid-column: 1 / -1;
+}
+
+.topic-open {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.topic-title {
+  display: block;
+  font-size: 16px;
+  line-height: 23px;
+  font-weight: 600;
+  text-wrap: pretty;
+  transition: color 240ms var(--ease);
+}
+
+.topic-open:hover .topic-title,
+.topic-open[data-pressed] .topic-title {
+  color: var(--accent);
+}
+
+.topic-facts {
+  display: block;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.topic-list + .see-all {
+  margin-top: 4px;
+}
+
+/* 宽的时候谱在右边，十个话题对着同一条时间轴；轴和谱占一样的一格，所以量轴的宽度就够了。 */
+.topic-list.wide .topic-axis {
+  margin-left: calc((100% - 36px - 56px) * 0.38 + 28px);
+  margin-right: 64px;
+}
+
+.topic-list.wide .topic-item {
+  grid-template-columns: calc((100% - 36px - 56px) * 0.38) minmax(0, 1fr) 36px;
+  gap: 0 28px;
+  align-items: end;
+  padding: 13px 0;
+}
+
+.topic-list.wide .topic-item .day-score {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.topic-list.wide .topic-item .topic-play {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+/* ───── 榜 ───── */
+.chart-head::after {
+  transform: translateX(var(--tick, 0px));
+  transition: transform 320ms var(--ease-slide);
+}
+
+.chart-tabs {
+  flex: none;
+  display: flex;
+  gap: 18px;
+}
+
+.chart-head .section-sub {
+  flex: 1;
+  text-align: right;
+}
+
+.chart-tabs button {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.chart-tabs button::before {
+  content: "";
+  position: absolute;
+  inset: -10px -8px;
+}
+
+.chart-tabs button[aria-selected="true"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.chart-tabs button:not([aria-selected="true"]):hover {
+  color: var(--accent);
+}
+
+.chart-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chart-row {
+  border-bottom: 1px solid var(--line);
+}
+
+.chart-line {
+  display: grid;
+  grid-template-columns: 24px 80px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  padding: 12px 0;
+}
+
+.chart-line.plain {
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+}
+
+.chart-n {
+  color: var(--ink-2);
+  font-size: 17px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.chart-n.top {
+  color: var(--accent);
+}
+
+.chart-art {
+  width: 80px;
+  height: 50px;
+  overflow: hidden;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.chart-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.chart-open {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chart-t {
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+  transition: color 240ms var(--ease);
+}
+
+.chart-open:hover .chart-t,
+.chart-open[data-pressed] .chart-t {
+  color: var(--accent);
+}
+
+.chart-m {
+  display: block;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.chart-more {
+  padding: 0 0 8px 34px;
+}
+
+.chart-more .episode-highlights {
+  margin-top: 0;
+}
+
+/* 看点写全，不截断：译文要完整。 */
+.chart-more .episode-highlights .clip1 {
+  white-space: normal;
+}
+
+.chart-more .episode-highlights button {
+  min-height: 34px;
+  padding: 3px 0;
+}
+
+.chart-more .text-link {
+  height: 40px;
+  font-size: 13px;
+}
+
+/* ───── 一个话题 ───── */
+.topic-kicker {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.topic-head-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+/* 桌面上 ✕ 就在这一行旁边，让开它。 */
+.detail-layer.wide .topic-head-row {
+  padding-right: 40px;
+}
+
+.topic-head h2 {
+  flex: 1;
+  margin: 0;
+  color: var(--ink);
+  font-size: 20px;
+  line-height: 29px;
+  font-weight: 700;
+  text-wrap: pretty;
+}
+
+.topic-head p {
+  margin: 7px 0 0;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.topic-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.topic-go {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.topic-go-disc {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+  background: var(--replay);
+  color: var(--on-replay);
+  transition: transform 240ms var(--ease);
+}
+
+.topic-go:hover .topic-go-disc {
+  transform: scale(1.06);
+}
+
+.topic-go:active .topic-go-disc {
+  transform: scale(0.94);
+}
+
+.topic-go strong {
+  display: block;
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+}
+
+.topic-go .tnum {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.topic-strip {
+  margin-top: 18px;
+}
+
+.topic-only-news {
+  margin: 14px 0 0;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.topic-rows {
+  margin: 10px 0 0 -8px;
+}
+
+.topic-row-meta {
+  display: block;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.topic-row .log-play {
+  width: 36px;
+  height: 36px;
+  border-radius: 18px;
+}
+
+.topic-row.active .log-play {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.topic-midnight > .tnum {
+  padding: 8px 0 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.topic-news {
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.topic-news-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.topic-news-head > span:first-child {
+  flex: 1;
+}
+
+.topic-news-note {
+  flex: none;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.topic-news-chev {
+  display: grid;
+  color: var(--ink-2);
+  transition: transform 320ms var(--ease-slide);
+}
+
+.topic-news-head[aria-expanded="true"] .topic-news-chev {
+  transform: rotate(180deg);
+}
+
+.topic-news-rows button {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.topic-news-rows button > .tnum:first-child {
+  color: var(--info);
+  font-weight: 500;
+}
+
+.topic-news-rows button:hover:not(:disabled) {
+  color: var(--accent);
+}
+
+/* ───── 连着听的播放页 ───── */
+.chain-heading {
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  line-height: 44px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chain-heading strong {
+  font-weight: 600;
+}
+
+.chain-heading span {
+  flex: none;
+  color: var(--hero-ink-2);
+}
+
+.chain-segments {
+  display: flex;
+  gap: 2px;
+}
+
+.chain-segments button {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 3px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.chain-segments i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 16px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: var(--trk-avail);
+  transition: transform 240ms var(--ease);
+}
+
+.chain-segments i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--hero-ink);
+  transform: scaleX(var(--done, 0));
+  transform-origin: 0 50%;
+  transition: transform 400ms linear;
+}
+
+@media (hover: hover) {
+  .chain-segments button:hover i {
+    transform: scaleY(1.8);
+  }
+}
+
+.transport.chain {
+  justify-content: space-between;
+  gap: 0;
+  width: 100%;
+  max-width: 380px;
+  margin-inline: auto;
+}
+
+.chain-stay {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 16px;
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 22px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 240ms var(--ease),
+    color 240ms var(--ease),
+    transform 480ms var(--spring-press);
+}
+
+.chain-stay:hover {
+  border-color: var(--info);
+  color: var(--info);
+}
+
+.chain-queue {
+  margin-top: 22px;
+}
+
+.chain-stay:first-child,
+.chain-queue:first-child {
+  margin-top: 0;
+}
+
+.chain-queue > button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 11px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chain-queue > button > .tnum {
+  flex: none;
+  width: 38px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.chain-queue-x {
+  flex: 1;
+  display: grid;
+  min-width: 0;
+}
+
+.chain-queue-x strong {
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+  transition: color 240ms var(--ease);
+}
+
+.chain-queue > button:hover strong,
+.chain-queue > button[data-pressed] strong {
+  color: var(--accent);
+}
+
+.chain-queue-x span {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.player-bar-next {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 44px;
+  margin-right: -6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--bar-ink);
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .day-score i,
+  .chart-head::after,
+  .chain-segments i::after,
+  .topic-news-chev,
+  .topic-go-disc {
+    transition: none;
+  }
+}
