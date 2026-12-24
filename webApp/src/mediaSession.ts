@@ -24,6 +24,7 @@ export interface MediaTimeline {
 export function useMediaSession({
   playback,
   liveProgramTitle,
+  liveProgramImage,
   replayLabel,
   onToggle,
   onStop,
@@ -35,6 +36,8 @@ export function useMediaSession({
   playback: PlaybackState;
   /** 直播时显示的节目名（播放条上的那一个）。 */
   liveProgramTitle: string | null;
+  /** 直播时这一档节目的图；没有时用电台的标志。 */
+  liveProgramImage: string | null;
   replayLabel: string;
   onToggle: () => void;
   onStop: () => void;
@@ -56,7 +59,7 @@ export function useMediaSession({
   const replay = playback.replay;
   const title = replay?.program.title ?? liveProgramTitle ?? station?.name ?? "";
   const artist = station == null ? "" : replay != null ? `${station.name} · ${replayLabel}` : station.name;
-  const artwork = replay?.program.imageUrl ?? playback.currentProgram?.imageUrl ?? station?.logoUrl ?? null;
+  const artwork = replay?.program.imageUrl ?? liveProgramImage ?? station?.logoUrl ?? null;
 
   useEffect(() => {
     if (!supported || typeof MediaMetadata === "undefined") {

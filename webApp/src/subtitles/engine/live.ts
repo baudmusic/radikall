@@ -3,14 +3,13 @@
  * 字幕就能赶在声音前面。
  *
  * radiko 直播的媒体列表最多能要 300 秒（12-22 实测；master 的 l 参数），每 5 秒多一个分片，最新的一段比真实时间晚 16–21 秒。
- * 列表的地址不变，隔几秒重新取一次就行；只有 master 经 Worker。和回听不同，直播的分片不会重新切，下载过的留着用。
+ * 列表的地址不变，隔几秒重新取一次就行（master 怎么要，见 ../../radiko/stream.ts）。和回听不同，直播的分片不会重新切，下载过的留着用。
  */
-import { api } from "../../api/client";
-import { directRouteBlocked, withDirectRoute } from "../../audioRoute";
-import type { LiveSessionResponse } from "../../types";
+import { directRouteBlocked } from "../../audioRoute";
+import { HttpStatusError, fetchPlaylistText, openLive, openMediaList, type LiveSession } from "../../radiko/stream";
 import { LIVE_WINDOW_SEC } from "../liveDelay";
 import type { Diagnostics } from "./diagnostics";
-import { HttpStatusError, collectFrames, fetchPlaylistText, loadSegment, mapLimit, parseMediaPlaylist, type AudioSource, type LoadedSegment, type RangeAudio, type Segment } from "./timefree";
+import { collectFrames, loadSegment, mapLimit, parseMediaPlaylist, type AudioSource, type LoadedSegment, type RangeAudio, type Segment } from "./timefree";
 
 /** 分片约 5 秒一个：看到新的一个以后，过这么久再去看有没有下一个。 */
 const NEXT_SEGMENT_MS = 4_600;
@@ -41,7 +40,7 @@ export class LiveSource implements AudioSource {
     private readonly preferredAreaId: string,
     private readonly diag: Diagnostics,
     /** 播放器正在用的直播会话：沿用它，省掉一次认证。 */
-    private readonly playerSession: () => LiveSessionResponse | null,
+    private readonly playerSession: () => LiveSession | null,
   ) {}
 
   /** 现在最新的音频到哪一刻（毫秒）；该看有没有新分片的时候会去取一次列表。还没有列表时返回 null。 */
@@ -124,18 +123,14 @@ export class LiveSource implements AudioSource {
 
   private async openMediaList(signal: AbortSignal): Promise<string> {
     const session = await this.session();
-    const masterUrl = `${session.streamUrl}?l=${LIVE_WINDOW_SEC}`;
     if (this.direct && directRouteBlocked()) {
       this.direct = false;
       this.retryDirectAt = performance.now() + VIA_WORKER_MS;
     }
-    const master = await fetchPlaylistText(this.direct ? withDirectRoute(masterUrl) : masterUrl, signal);
-    const uri = master.split("\n").map((line) => line.trim()).find((line) => line !== "" && !line.startsWith("#"));
-    if (uri == null) throw new Error("master 播放列表里没有媒体列表");
-    return new URL(uri, location.href).toString();
+    return openMediaList(session, { seconds: LIVE_WINDOW_SEC }, this.direct, signal);
   }
 
-  private async session(): Promise<LiveSessionResponse> {
+  private async session(): Promise<LiveSession> {
     // 打开字幕时播放器也在重新接流，它的会话还在认证：等一等就能沿用，只认证一次。
     const t0 = performance.now();
     for (let waited = 0; waited <= 8_000; waited += 200) {
@@ -148,7 +143,7 @@ export class LiveSource implements AudioSource {
       }
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
-    const session = await api.createLiveSession({ stationId: this.stationId, preferredAreaId: this.preferredAreaId });
+    const session = await openLive({ id: this.stationId, areaIds: [this.preferredAreaId] }, this.preferredAreaId);
     this.diag.event("session", `直播会话 ${Math.round(performance.now() - t0)} ms`);
     return session;
   }

@@ -1,6 +1,6 @@
 import { authenticate, currentEpochMillis } from "./auth";
 import { encryptPlaybackToken, decryptPlaybackToken } from "./crypto";
-import { allowedUpstreamHostSuffixes, bootstrapData, prefectureIds, stationById } from "./data";
+import { allowedUpstreamHostSuffixes, bootstrapData, gpsCoordinates, prefectureIds, stationById } from "./data";
 import { buildAreaNowPlayingResponse } from "../../src/radiko/programXml";
 import {
   buildNowPlayingResponse,
@@ -19,6 +19,7 @@ import type {
   Env,
   LiveSessionRequest,
   LiveSessionResponse,
+  PlaybackPassResponse,
   PlaybackTokenPayload,
   StationSummary,
   TimefreeSessionRequest,
@@ -195,6 +196,18 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
     }
     // 过去的歌不会再变，允许浏览器缓存 5 分钟。
     return jsonResponse(await buildSongsResponse(stationId, from, to), 200, "public, max-age=300");
+  }
+
+  // 通行证：浏览器拿着它自己向 radiko 要 master，换台、拖动都不再经过这里（见 webApp/src/radiko/stream.ts）。
+  // 下面的会话、master、proxy 留给旧版客户端，和浏览器连不上 radiko 时的退路。
+  if (path === "/api/playback/pass" && request.method === "POST") {
+    const { areaId } = (await request.json()) as { areaId?: unknown };
+    if (typeof areaId !== "string" || !Object.hasOwn(gpsCoordinates, areaId)) {
+      throw new HttpError(400, "Unknown areaId");
+    }
+    const authSession = await authenticate(areaId);
+    const response: PlaybackPassResponse = { token: authSession.token, areaId: authSession.areaId, validForMillis: SESSION_TTL_MS };
+    return jsonResponse(response);
   }
 
   if (path === "/api/playback/live-session" && request.method === "POST") {

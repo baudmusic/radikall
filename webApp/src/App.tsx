@@ -97,7 +97,7 @@ import { useTour } from "./tour/useTour";
 import { StationSection } from "./StationSection";
 import { subtitleCopy, subtitleDisclaimer } from "./subtitles/copy";
 import { updateSubtitleSettings, useSubtitleSettings } from "./subtitles/settings";
-import { LIVE_DELAY_SEC, withLiveDelay } from "./subtitles/liveDelay";
+import { LIVE_DELAY_SEC, liveDelayParams } from "./subtitles/liveDelay";
 import { DISPLAYS, LiveSubtitlePrompt } from "./subtitles/SubtitlePanel";
 import { resolveProviders } from "./subtitles/providers";
 import { AutoTranslateRow, SubtitleKeyRow, SubtitleMore, useYamnetCached } from "./subtitles/SubtitleSettings";
@@ -127,23 +127,34 @@ import {
 import {
   attachStream,
   playDirectNative,
-  buildPlaybackCandidates,
   cleanupAudio,
+  isPlainStream,
+  openSource,
   playAudioElement,
   jumpWithinBuffer,
   playbackDateMillis,
   skipToTarget,
   usesNativeHls,
   UnsupportedPlaybackError,
+  type StreamSource,
 } from "./player";
+import {
+  markMasterBlocked,
+  openLive,
+  openTimefree,
+  routesOf,
+  type LiveSession,
+  type StreamParams,
+  type StreamRoute,
+  type StreamSession,
+  type TimefreeSession,
+} from "./radiko/stream";
 import type {
   BootstrapResponse,
   LanguageCode,
   NowPlayingResponse,
   PlaybackState,
   ProgramEntry,
-  LiveSessionResponse,
-  TimefreeSessionResponse,
   ScheduleResponse,
   StationSummary,
   ThemeMode,
@@ -275,7 +286,7 @@ export default function App() {
   const reconnectingRef = useRef(false);
   const playbackAttemptRef = useRef(0);
   // 回听：当前这一档的会话（拖动时只换 seek，不重新认证）、最后播到的位置、ended 事件的处理。
-  const replaySessionRef = useRef<TimefreeSessionResponse | null>(null);
+  const replaySessionRef = useRef<TimefreeSession | null>(null);
   const replayPositionRef = useRef(0);
   const replayRef = useRef<PlaybackState["replay"]>(null);
   const replayEndedRef = useRef<() => void>(() => undefined);
@@ -314,7 +325,7 @@ export default function App() {
   /** 位置连着几次不在这一段里。刚换台时可能读到一次旧的位置，两次才算用户真的去了别处。 */
   const chainAwayRef = useRef(0);
   /** 连着听时建好的会话：下一档的提前备好，退回上一档也不用重新认证。 */
-  const chainSessionsRef = useRef(new Map<string, Promise<TimefreeSessionResponse | null>>());
+  const chainSessionsRef = useRef(new Map<string, Promise<TimefreeSession | null>>());
   /** 听完了稍后听里的一档，接着要播的。 */
   const [upNext, setUpNext] = useState<{ entry: LaterEntry; putBack: () => void } | null>(null);
   /** 正在听的是稍后听里的一段（不是整档）：到这一段结尾就算听完。 */
@@ -530,7 +541,7 @@ export default function App() {
   const liveSubtitlesRef = useRef(false);
   liveSubtitlesRef.current = liveSubtitles && subtitleSettings.enabled && subtitlesReady;
   /** 正在放的直播会话；重新接流的时候是 null，字幕引擎会等新的。 */
-  const liveSessionRef = useRef<LiveSessionResponse | null>(null);
+  const liveSessionRef = useRef<LiveSession | null>(null);
   /** 新的直播流已经出声。接流的那一两秒里 <audio> 还是旧的流，它的位置不能给字幕用。 */
   const liveAttachedRef = useRef(false);
   const getLivePosition = useCallback((): number | null => (liveAttachedRef.current ? getPlaybackPosition() : null), [getPlaybackPosition]);
@@ -986,13 +997,14 @@ export default function App() {
 
   /**
    * 把串流接上并开始播放。被更新的一次请求取代时返回 false，调用方什么都不用做。
-   * 音频先由浏览器直接向 radiko 要，拿不到再经 Worker（audioRoute.ts）。
+   * 音频先由浏览器直接向 radiko 要，拿不到再经 Worker（radiko/stream.ts 里的三条路）。
    * 正在放着别的时，新的流接在备用的 <audio> 上，出声了再交接（见 spareAudioRef）。
    * [targetMillis]：回听要去的那一刻，交接之前先跳准。
    */
   async function attachAndPlay(
     requestId: number,
-    streamUrl: string,
+    session: StreamSession,
+    params: StreamParams,
     fromWindowStart: boolean,
     liveDelaySec?: number,
     targetMillis?: number,
@@ -1007,18 +1019,27 @@ export default function App() {
     restingRef.current = false;
     const audio = relay ? spare : current;
     let attachedPlayer = relay ? null : hlsRef.current;
-    let directFailed = false;
+    /** 走不通、已经放弃的路。 */
+    const failed: StreamRoute[] = [];
     handingOverRef.current = relay;
     if (relay && !current.paused) fadeAway(current);
 
-    for (const candidate of buildPlaybackCandidates(audio, streamUrl)) {
+    const routes: StreamRoute[] = isPlainStream(session) ? ["proxy"] : routesOf(session);
+    for (const route of routes) {
+      if (failed.includes(route)) continue;
+      let source: StreamSource | null = null;
       try {
-        if (candidate.direct) {
+        source = await openSource(audio, session, params, route);
+        if (requestId !== playbackAttemptRef.current) {
+          source.release?.();
+          return false;
+        }
+        if (source.direct) {
           directProbeRef.current = requestId;
         }
-        attachedPlayer = await attachStream(audio, candidate.url, attachedPlayer, () => {
+        attachedPlayer = await attachStream(audio, source, attachedPlayer, () => {
           reconnectRef.current();
-        }, { fromWindowStart, direct: candidate.direct, liveDelaySec });
+        }, { fromWindowStart, liveDelaySec });
 
         if (requestId !== playbackAttemptRef.current) {
           // 等的时候换了台或停了：这个播放器没人管了，自己收掉，不然它会一直在后台下载。
@@ -1026,9 +1047,11 @@ export default function App() {
           return false;
         }
 
-        await (candidate.direct && attachedPlayer == null ? playDirectNative(audio) : playAudioElement(audio));
-        if (directFailed) {
+        await (source.direct && attachedPlayer == null ? playDirectNative(audio) : playAudioElement(audio));
+        if (failed.includes("worker")) {
           markDirectRouteBlocked();
+        } else if (failed.includes("radiko")) {
+          markMasterBlocked();
         }
         break;
       } catch (error) {
@@ -1036,15 +1059,21 @@ export default function App() {
           attachedPlayer?.destroy();
           return false;
         }
-        if (candidate.direct && error instanceof DirectRouteError) {
-          // 换 Worker 再接一次。不清 <audio>：清掉会触发 pause，界面上的「加载中」会闪没。
-          console.warn("音频直连失败，改走 Worker：", error.message);
-          directFailed = true;
+        const unreachable = error instanceof DirectRouteError;
+        const refused = (error as { name?: string }).name === "NotAllowedError" || (error as { name?: string }).name === "AbortError";
+        if (!refused && (route === "radiko" || (route === "worker" && unreachable))) {
+          // 换一条路再接一次。不清 <audio>：清掉会触发 pause，界面上的「加载中」会闪没。
+          console.warn(`音频直连失败（${route}），换一条路：`, (error as Error)?.message ?? error);
+          failed.push(route);
+          // 播放列表要到了、声音却拿不到，或者一直没回应：是连不上 radiko，由 Worker 代要播放列表也没用。
+          // 系统原生 HLS 马上报错的例外：它拿到的是媒体列表，也许只是不认这种接法，下一条路给它完整的 master。
+          if (unreachable && (error.timedOut || !usesNativeHls(audio))) failed.push("worker");
           continue;
         }
         cleanupAudio(audio, attachedPlayer);
         throw error;
       } finally {
+        source?.release?.();
         if (directProbeRef.current === requestId) {
           directProbeRef.current = null;
         }
@@ -1128,32 +1157,29 @@ export default function App() {
     }));
 
     try {
-      const session = await api.createLiveSession({
-        stationId: station.id,
-        preferredAreaId,
-      });
+      const session = await openLive(station, preferredAreaId);
       if (requestId !== playbackAttemptRef.current) {
         return;
       }
       liveSessionRef.current = session;
       const delayed = liveSubtitlesRef.current && !station.liveOnly;
-      const streamUrl = delayed ? withLiveDelay(session.streamUrl, usesNativeHls(audio)) : session.streamUrl;
-      if (!(await attachAndPlay(requestId, streamUrl, false, delayed ? LIVE_DELAY_SEC : undefined))) {
+      if (!(await attachAndPlay(requestId, session, delayed ? liveDelayParams(usesNativeHls(audio)) : {}, false, delayed ? LIVE_DELAY_SEC : undefined))) {
         return;
       }
 
       liveAttachedRef.current = true;
       playbackAreaRef.current = session.resolvedAreaId;
-      setPlayback({
+      setPlayback((previous) => ({
         currentStation: station,
-        currentProgram: session.currentProgram,
+        // 自己向 radiko 要流时没有节目信息（播放页、播放条各有来源）：手上的还在播就留着。
+        currentProgram: session.currentProgram ?? stillOnAir(previous.currentProgram, station.id),
         replay: null,
         isLoading: false,
         isPlaying: true,
         resolvedAreaId: session.resolvedAreaId,
         expiresAtEpochMillis: session.expiresAtEpochMillis,
         error: null,
-      });
+      }));
       // lastAreaId 只记用户选的浏览地区；播放跨区电台不应改掉下次启动时的地区。
       setSettings((previous) =>
         previous == null
@@ -1227,8 +1253,8 @@ export default function App() {
     }
 
     const seek = tokyoCompactTimestamp(new Date(positionMillis));
-    const playFrom = (session: TimefreeSessionResponse) =>
-      attachAndPlay(requestId, `${session.streamUrl}?seek=${seek}`, true, undefined, positionMillis);
+    const playFrom = (session: TimefreeSession) =>
+      attachAndPlay(requestId, session, { seek }, true, undefined, positionMillis);
     const sessionKey = `${program.stationId}@${program.startAt}`;
 
     try {
@@ -1269,13 +1295,7 @@ export default function App() {
       }
 
       if (session == null) {
-        session = await api.createTimefreeSession({
-          stationId: station.id,
-          preferredAreaId: pickPreferredAreaId(station),
-          ft: program.startAt,
-          to: program.endAt,
-          seek,
-        });
+        session = await openTimefree(station, program, pickPreferredAreaId(station), seek);
         if (requestId !== playbackAttemptRef.current) {
           return;
         }
@@ -1549,6 +1569,7 @@ export default function App() {
     enabled: podcast == null,
     playback,
     liveProgramTitle: playback.currentStation != null ? playingSlot?.title ?? activeProgram?.title ?? null : null,
+    liveProgramImage: playback.currentStation != null ? playingSlot?.imageUrl ?? activeProgram?.imageUrl ?? null : null,
     replayLabel: chainTitle ?? playerCopy(language).replay,
     onStep: chain == null ? null : (by) => jumpChain(chain.index + by),
     timeline: chain == null || playback.replay == null ? null : {
@@ -1798,7 +1819,7 @@ export default function App() {
     seekChain(chainTimeline(current, getPlaybackPosition() ?? replayPositionRef.current).position + seconds * 1000);
   }
 
-  function keepSession(key: string, session: Promise<TimefreeSessionResponse | null>): void {
+  function keepSession(key: string, session: Promise<TimefreeSession | null>): void {
     const sessions = chainSessionsRef.current;
     sessions.delete(key);
     sessions.set(key, session);
@@ -1812,13 +1833,7 @@ export default function App() {
     if (talk == null || station == null) return;
     const key = `${talk.stationId}@${talk.startAt}`;
     if (chainSessionsRef.current.has(key)) return;
-    keepSession(key, api.createTimefreeSession({
-      stationId: station.id,
-      preferredAreaId: pickPreferredAreaId(station),
-      ft: talk.startAt,
-      to: talk.endAt,
-      seek: tokyoCompactTimestamp(new Date(talk.parts[0].start)),
-    }).catch(() => null));
+    keepSession(key, openTimefree(station, talkProgram(talk), pickPreferredAreaId(station), tokyoCompactTimestamp(new Date(talk.parts[0].start))).catch(() => null));
   }
 
   const talksOf = (topic: Topic) => playableTalks(topic, clockNow.getTime(), (id) => stationsById.has(id));
@@ -4096,6 +4111,11 @@ function findStation(
     return null;
   }
   return bootstrap.stations.find((station) => station.id === stationId) ?? null;
+}
+
+/** 还没播完的那一档；已经播完的、别的台的不要。 */
+function stillOnAir(program: ProgramEntry | null, stationId: string): ProgramEntry | null {
+  return program != null && program.stationId === stationId && program.endAt > tokyoCompactTimestamp(new Date()) ? program : null;
 }
 
 function getErrorMessage(error: unknown): string {

@@ -14,7 +14,8 @@
 import { songsBetween } from "../../nowPlaying/songsBetween";
 import { parseTokyoCompactTimestamp } from "../../broadcastDay";
 import { fetchTranscript, type TranscriptChunk } from "../../chapters/radikoContent";
-import type { LiveSessionResponse, ProgramEntry, TimefreeSessionResponse } from "../../types";
+import type { LiveSession, TimefreeSession } from "../../radiko/stream";
+import type { ProgramEntry } from "../../types";
 import { LIVE_DELAY_SEC } from "../liveDelay";
 import { muxAdts, muxM4a, type AacFrame } from "./aac";
 import { decodeMono16k, findPauses, planPauseChunks, type DecodeResult } from "./audio";
@@ -79,7 +80,7 @@ const LIVE_SONGS_MS = 3 * 60_000;
 /** 直播时引擎要向播放页要的东西。 */
 export interface LiveOptions {
   /** 播放器正在用的直播会话（沿用，省一次认证）。 */
-  getSession: () => LiveSessionResponse | null;
+  getSession: () => LiveSession | null;
   /** 某一刻在播的节目；还不知道时为 null。 */
   getProgram: (atMs: number) => ProgramEntry | null;
   /** 让播放器往回退这么多毫秒。 */
@@ -109,7 +110,7 @@ export interface EngineOptions {
   /** 播放器正在播的那一刻（毫秒，PROGRAM-DATE-TIME）。 */
   getPosition: () => number | null;
   /** 播放器的回听会话（同一档时沿用，省一次认证）。 */
-  getPlayerSession?: () => TimefreeSessionResponse | null;
+  getPlayerSession?: () => TimefreeSession | null;
 }
 
 export interface Cue {

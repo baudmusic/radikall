@@ -1,14 +1,19 @@
 import Hls, { ErrorTypes } from "hls.js";
-import { DirectRouteError, directRouteBlocked, withDirectRoute } from "./audioRoute";
+import { DirectRouteError } from "./audioRoute";
+import { fetchMaster, mediaListOf, workerMaster, type StreamParams, type StreamRoute, type StreamSession } from "./radiko/stream";
 
 /** 直连时等第一个分片（hls.js）/ 等出声（系统原生 HLS，含缓冲）最多这么久，过了就换 Worker。 */
 const DIRECT_FIRST_SEGMENT_MS = 6_000;
 const DIRECT_NATIVE_START_MS = 8_000;
 
-export interface PlaybackCandidate {
+/** 接到 <audio> 上的东西。 */
+export interface StreamSource {
   url: string;
+  hls: boolean;
   /** 媒体列表和分片由浏览器直接向 radiko 要，不经 Worker。 */
   direct: boolean;
+  /** 接好以后收拾（临时地址）。 */
+  release?: () => void;
 }
 
 export class UnsupportedPlaybackError extends Error {
@@ -37,24 +42,20 @@ export function usesNativeHls(audio: HTMLAudioElement): boolean {
   return prefersNativeHls(audio) || !Hls.isSupported();
 }
 
-/** 按顺序试的地址：先直连，拿不到音频再经 Worker（最近试过直连不通就只走 Worker）。 */
-export function buildPlaybackCandidates(
-  audio: HTMLAudioElement,
-  primaryUrl: string,
-): PlaybackCandidate[] {
-  const trimmedPrimary = primaryUrl.trim();
-  if (trimmedPrimary.length === 0) {
-    return [];
-  }
+/** 不经过 radiko 的流（特别版的那条 MP3）：没有通行证也没有播放列表，原样放。 */
+export function isPlainStream(session: StreamSession): boolean {
+  return session.passAreaId == null && !isLikelyHlsStream(session.streamUrl);
+}
 
-  if (isLikelyHlsStream(trimmedPrimary) && !supportsNativeHls(audio) && !Hls.isSupported()) {
-    throw new UnsupportedPlaybackError();
-  }
-
-  const viaWorker: PlaybackCandidate = { url: trimmedPrimary, direct: false };
-  return isLikelyHlsStream(trimmedPrimary) && !directRouteBlocked()
-    ? [{ url: withDirectRoute(trimmedPrimary), direct: true }, viaWorker]
-    : [viaWorker];
+/** 这条路上，要给播放器什么地址。radiko 那条路上 master 已经在手里了：hls.js 给它一个临时地址，系统原生 HLS 直接给媒体列表。 */
+export async function openSource(audio: HTMLAudioElement, session: StreamSession, params: StreamParams, route: StreamRoute): Promise<StreamSource> {
+  if (isPlainStream(session)) return { url: session.streamUrl, hls: false, direct: false };
+  if (!supportsNativeHls(audio) && !Hls.isSupported()) throw new UnsupportedPlaybackError();
+  if (route !== "radiko") return { url: await workerMaster(session, params, route), hls: true, direct: route === "worker" };
+  const master = await fetchMaster(session, params, route);
+  if (usesNativeHls(audio)) return { url: mediaListOf(master), hls: true, direct: true };
+  const url = URL.createObjectURL(new Blob([master], { type: "application/vnd.apple.mpegurl" }));
+  return { url, hls: true, direct: true, release: () => URL.revokeObjectURL(url) };
 }
 
 /**
@@ -62,22 +63,22 @@ export function buildPlaybackCandidates(
  *
  * 回听的播放列表也是一个随真实时间往前滑的短窗口（l=15，约 3 段），播放器会当成直播；
  * fromWindowStart 为 true 时从窗口开头（也就是请求的 seek 时刻）开始放，而不是默认的离直播点几段。
- * direct 为 true 时（见 audioRoute.ts）等第一个分片真的下载到才算接上：media 列表或分片拿不到、或者一直没动静，
+ * source.direct 为 true 时（见 audioRoute.ts）等第一个分片真的下载到才算接上：media 列表或分片拿不到、或者一直没动静，
  * 就抛 DirectRouteError，调用方换 Worker 再接一次。系统原生 HLS 这里看不到下载情况，由 playDirectNative 判断。
  * liveDelaySec：开直播字幕时落后最新的分片这么多秒播（见 subtitles/liveDelay.ts）。hls.js 卡顿后重新对齐也按它；
- * 系统原生 HLS 总从窗口开头播，靠窗口的长短控制（withLiveDelay）。
+ * 系统原生 HLS 总从窗口开头播，靠窗口的长短控制（liveDelayParams）。
  */
 export async function attachStream(
   audio: HTMLAudioElement,
-  streamUrl: string,
+  source: StreamSource,
   currentHls: Hls | null,
   onFatalError: () => void,
-  options: { fromWindowStart?: boolean; direct?: boolean; liveDelaySec?: number } = {},
+  options: { fromWindowStart?: boolean; liveDelaySec?: number } = {},
 ): Promise<Hls | null> {
   currentHls?.destroy();
 
-  if (!isLikelyHlsStream(streamUrl)) {
-    audio.src = streamUrl;
+  if (!source.hls) {
+    audio.src = source.url;
     audio.load();
     return null;
   }
@@ -93,15 +94,15 @@ export async function attachStream(
       let settled = false;
       let manifestParsed = false;
       let firstSegmentTimer: number | undefined;
-      const failDirect = (reason: string) => {
+      const failDirect = (reason: string, timedOut = false) => {
         settled = true;
         window.clearTimeout(firstSegmentTimer);
         hls.destroy();
-        reject(new DirectRouteError(reason));
+        reject(new DirectRouteError(reason, timedOut));
       };
       hls.on(Hls.Events.ERROR, (_, data) => {
         // 直连的第一次网络错误就换路，不等 hls.js 自己重试（连不上的网络要三次 10 秒超时才算 fatal）。
-        if (options.direct && manifestParsed && !settled && data.type === ErrorTypes.NETWORK_ERROR) {
+        if (source.direct && manifestParsed && !settled && data.type === ErrorTypes.NETWORK_ERROR) {
           failDirect(describeHlsError(data));
           return;
         }
@@ -118,13 +119,13 @@ export async function attachStream(
       });
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
         manifestParsed = true;
-        if (!options.direct) {
+        if (!source.direct) {
           settled = true;
           resolve(hls);
           return;
         }
         firstSegmentTimer = window.setTimeout(() => {
-          if (!settled) failDirect("等不到第一个分片");
+          if (!settled) failDirect("等不到第一个分片", true);
         }, DIRECT_FIRST_SEGMENT_MS);
       });
       hls.on(Hls.Events.FRAG_LOADED, () => {
@@ -133,14 +134,14 @@ export async function attachStream(
         window.clearTimeout(firstSegmentTimer);
         resolve(hls);
       });
-      hls.loadSource(streamUrl);
+      hls.loadSource(source.url);
       hls.attachMedia(audio);
     });
   }
 
   // 系统原生 HLS（Apple 设备优先走这里；其他浏览器只在不支持 hls.js 时才会到这）。
   // 播放出错时 <audio> 会触发 error 事件，App 那边监听着并自动重连。
-  audio.src = streamUrl;
+  audio.src = source.url;
   audio.load();
   return null;
 }
@@ -210,7 +211,7 @@ export async function playDirectNative(audio: HTMLAudioElement): Promise<void> {
     await Promise.race([
       audio.play(),
       new Promise<never>((_, reject) => {
-        timer = window.setTimeout(() => reject(new DirectRouteError("等不到声音")), DIRECT_NATIVE_START_MS);
+        timer = window.setTimeout(() => reject(new DirectRouteError("等不到声音", true)), DIRECT_NATIVE_START_MS);
       }),
     ]);
   } catch (error) {

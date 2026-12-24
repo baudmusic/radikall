@@ -130,6 +130,14 @@ export interface SongsResponse {
   songs: OnAirSong[];
 }
 
+/** POST /api/playback/pass：radiko 的通行证，管一个地区的所有电台，直播和回听都行。 */
+export interface PlaybackPassResponse {
+  token: string;
+  /** radiko 认定的地区，要和通行证一起交给它。 */
+  areaId: string;
+  validForMillis: number;
+}
+
 export interface LiveSessionRequest {
   stationId: string;
   preferredAreaId: string;

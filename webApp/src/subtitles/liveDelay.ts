@@ -6,6 +6,8 @@
  * 播放器和字幕引擎都用这几个数，引擎是另一个 chunk，所以单独放一个小文件。
  */
 
+import type { StreamParams } from "../radiko/stream";
+
 /** 开直播字幕时，播放器落后最新的分片多少秒。 */
 export const LIVE_DELAY_SEC = 30;
 
@@ -18,7 +20,7 @@ export const LIVE_WINDOW_SEC = 90;
  */
 const LIVE_NATIVE_WINDOW_SEC = LIVE_DELAY_SEC + 5;
 
-/** 播放器用的 master 地址。hls.js 按 master 里的 EXT-X-START 从结尾往回 LIVE_DELAY_SEC 秒播（start 参数，由 Worker 写进去）。 */
-export function withLiveDelay(streamUrl: string, nativeHls: boolean): string {
-  return nativeHls ? `${streamUrl}?l=${LIVE_NATIVE_WINDOW_SEC}` : `${streamUrl}?l=${LIVE_WINDOW_SEC}&start=${LIVE_DELAY_SEC}`;
+/** 播放器要 master 时用的参数。hls.js 按 master 里的 EXT-X-START 从结尾往回 LIVE_DELAY_SEC 秒播（startBack）。 */
+export function liveDelayParams(nativeHls: boolean): StreamParams {
+  return nativeHls ? { seconds: LIVE_NATIVE_WINDOW_SEC } : { seconds: LIVE_WINDOW_SEC, startBack: LIVE_DELAY_SEC };
 }

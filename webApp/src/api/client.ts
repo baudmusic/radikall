@@ -3,6 +3,7 @@ import type {
   BootstrapResponse,
   LiveSessionRequest,
   LiveSessionResponse,
+  PlaybackPassResponse,
   NowPlayingResponse,
   ProgramEntry,
   ScheduleResponse,
@@ -83,6 +84,13 @@ export const api = {
   },
   getPopular(areaId: string): Promise<unknown> {
     return request(`/api/popular/${encodeURIComponent(areaId)}`);
+  },
+  /** 播放用的通行证。平时由 radiko/stream.ts 管着，存下来反复用。 */
+  getPass(areaId: string): Promise<PlaybackPassResponse> {
+    return request("/api/playback/pass", {
+      method: "POST",
+      body: JSON.stringify({ areaId }),
+    });
   },
   createLiveSession(payload: LiveSessionRequest): Promise<LiveSessionResponse> {
     return request("/api/playback/live-session", {

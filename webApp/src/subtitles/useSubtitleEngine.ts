@@ -4,7 +4,8 @@
  * 直播按电台建，节目换档时引擎自己换术语表，字幕不断。
  */
 import { useEffect, useRef, useState } from "react";
-import type { ProgramEntry, TimefreeSessionResponse } from "../types";
+import type { TimefreeSession } from "../radiko/stream";
+import type { ProgramEntry } from "../types";
 import type { LiveOptions, SubtitleEngine } from "./engine/subtitleEngine";
 import type { SubtitleFeed } from "./feed";
 import type { Provider } from "./providers";
@@ -24,7 +25,7 @@ export interface SubtitleEngineParams {
   /** 「只看日文」时为 false：不翻译。 */
   wantsChinese: boolean;
   getPosition: () => number | null;
-  getPlayerSession: () => TimefreeSessionResponse | null;
+  getPlayerSession: () => TimefreeSession | null;
 }
 
 /** 界面只要这些；播客的字幕用另一个引擎。 */

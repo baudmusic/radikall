@@ -1,13 +1,13 @@
 /**
- * 拉回听分片。先沿用播放器的回听会话，没有再自己建；只有 master 经 Worker，媒体列表和分片直接向 radiko 要
- * （和播放器一样，见 ../../audioRoute.ts；直连不通就在十分钟内改走 Worker 代理）：
- * master.m3u8?seek=…&l=… → 媒体播放列表（每段约 5 s，带 EXT-X-PROGRAM-DATE-TIME）→ 分片（ID3 + ADTS）。
+ * 拉回听分片。先沿用播放器的回听会话，没有再自己建；播放列表和分片直接向 radiko 要
+ * （和播放器一样，见 ../../radiko/stream.ts；直连不通就在十分钟内改走 Worker 代理）：
+ * master（seek=…&l=…）→ 媒体播放列表（每段约 5 s，带 EXT-X-PROGRAM-DATE-TIME）→ 分片（ID3 + ADTS）。
  * radiko 会按 seek 重新切分片，所以每个窗口单独请求，不跨请求拼分片。
  */
-import { api } from "../../api/client";
-import { directRouteBlocked, withDirectRoute } from "../../audioRoute";
+import { directRouteBlocked } from "../../audioRoute";
 import { parseTokyoCompactTimestamp, tokyoCompactTimestamp } from "../../broadcastDay";
-import type { ProgramEntry, TimefreeSessionResponse } from "../../types";
+import { HttpStatusError, fetchPlaylistText, openMediaList, openTimefree, type TimefreeSession } from "../../radiko/stream";
+import type { ProgramEntry } from "../../types";
 import { frameMillis, parseAdts, type AacConfig, type AacFrame } from "./aac";
 import type { Diagnostics } from "./diagnostics";
 
@@ -43,10 +43,10 @@ const DIRECT_PLAYLIST_MS = 6_000;
 const VIA_WORKER_MS = 10 * 60_000;
 
 export class TimefreeSource implements AudioSource {
-  private session: TimefreeSessionResponse | null = null;
+  private session: TimefreeSession | null = null;
   /** 直连失败过：到这个时间（performance.now()）之前都走 Worker。 */
   private viaWorkerUntil = 0;
-  private sessionPromise: Promise<TimefreeSessionResponse> | null = null;
+  private sessionPromise: Promise<TimefreeSession> | null = null;
   readonly programStart: number;
   readonly programEnd: number;
 
@@ -55,13 +55,13 @@ export class TimefreeSource implements AudioSource {
     private readonly preferredAreaId: string,
     private readonly diag: Diagnostics,
     /** 播放器正在用的回听会话：同一档节目时先沿用它（省掉一次认证，样张里约 1–4 s），失效了再自己建。 */
-    private readonly playerSession: () => TimefreeSessionResponse | null = () => null,
+    private readonly playerSession: () => TimefreeSession | null = () => null,
   ) {
     this.programStart = parseTokyoCompactTimestamp(program.startAt) ?? 0;
     this.programEnd = parseTokyoCompactTimestamp(program.endAt) ?? 0;
   }
 
-  private async ensureSession(seekMs: number, renew = false): Promise<TimefreeSessionResponse> {
+  private async ensureSession(seekMs: number, renew = false): Promise<TimefreeSession> {
     if (!renew && this.session != null && Date.now() < this.session.expiresAtEpochMillis - 120_000) {
       return this.session;
     }
@@ -83,13 +83,8 @@ export class TimefreeSource implements AudioSource {
     this.sessionPromise ??= (async () => {
       const t0 = performance.now();
       try {
-        const session = await api.createTimefreeSession({
-          stationId: this.program.stationId,
-          preferredAreaId: this.preferredAreaId,
-          ft: this.program.startAt,
-          to: this.program.endAt,
-          seek: tokyoCompactTimestamp(new Date(seekMs)),
-        });
+        const station = { id: this.program.stationId, areaIds: [this.preferredAreaId] };
+        const session = await openTimefree(station, this.program, this.preferredAreaId, tokyoCompactTimestamp(new Date(seekMs)));
         this.diag.event("session", `回听会话 ${Math.round(performance.now() - t0)} ms`);
         this.session = session;
         return session;
@@ -112,11 +107,7 @@ export class TimefreeSource implements AudioSource {
       const t0 = performance.now();
       try {
         const direct = !directRouteBlocked() && performance.now() >= this.viaWorkerUntil;
-        const masterUrl = `${session.streamUrl}?seek=${tokyoCompactTimestamp(new Date(seekMs))}&l=${seconds}`;
-        const master = await fetchPlaylistText(direct ? withDirectRoute(masterUrl) : masterUrl, signal);
-        const mediaUri = master.split("\n").map((line) => line.trim()).find((line) => line !== "" && !line.startsWith("#"));
-        if (mediaUri == null) throw new Error("master 播放列表里没有媒体列表");
-        const mediaUrl = new URL(mediaUri, location.href).toString();
+        const mediaUrl = await openMediaList(session, { seek: tokyoCompactTimestamp(new Date(seekMs)), seconds }, direct, signal);
         let media: string;
         try {
           media = await fetchPlaylistText(mediaUrl, signal, direct ? DIRECT_PLAYLIST_MS : undefined);
@@ -163,26 +154,6 @@ export class TimefreeSource implements AudioSource {
 
 // ───────────── 回听和直播（live.ts）共用 ─────────────
 
-/** 取一份播放列表。timeoutMs：超时当失败（直连不通时好换路）。 */
-export async function fetchPlaylistText(url: string, signal: AbortSignal, timeoutMs?: number): Promise<string> {
-  // AbortSignal.any 要 Safari 17.4，自己接两个来源。
-  const abort = new AbortController();
-  const onAbort = () => abort.abort();
-  if (signal.aborted) onAbort();
-  signal.addEventListener("abort", onAbort);
-  const timer = timeoutMs == null ? undefined : setTimeout(onAbort, timeoutMs);
-  try {
-    const response = await fetch(url, { signal: abort.signal, cache: "no-store" });
-    if (!response.ok) {
-      throw new HttpStatusError(response.status, `${response.status} ${url.split("?")[0]}`);
-    }
-    return await response.text();
-  } finally {
-    clearTimeout(timer);
-    signal.removeEventListener("abort", onAbort);
-  }
-}
-
 /** 媒体播放列表里的分片。没写 PROGRAM-DATE-TIME 的接着上一个算，第一个就没写时用 fallbackStartMs。 */
 export function parseMediaPlaylist(media: string, mediaUrl: string, fallbackStartMs: number): { segments: Segment[]; ended: boolean } {
   const segments: Segment[] = [];
@@ -227,12 +198,6 @@ export function collectFrames(loaded: readonly LoadedSegment[], startMs: number,
   }
   if (frames.length === 0) return null;
   return { config, frames, endMs: frames[frames.length - 1].t + step };
-}
-
-export class HttpStatusError extends Error {
-  constructor(readonly status: number, message: string) {
-    super(message);
-  }
 }
 
 export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
