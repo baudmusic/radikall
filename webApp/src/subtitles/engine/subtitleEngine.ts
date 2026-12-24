@@ -22,12 +22,14 @@ import { AudioWork } from "./audioWork";
 import { Diagnostics } from "./diagnostics";
 import { LiveSource } from "./live";
 import type { Onset } from "./onsets";
+import { isTransient, problemKind, type ProblemKind } from "./problem";
 import { ApiError, streamChat, transcribe } from "./siliconflow";
 import { HALLUCINATIONS, cleanFillers, cutNormalized, nonJapanese, norm, seamMatchLen, splitSentences, squashRepeats } from "./text";
 import { TimefreeSource, mapLimit, type AudioSource } from "./timefree";
 import { Glossary, MAX_NEW_TERMS, absorbGlossaryNotes, buildPrompt, parseTranslations } from "./translator";
 import { directRouteBlocked } from "../../audioRoute";
 import { setSubtitleTurn } from "../../translate/turn";
+import type { SubtitleFeed } from "../feed";
 import { providerLabel, type Provider } from "../providers";
 import { recordAsr, recordChat } from "../usage";
 import { GIVE_UP_MS, SPLIT_AFTER_MS, listen, type Heard } from "./listen";
@@ -158,19 +160,7 @@ export interface EngineStatus {
 }
 
 /** 没填 key 又没有官方逐字稿 / key 无效 / 余额不足 / 限流 / 服务拒绝（模型名填错之类，重试也没用）/ 网络 / 其他。 */
-export type ProblemKind = "nokey" | "key" | "balance" | "limit" | "rejected" | "network" | "other";
-
-function problemKind(error: unknown): ProblemKind {
-  if (!(error instanceof ApiError)) return "other";
-  if (error.kind === "network") return "network";
-  if (error.status === 401 || error.status === 403) return "key";
-  if (error.status === 402) return "balance";
-  if (error.status === 429) return "limit";
-  return error.status >= 400 && error.status < 500 ? "rejected" : "other";
-}
-
-/** 过一会再试可能就好了的。 */
-const isTransient = (kind: ProblemKind) => kind === "network" || kind === "limit" || kind === "other";
+export type { ProblemKind } from "./problem";
 
 /** 连着这么多段被转写服务拒绝（4xx），就当是设置不对，停下来提示。 */
 const MAX_REJECTED = 3;
@@ -208,7 +198,7 @@ export interface CueLookup {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export class SubtitleEngine {
+export class SubtitleEngine implements SubtitleFeed {
   readonly diag = new Diagnostics();
   status: EngineStatus = { phase: "starting" };
   cues: Cue[] = [];

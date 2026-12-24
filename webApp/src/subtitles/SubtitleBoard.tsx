@@ -5,17 +5,18 @@ import { SongArt } from "../nowPlaying/RecentSongStrip";
 import { HeartButton } from "../songs/HeartButton";
 import type { LanguageCode, OnAirSong } from "../types";
 import { subtitleCopy, type SubtitleCopy } from "./copy";
-import type { Cue, EngineStatus, MusicSpan, ProblemKind, SubtitleEngine } from "./engine/subtitleEngine";
+import type { Cue, EngineStatus, MusicSpan, ProblemKind } from "./engine/subtitleEngine";
+import type { SubtitleFeed } from "./feed";
 import { LyricFlow } from "./LyricFlow";
 import { MusicScore } from "./score/MusicScore";
 import { useSubtitleSettings, type SubtitleDisplay } from "./settings";
 import { useScreenWake } from "./useScreenWake";
-import type { SubtitleEngineState } from "./useSubtitleEngine";
+import type { SubtitleFeedState } from "./useSubtitleEngine";
 
 /** 播放页上的字幕要用的东西，几种大小（播放页里、手机整页、桌面大字幕）都一样。 */
 export interface SubtitleSource {
   language: LanguageCode;
-  state: SubtitleEngineState;
+  state: SubtitleFeedState;
   getPosition: () => number | null;
   /** 正在播放：这时字幕在屏幕上就保持常亮，动画也走。 */
   isPlaying: boolean;
@@ -32,6 +33,8 @@ export interface SubtitleSource {
   onSeek: ((atMillis: number) => void) | null;
   onClose: () => void;
   onOpenSettings: () => void;
+  /** 桌面大字幕每句左边的时间；不写时是几点几分。 */
+  clockOf?: (atMillis: number) => string;
 }
 
 /** inline：播放页里的一小块；page：手机整页；wide：桌面右栏；column：窗口矮时桌面中间那一栏。 */
@@ -46,13 +49,13 @@ const STALE_MS = 15_000;
 const LEAVE_MS = 700;
 
 /** 引擎有变化时重新渲染。 */
-export function useEngineVersion(engine: SubtitleEngine | null): number {
+export function useEngineVersion(engine: SubtitleFeed | null): number {
   const subscribe = useMemo(() => (engine == null ? noopSubscribe : engine.subscribe.bind(engine)), [engine]);
   return useSyncExternalStore(subscribe, () => engine?.version ?? 0);
 }
 
 /** 大字显示什么：只看日文时是日文；否则有译文用译文，没有翻译服务、或者翻译出了问题时用日文顶上，不留空白。 */
-function mainTextOf(engine: SubtitleEngine | null, display: SubtitleDisplay): (cue: Cue, current: boolean) => { text: string; japanese: boolean } {
+function mainTextOf(engine: SubtitleFeed | null, display: SubtitleDisplay): (cue: Cue, current: boolean) => { text: string; japanese: boolean } {
   if (display === "ja") return (cue) => ({ text: cue.ja, japanese: true });
   const down = engine != null && (!engine.translating || engine.translateProblem != null);
   return (cue, current) => {
@@ -64,7 +67,7 @@ function mainTextOf(engine: SubtitleEngine | null, display: SubtitleDisplay): (c
 const clock = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 
 /** 播到 position 这一刻该显示什么。 */
-function sceneAt(engine: SubtitleEngine | null, position: number | null, songFor: SubtitleSource["songFor"]) {
+function sceneAt(engine: SubtitleFeed | null, position: number | null, songFor: SubtitleSource["songFor"]) {
   const cues = engine?.cues ?? [];
   let index = -1;
   if (position != null) {
@@ -138,7 +141,7 @@ export function SubtitleBoard({ source, size }: { source: SubtitleSource; size: 
             showJapanese={settings.display === "both"}
             scrollable={size !== "inline"}
             offset={size === "inline" ? 0.16 : size === "wide" ? 0.34 : 0.28}
-            clockOf={size === "wide" ? (cue) => clock.format(cue.start) : undefined}
+            clockOf={size === "wide" ? (cue) => source.clockOf?.(cue.start) ?? clock.format(cue.start) : undefined}
             onSeek={onSeek == null ? null : (cue) => onSeek(cue.start)}
           />
         ) : null}
@@ -201,7 +204,7 @@ function waitText(copy: SubtitleCopy, status: EngineStatus | null): string {
 }
 
 /** 要告诉用户的问题；正常时为 null（正常时什么状态都不写）。retrying：会自己再试。 */
-function subtitleProblem(copy: SubtitleCopy, state: SubtitleEngineState, engine: SubtitleEngine | null, display: SubtitleDisplay): { text: string; retrying: boolean } | null {
+function subtitleProblem(copy: SubtitleCopy, state: SubtitleFeedState, engine: SubtitleFeed | null, display: SubtitleDisplay): { text: string; retrying: boolean } | null {
   if (state.loadError != null) return { text: state.loadError, retrying: false };
   if (engine == null) return null;
   const { status, translateProblem } = engine;

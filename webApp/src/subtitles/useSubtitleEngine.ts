@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ProgramEntry, TimefreeSessionResponse } from "../types";
 import type { LiveOptions, SubtitleEngine } from "./engine/subtitleEngine";
+import type { SubtitleFeed } from "./feed";
 import type { Provider } from "./providers";
 
 export interface SubtitleEngineParams {
@@ -26,11 +27,16 @@ export interface SubtitleEngineParams {
   getPlayerSession: () => TimefreeSessionResponse | null;
 }
 
-export interface SubtitleEngineState {
-  engine: SubtitleEngine | null;
+/** 界面只要这些；播客的字幕用另一个引擎。 */
+export interface SubtitleFeedState {
+  engine: SubtitleFeed | null;
   /** 正在下载字幕模块（引擎 chunk）。 */
   loading: boolean;
   loadError: string | null;
+}
+
+export interface SubtitleEngineState extends SubtitleFeedState {
+  engine: SubtitleEngine | null;
 }
 
 export function useSubtitleEngine(params: SubtitleEngineParams): SubtitleEngineState {

@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import type { SubtitleEngine } from "../engine/subtitleEngine";
+import type { SubtitleFeed } from "../feed";
 import { rowColors, type RowColor, type ScoreMode } from "./scoreColors";
 import { CELL, GAP, ScoreLayout } from "./scoreLayout";
 
@@ -20,7 +20,7 @@ export function MusicScore({
   rows,
   className = "",
 }: {
-  engine: SubtitleEngine;
+  engine: SubtitleFeed;
   getPosition: () => number | null;
   isPlaying: boolean;
   mode: ScoreMode;
