@@ -71,6 +71,9 @@ private const val TRIM_STEP = 20
 /** 自己往上翻看以后，这么久没动就回到现在这一句。 */
 private const val RESUME_MS = 8_000L
 
+/** 跳到别的地方以后，界面最多这么久认出现在是哪一句（见 SubtitleBoard 的 TICK_MS）。 */
+private const val SEEK_SETTLE_MS = 260L
+
 /** 大字显示什么：译文，或者（没有翻译时）日文。 */
 @Immutable
 internal data class LyricText(val text: String, val japanese: Boolean)
@@ -108,6 +111,9 @@ private class LyricScroller {
     /** 换一次对准的句子加一，滑动从头开始。 */
     var glides by mutableIntStateOf(0)
 
+    /** 上一次排版时正在自己翻看。 */
+    private var away = false
+
     /** 自己翻的时候最多翻到哪里。 */
     var range = 0f..0f
 
@@ -124,7 +130,8 @@ private class LyricScroller {
             val before = baseOf(anchor, height, offset, next)
             anchor = current
             val distance = if (before == null) Float.POSITIVE_INFINITY else before + shift - target
-            shift = if (abs(distance) > height * 1.5f) 0f else distance
+            // 自己翻远了再回来：从一屏半以外滑回来；拖到别处去的直接就位。
+            shift = if (abs(distance) <= height * 1.5f) distance else if (away) distance.coerceIn(-height * 1.5f, height * 1.5f) else 0f
             glides++
         } else if (anchor != null && anchor !in next) {
             // 自己翻了很久，对准的那一句已经裁掉了：换成还在的一句，画面不动。
@@ -132,6 +139,7 @@ private class LyricScroller {
             if (kept != null) shift += (tops.getValue(kept) - tops.getValue(anchor!!)).toFloat()
             anchor = kept ?: current
         }
+        away = !following
         tops = next
         val base = baseOf(anchor, height, offset, next) ?: target
         // 最上面一句不低于现在这一句的位置，最下面一句不高过它。
@@ -167,6 +175,7 @@ internal fun LyricFlow(
     val scroller = remember { LyricScroller() }
     var following by remember { mutableStateOf(true) }
     var touches by remember { mutableIntStateOf(0) }
+    var returning by remember { mutableIntStateOf(0) }
     val from = max(0, max(0, currentIndex - AROUND) / TRIM_STEP * TRIM_STEP)
     val shown = cues.subList(from.coerceAtMost(cues.size), min(cues.size, max(0, currentIndex) + AROUND))
     val currentId = cues.getOrNull(currentIndex)?.id
@@ -183,6 +192,12 @@ internal fun LyricFlow(
     LaunchedEffect(touches) {
         if (following) return@LaunchedEffect
         delay(RESUME_MS)
+        following = true
+    }
+    // 点了一句从那里听：等「现在这一句」换过去了再跟，不先往原来那句滑一下。
+    LaunchedEffect(returning) {
+        if (returning == 0) return@LaunchedEffect
+        delay(SEEK_SETTLE_MS)
         following = true
     }
     val scrollState = remember(scroller) {
@@ -216,7 +231,7 @@ internal fun LyricFlow(
                             time = if (metrics.times) clockOf(cue.start) else null,
                             onClick = onSeek?.takeIf { scrollable }?.let { seek ->
                                 {
-                                    following = true
+                                    returning++
                                     seek(cue)
                                 }
                             },
@@ -235,8 +250,10 @@ internal fun LyricFlow(
                 tops[id] = total
                 total += line.height
             }
+            // 点了「回到现在」要马上重新对准现在这一句：翻看的时候它已经往后走了几句。
+            val follow = following
             // 滑动的每一帧只重新摆位置，不重新量：这里读 shift 不算数。
-            val base = Snapshot.withoutReadObservation { scroller.settle(currentId, following, tops, total, height, metrics.offset) }
+            val base = Snapshot.withoutReadObservation { scroller.settle(currentId, follow, tops, total, height, metrics.offset) }
             layout(width, height) {
                 val start = (base + scroller.shift).roundToInt()
                 lines.forEach { (id, line) ->

@@ -19,10 +19,10 @@ import androidx.compose.ui.unit.dp
 import com.radiko.subtitles.RowColor
 import com.radiko.subtitles.SCORE_CELL
 import com.radiko.subtitles.SCORE_GAP
+import com.radiko.subtitles.ScoreClock
 import com.radiko.subtitles.ScoreLayout
 import com.radiko.subtitles.engine.Onset
 import com.radiko.ui.theme.radikoPalette
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.min
@@ -34,6 +34,9 @@ private const val SPEED = 88f
 
 /** 「现在」在画面的什么位置：左边是响过的（实色），右边是就要来的（细框）。 */
 private const val NOW_AT = 0.56f
+
+/** 刚分析出来的音这么久淡入。 */
+private const val BORN_MS = 400.0
 
 /**
  * 放歌时的动画：歌里真的响的每个音是一块，从右边走来时是细框，响的那一刻变成实色，然后走出画面。
@@ -55,13 +58,17 @@ internal fun MusicScore(
     val playing by rememberUpdatedState(isPlaying)
     val latestPosition by rememberUpdatedState(position)
     val latestOnsets by rememberUpdatedState(onsets)
-    /** 自己走的表：播放器大约一秒报一次位置，这里匀速走、慢慢对过去。 */
-    val clock = remember { mutableDoubleStateOf(Double.NaN) }
+    val clock = remember { ScoreClock() }
+    /** 画面的时间：每走一帧变一次，画布跟着重画。 */
+    val frame = remember { mutableDoubleStateOf(Double.NaN) }
     val holder = remember(rows) { arrayOfNulls<ScoreLayout>(1) }
     LaunchedEffect(Unit) {
         if (currentCoroutineContext()[MotionDurationScale]?.scaleFactor == 0f) {
             while (true) {
-                latestPosition()?.let { clock.doubleValue = it.toDouble() }
+                latestPosition()?.let {
+                    clock.step(it.toDouble(), 5_000.0, playing = false)
+                    frame.doubleValue = it.toDouble()
+                }
                 delay(5_000)
             }
         }
@@ -71,41 +78,40 @@ internal fun MusicScore(
                 val elapsed = if (previous == 0L) 0.0 else min(200.0, (time - previous) / 1e6)
                 previous = time
                 val at = latestPosition()?.toDouble() ?: return@withFrameNanos
-                val shown = clock.doubleValue
-                clock.doubleValue = if (shown.isNaN() || abs(at - shown) > 400) at else {
-                    val next = if (playing) shown + elapsed else shown
-                    next + (at - next) * 0.08
-                }
+                clock.step(at, elapsed, playing)
+                frame.doubleValue = time / 1e6
             }
         }
     }
     Canvas(modifier) {
-        val now = clock.doubleValue
-        if (now.isNaN() || size.height <= 0f) return@Canvas
+        val time = frame.doubleValue
+        val now = clock.shown
+        if (time.isNaN() || now.isNaN() || size.height <= 0f) return@Canvas
         val block = size.height / (rows + (rows - 1) * SCORE_GAP)
         val perMs = SPEED.dp.toPx() / 1000f
         val cellMs = (block * SCORE_CELL / perMs).toDouble()
         val layout = holder[0]?.takeIf { it.cellMs == cellMs } ?: ScoreLayout(rows, cellMs).also { holder[0] = it }
-        clipRect { drawScore(layout, latestOnsets(), colors, now, block, perMs) }
+        clipRect { drawScore(layout, latestOnsets(), colors, now, time, (1 - clock.veil).toFloat(), block, perMs) }
     }
 }
 
-private fun DrawScope.drawScore(layout: ScoreLayout, onsets: List<Onset>, colors: List<RowColor>, now: Double, block: Float, perMs: Float) {
+private fun DrawScope.drawScore(layout: ScoreLayout, onsets: List<Onset>, colors: List<RowColor>, now: Double, time: Double, shown: Float, block: Float, perMs: Float) {
     val cell = block * SCORE_CELL
     val gap = block * SCORE_GAP
     val nowX = size.width * NOW_AT
     val line = 1.dp.toPx()
     val outline = Stroke(line)
-    layout.visit(onsets, now - nowX / perMs - 500, now + (size.width - nowX) / perMs) { row, item ->
+    layout.visit(onsets, now - nowX / perMs - 500, now + (size.width - nowX) / perMs, time) { row, item ->
         val x = nowX + ((item.column * layout.cellMs - now) * perMs).toFloat()
         val w = if (item.square) block else cell - gap
         if (x + w < 0 || x > size.width) return@visit
         val y = (layout.rows - 1 - row) * (block + gap)
         val since = ((now - item.at) / 1000).toFloat()
         val color = colors[row]
+        val alpha = shown * ((time - item.born) / BORN_MS).coerceIn(0.0, 1.0).toFloat()
         if (since < 0) {
             val near = 1 - ((x - nowX) / (size.width - nowX)).coerceIn(0f, 1f)
-            drawRect(color.outline(0.75f * near * near + 0.08f), Offset(x + line / 2, y + line / 2), Size(w - line, block - line), style = outline)
+            drawRect(color.outline(0.75f * near * near + 0.08f), Offset(x + line / 2, y + line / 2), Size(w - line, block - line), alpha = alpha, style = outline)
             return@visit
         }
         val pop = if (since < 0.8f) 1 + 0.14f * exp(-since * 9) * cos(since * 14) else 1f
@@ -113,6 +119,7 @@ private fun DrawScope.drawScore(layout: ScoreLayout, onsets: List<Onset>, colors
             color = color.fill(item.strength, if (since < 0.8f) exp(-since * 9) else 0f),
             topLeft = Offset(x - w * (pop - 1) / 2, y - block * (pop - 1) / 2),
             size = Size(w * pop, block * pop),
+            alpha = alpha,
         )
     }
 }

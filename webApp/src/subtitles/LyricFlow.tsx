@@ -8,6 +8,8 @@ const AROUND = 30;
 const TRIM_STEP = 20;
 /** 自己往上翻看以后，这么久没动就回到现在这一句。 */
 const RESUME_MS = 8_000;
+/** 跳到别的地方以后，界面最多这么久认出现在是哪一句。 */
+const SEEK_SETTLE_MS = 260;
 
 /** 和 --ease-slide 一样。 */
 const MOVE_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
@@ -138,8 +140,10 @@ export function LyricFlow({
                 data-cue={cue.id}
                 data-current={current || undefined}
                 onClick={() => {
-                  setFollowing(true);
                   onSeek(cue);
+                  // 等「现在这一句」换过去了再跟，不先往原来那句滑一下。
+                  window.clearTimeout(resumeRef.current);
+                  resumeRef.current = window.setTimeout(() => setFollowing(true), SEEK_SETTLE_MS);
                 }}
               >
                 {body}

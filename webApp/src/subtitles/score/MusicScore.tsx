@@ -1,12 +1,15 @@
 import { useEffect, useRef } from "react";
 import type { SubtitleFeed } from "../feed";
 import { rowColors, type RowColor, type ScoreMode } from "./scoreColors";
+import { ScoreClock } from "./scoreClock";
 import { CELL, GAP, ScoreLayout } from "./scoreLayout";
 
 /** 画面往左走的速度（px / 秒）。 */
 const SPEED = 88;
 /** 「现在」在画面的什么位置：左边是响过的（实色），右边是就要来的（细框）。 */
 const NOW_AT = 0.56;
+/** 刚分析出来的音这么久淡入。 */
+const BORN_MS = 400;
 
 /**
  * 放歌时的动画：歌里真的响的每个音是一块，从右边走来时是细框，响的那一刻变成实色，然后走出画面。
@@ -42,8 +45,7 @@ export function MusicScore({
     let layout: ScoreLayout | null = null;
     let colors: RowColor[] = [];
     let colorsDark: boolean | null = null;
-    /** 自己走的表：播放器报的位置有的浏览器一跳一跳的，这里匀速走、慢慢对过去。 */
-    let clock: number | null = null;
+    const clock = new ScoreClock();
     let previous = 0;
     let frame = 0;
 
@@ -62,7 +64,7 @@ export function MusicScore({
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resize);
     observer?.observe(canvas);
 
-    const paint = (now: number) => {
+    const paint = (now: number, time: number, shown: number) => {
       if (width === 0 || height === 0) return;
       const size = height / (rows + (rows - 1) * GAP);
       const cell = size * CELL;
@@ -77,13 +79,14 @@ export function MusicScore({
       const perMs = SPEED / 1000;
       const { cellMs } = layout;
       context.clearRect(0, 0, width, height);
-      layout.visit(engine.onsets, engine.onsetVersion, now - nowX / perMs - 500, now + (width - nowX) / perMs, (row, block) => {
+      layout.visit(engine.onsets, engine.onsetVersion, now - nowX / perMs - 500, now + (width - nowX) / perMs, time, (row, block) => {
         const x = nowX + (block.column * cellMs - now) * perMs;
         const w = block.square ? size : cell - gap;
         if (x + w < 0 || x > width) return;
         const y = (rows - 1 - row) * (size + gap);
         const since = (now - block.at) / 1000;
         const color = colors[row];
+        context.globalAlpha = shown * Math.min(1, Math.max(0, (time - block.born) / BORN_MS));
         if (since < 0) {
           const near = 1 - Math.min(1, Math.max(0, x - nowX) / (width - nowX));
           context.lineWidth = 1;
@@ -95,21 +98,14 @@ export function MusicScore({
         context.fillStyle = color.fill(block.strength, since < 0.8 ? Math.exp(-since * 9) : 0);
         context.fillRect(x - (w * (pop - 1)) / 2, y - (size * (pop - 1)) / 2, w * pop, size * pop);
       });
+      context.globalAlpha = 1;
     };
 
     const step = (time: number) => {
       const elapsed = previous === 0 ? 0 : Math.min(200, time - previous);
       previous = time;
       const position = getPosition();
-      if (position != null) {
-        if (clock == null || Math.abs(position - clock) > 400) {
-          clock = position;
-        } else {
-          if (playingRef.current) clock += elapsed;
-          clock += (position - clock) * 0.08;
-        }
-        paint(clock);
-      }
+      if (position != null) paint(clock.step(position, elapsed, playingRef.current), time, 1 - clock.veil);
       frame = window.requestAnimationFrame(step);
     };
 
@@ -118,7 +114,7 @@ export function MusicScore({
     const drawStill = () => {
       const position = getPosition();
       const span = position == null ? null : engine.musicAt(position, 2_000);
-      if (span != null) paint(Math.min(span.end, span.start + 5_000));
+      if (span != null) paint(Math.min(span.end, span.start + 5_000), Infinity, 1);
     };
     const begin = () => {
       window.cancelAnimationFrame(frame);

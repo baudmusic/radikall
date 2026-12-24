@@ -6,6 +6,7 @@ import com.radiko.station.Station
 import java.time.OffsetDateTime
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,6 +31,7 @@ import uk.co.caprica.vlcj.player.base.MediaPlayerEventAdapter
  * 位置：VLC 不认 `EXT-X-PROGRAM-DATE-TIME`，所以用「会话起点 + VLC 已播时长」来算。
  * 起点优先取代理看到的第一份 medialist 里第一个分片的 PROGRAM-DATE-TIME（radiko 的窗口从包含 seek 的那个
  * 5 秒分片开头开始，追正在播的节目时还会早得更多），取不到再用请求里的 seek 时刻。
+ * 回听时第一个分片由代理剪掉 seek 之前的那一截（[trimPackedAac]），从哪里拖就从哪里响。
  * 窗口用 l=15（3 个分片），VLC 从窗口开头开始放，开头不会被跳过（已用真实流实测）。窗口更长时 VLC 会自己挑靠后的位置
  * （12-23 实测：30 秒的窗口只落后 18–20 秒），所以直播要晚一点播时（直播字幕），只给它看最旧的 3 个分片：
  * 它的表现和平时一样，只是整个晚了一截。
@@ -64,6 +66,7 @@ class DesktopRadikoPlayer(
         httpClient = httpClient,
         getHeaders = { activeHeaders },
         onPlaylist = ::onPlaylist,
+        onTrimmed = { url, skipped -> session?.trim?.takeIf { it.url == url }?.let { trim -> session?.anchor = trim.startsAt + skipped } },
     )
 
     init {
@@ -92,6 +95,7 @@ class DesktopRadikoPlayer(
 
         fun land(at: Duration?) {
             landing = at?.inWholeMilliseconds
+            clock.reset()
             landingSince = Clock.System.now()
         }
 
@@ -100,6 +104,8 @@ class DesktopRadikoPlayer(
             return timeMs > 0 && (timeMs - target in 1..LANDING_RANGE_MS || now - landingSince > LANDING_TIMEOUT_MS.milliseconds)
         }
         @Volatile var position: Duration = startAt
+        val clock = VlcClock()
+        var publishedAt: Instant = Instant.DISTANT_PAST
         @Volatile var lastTimeMs = -1L
         @Volatile var lastProgressAt: Instant = Clock.System.now()
     }
@@ -170,6 +176,7 @@ class DesktopRadikoPlayer(
                 startPodcast(it)
             } else {
                 it.lastProgressAt = Clock.System.now()
+                it.clock.reset()
                 it.player.controls().setPause(false)
             }
         }
@@ -187,6 +194,8 @@ class DesktopRadikoPlayer(
 
         override fun seekTo(position: Duration) = withPodcast {
             it.position = position
+            // 拖动前报的位置可能还没送到界面：换成「还没好」，免得进度先闪回原来的地方。
+            podcastSound.value = podcastSound.value.copy(ready = false, playing = false, position = position)
             if (it.finished || it.lastTimeMs < 0) {
                 it.seekTo = position
                 if (it.wanted && !it.finished) startPodcast(it)
@@ -211,7 +220,7 @@ class DesktopRadikoPlayer(
         }
 
         private fun withPodcast(run: (PodcastSession) -> Unit) {
-            podcastSession?.let(run)
+            podcastSession?.let { synchronized(it) { run(it) } }
         }
     }
 
@@ -229,32 +238,41 @@ class DesktopRadikoPlayer(
             delay(PODCAST_INTERVAL_MS)
             val session = podcastSession ?: continue
             if (session.released) continue
-            val now = Clock.System.now()
-            val timeMs = runCatching { session.player.status().time() }.getOrDefault(-1L)
-            if (session.playing && !session.finished && timeMs >= 0 && session.landed(timeMs, now)) {
-                session.landing = null
-                if (!session.speedSet) {
-                    session.speedSet = true
-                    runCatching { session.player.controls().setRate(session.speed) }
+            // 和拖动、暂停错开：不能拿着拖动前读到的时间，在拖动后报出去。
+            synchronized(session) {
+                val now = Clock.System.now()
+                val timeMs = runCatching { session.player.status().time() }.getOrDefault(-1L)
+                if (session.playing && !session.finished && timeMs >= 0 && session.landed(timeMs, now)) {
+                    session.landing = null
+                    if (!session.speedSet) {
+                        session.speedSet = true
+                        runCatching { session.player.controls().setRate(session.speed) }
+                    }
+                    if (timeMs != session.lastTimeMs) {
+                        session.lastTimeMs = timeMs
+                        session.lastProgressAt = now
+                    }
+                    session.clock.read(timeMs, session.speed)?.let { session.position = it.milliseconds }
                 }
-                if (timeMs != session.lastTimeMs) {
-                    session.lastTimeMs = timeMs
+                if (session.wanted && !session.finished && now - session.lastProgressAt > STALL_TIMEOUT_MS.milliseconds) {
                     session.lastProgressAt = now
-                    session.position = timeMs.milliseconds
+                    podcastEvents.tryEmit(PodcastEvent.Failed)
                 }
-            }
-            if (session.wanted && !session.finished && now - session.lastProgressAt > STALL_TIMEOUT_MS.milliseconds) {
-                session.lastProgressAt = now
-                podcastEvents.tryEmit(PodcastEvent.Failed)
-            }
-            val length = runCatching { session.player.status().length() }.getOrDefault(-1L)
-            if (session === podcastSession) {
-                podcastSound.value = PodcastSound(
-                    ready = session.lastTimeMs >= 0 && !session.finished && session.landing == null,
-                    position = session.position,
-                    duration = length.takeIf { it > 0 }?.milliseconds,
-                    playing = session.playing && session.lastTimeMs >= 0 && session.landing == null,
-                )
+                val length = runCatching { session.player.status().length() }.getOrDefault(-1L)
+                if (session === podcastSession) {
+                    val sound = PodcastSound(
+                        ready = session.lastTimeMs >= 0 && !session.finished && session.landing == null,
+                        position = session.position,
+                        duration = length.takeIf { it > 0 }?.milliseconds,
+                        playing = session.playing && session.lastTimeMs >= 0 && session.landing == null,
+                    )
+                    // 位置每半秒报一次就够，状态变了马上报。
+                    val known = podcastSound.value
+                    if (!sound.playing || !known.playing || sound.ready != known.ready || now - session.publishedAt >= PODCAST_PUBLISH_MS.milliseconds) {
+                        session.publishedAt = now
+                        podcastSound.value = sound
+                    }
+                }
             }
         }
     }
@@ -271,8 +289,15 @@ class DesktopRadikoPlayer(
         /** VLC 已播时长为 0 时对应的真实播出时刻。 */
         @Volatile var anchor: Instant? = null
 
+        /** 回听的第一个分片要剪掉开头的那一截。 */
+        @Volatile var trim: SegmentTrim? = null
+
         /** 收到过 VLC 的 playing 事件，已播时长才有意义。 */
         @Volatile var hasPlayed = false
+
+        /** 声音响起来以后才算在播：VLC 一接上流就报 playing，这时还在缓冲，离出声还有一两秒。 */
+        val clock = VlcClock()
+        var publishedAt: Instant? = null
 
         /** 是我们自己停的（换会话、[stop]），之后 VLC 再发什么事件都不算数。 */
         @Volatile var released = false
@@ -306,7 +331,7 @@ class DesktopRadikoPlayer(
             override fun playing(mediaPlayer: MediaPlayer) {
                 if (newSession.released) return
                 newSession.hasPlayed = true
-                playbackState.value = true
+                if (newSession.clock.started) playbackState.value = true
             }
 
             override fun paused(mediaPlayer: MediaPlayer) {
@@ -380,12 +405,27 @@ class DesktopRadikoPlayer(
             return text
         }
         if (url !in current.mediaPlaylistUrls) return text
-        if (current.anchor == null) current.anchor = firstProgramDateTime(text)
-        return if (current.request.timefree == null) oldestSegments(text, WINDOW_SEGMENTS) else text
+        val playback = current.request.timefree
+        if (current.anchor == null) {
+            val start = firstProgramDateTime(text)
+            current.trim = playback?.let { trimFor(url, text, start, it.seekAt) }
+            current.anchor = if (current.trim != null) playback?.seekAt else start
+            // 窗口从远处开始、又剪不到的：出声之前就让界面挪到实际要放的地方，不等响了再跳。
+            if (playback != null && start != null && (playback.seekAt - start).absoluteValue > FAR_START && current.trim == null) dateTime.value = start
+        }
+        return if (playback == null) oldestSegments(text, WINDOW_SEGMENTS) else current.trim?.let { text.replace(it.line, proxy.trimmedUrl(it.url, it.skip)) } ?: text
+    }
+
+    /** [seekAt] 落在第一个分片中间时，前面那一截要剪掉。 */
+    private fun trimFor(url: String, playlist: String, start: Instant?, seekAt: Instant): SegmentTrim? {
+        val skip = seekAt - (start ?: return null)
+        val line = playlist.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: return null
+        val length = playlist.lineSequence().firstOrNull { it.startsWith(EXTINF_TAG) }?.removePrefix(EXTINF_TAG)?.substringBefore(',')?.toDoubleOrNull()?.seconds ?: return null
+        return if (skip >= MIN_TRIM && skip < length) SegmentTrim(line, java.net.URI(url).resolve(line).toString(), start, skip) else null
     }
 
     /**
-     * 每半秒算一次位置；顺便当看门狗：VLC 遇到会话失效、断网有时不报错，只是卡住不动，
+     * 算现在放到哪里（见 [VlcClock]），每秒报一次；顺便当看门狗：VLC 遇到会话失效、断网有时不报错，只是卡住不动，
      * 已播时长 [STALL_TIMEOUT_MS] 没往前走就当失败上报，由 ViewModel 重建会话。
      */
     private suspend fun trackPosition() {
@@ -403,19 +443,33 @@ class DesktopRadikoPlayer(
                 report(current, ended = false)
                 continue
             }
-            if (!current.hasPlayed || timeMs < 0) continue
-            val base = current.anchor ?: current.request.timefree?.seekAt ?: continue
+            if (!current.hasPlayed) continue
+            // VLC 第一次报时间常常已经响了快一秒；它往外送声音的计数从 0 变成有数，才是开始出声的那一刻。
+            if (!current.clock.started && timeMs <= 0 && soundsSent(current.player) > 0) current.clock.start()
+            val at = current.clock.read(timeMs) ?: continue
+            val published = current.publishedAt
+            if (published != null && now - published < PUBLISH_INTERVAL_MS.milliseconds) continue
+            val base = current.anchor ?: current.request.timefree?.seekAt
             synchronized(lock) {
                 if (session === current) {
-                    dateTime.value = base + timeMs.milliseconds
+                    current.publishedAt = now
+                    if (base != null) dateTime.value = base + at.milliseconds
+                    // 先有位置，再说在播：界面不会先往前走、再退回来。
+                    if (published == null) playbackState.value = true
                 }
             }
         }
     }
 
+    private fun soundsSent(player: MediaPlayer): Int = runCatching { player.media().info()?.statistics()?.audioBuffersPlayed() }.getOrNull() ?: 0
+
     private companion object {
-        const val POLL_INTERVAL_MS = 500L
-        const val PODCAST_INTERVAL_MS = 250L
+        const val POLL_INTERVAL_MS = 100L
+        const val PUBLISH_INTERVAL_MS = 1_000L
+        val MIN_TRIM = 80.milliseconds
+        val FAR_START = 1.seconds
+        const val PODCAST_INTERVAL_MS = 125L
+        const val PODCAST_PUBLISH_MS = 500L
         const val LANDING_RANGE_MS = 10_000L
         const val LANDING_TIMEOUT_MS = 4_000L
 
@@ -446,4 +500,8 @@ internal fun oldestSegments(playlist: String, count: Int): String {
     return if (segments.size <= count) playlist else lines.take(segments[count - 1] + 1).joinToString("\n", postfix = "\n")
 }
 
+/** 回听的第一个分片：列表里的那一行、完整地址、从哪一刻开始、要剪掉多长。 */
+private class SegmentTrim(val line: String, val url: String, val startsAt: Instant, val skip: Duration)
+
+private const val EXTINF_TAG = "#EXTINF:"
 private const val PROGRAM_DATE_TIME_TAG = "#EXT-X-PROGRAM-DATE-TIME:"

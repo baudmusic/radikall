@@ -181,6 +181,8 @@ export function PodcastPage({ language, episode, subtitles, subtitlesOn, subtitl
       )
     : null;
 
+  const about = <About language={language} episode={episode} title={name.text} translate={translate} program={credits?.program ?? null} />;
+
   return (
     <div className="player-page pod-page" data-mode="podcast">
       {subtitlePage}
@@ -199,6 +201,8 @@ export function PodcastPage({ language, episode, subtitles, subtitlesOn, subtitl
         </button>
       </header>
       <div className="player-layout">
+        {/* 桌面上「关于这一集」在舞台下面，和广播一样；手机上排在最后。 */}
+        <Left on={desktop} below={about}>
         <section className="player-hero pod-hero">
           <HeroSwap id={episode.id}>
             <div className="pod-stage">
@@ -231,6 +235,7 @@ export function PodcastPage({ language, episode, subtitles, subtitlesOn, subtitl
           </div>
           <Reveal show={error != null}><p className="pod-error" role="alert">{error === "gone" ? copy.goneError : copy.networkError}</p></Reveal>
         </section>
+        </Left>
 
         <div className={`player-main pod-main ${source == null && upNext == null ? "single" : ""}`.trim()}>
           {upNext != null ? upNext : source == null ? null : threeColumns ? (
@@ -242,12 +247,17 @@ export function PodcastPage({ language, episode, subtitles, subtitlesOn, subtitl
             <Timeline language={language} chapters={chapters ?? []} parts={parts} translate={translate} at={at} episodeId={episode.id} full={threeColumns} />
           </Reveal>
           {next != null && upNext == null ? <UpNext language={language} episode={next} translate={translate} /> : null}
-          <About language={language} episode={episode} title={name.text} translate={translate} program={credits?.program ?? null} />
+          {desktop ? null : about}
           </div>
         </div>
       </div>
     </div>
   );
+}
+
+/** 桌面的左栏：舞台和它下面的东西一起滚。手机上没有这一层。 */
+function Left({ on, below, children }: { on: boolean; below: ReactNode; children: ReactNode }) {
+  return on ? <div className="pod-left">{children}{below}</div> : <>{children}</>;
 }
 
 /** 这一集的时间轴：和回听的一样，只是没有歌；时间写的是第几分钟。 */

@@ -759,6 +759,23 @@
 }
 
 @media (min-width: 980px) {
+  .pod-left {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .pod-left > * {
+    flex: none;
+  }
+
+  .pod-left > .pod-about {
+    margin-top: 22px;
+    padding-bottom: 24px;
+  }
+
   .player-layout > .pod-main {
     overflow-y: auto;
     overscroll-behavior: contain;

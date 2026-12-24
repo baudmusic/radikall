@@ -273,12 +273,14 @@ internal fun PodcastPage(episode: Episode, drag: SheetDragState, onDismiss: () -
             if (kind == PodcastSlot.UpNext) upNextCard(modifier) else last?.let { SubtitlePanel(it, topic, playback.playing, playback.loading, onExpand, modifier, wide) }
         }
     }
-    val side: @Composable (Modifier, Boolean) -> Unit = { modifier, full ->
+    val about: @Composable () -> Unit = { AboutEpisode(episode, name.text, translate, credits?.program) }
+    // [full]：有地方，时间轴整集都列。桌面上「关于这一集」在左边舞台下面，和广播一样。
+    val side: @Composable (Modifier, Boolean, Boolean) -> Unit = { modifier, full, withAbout ->
         Column(modifier.fillMaxWidth()) {
             SlideSwap(people.takeIf { it.isNotEmpty() }) { Box(Modifier.padding(top = 14.dp).peopleFrame(top = false), contentAlignment = Alignment.CenterStart) { PeopleRow(it) } }
             SlideSwap(Unit.takeIf { chapters.isNotEmpty() }) { Timeline(chapters, parts, translate, at, episode.id, full, player) }
             if (next != null && upNext == null) EpisodeUpNext(next, names, memory.autoNext, memory.heard[next.id]?.fraction ?: 0f, player)
-            AboutEpisode(episode, name.text, translate, credits?.program)
+            if (withAbout) about()
         }
     }
 
@@ -315,6 +317,7 @@ internal fun PodcastPage(episode: Episode, drag: SheetDragState, onDismiss: () -
                     ) {
                         Column(Modifier.width(if (three) 400.dp else 380.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                             stage(Modifier.background(colors.background, cardShape).border(1.dp, colors.border, cardShape).padding(20.dp))
+                            about()
                         }
                         if (three && slot != null) {
                             Box(Modifier.weight(1.2f).fillMaxHeight()) {
@@ -323,11 +326,11 @@ internal fun PodcastPage(episode: Episode, drag: SheetDragState, onDismiss: () -
                                     SubtitleWide(it, playback.playing, playback.loading, compact = false, head = { Text(subtitleStrings().panelTitle, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink) }, foot = {}, modifier = Modifier.fillMaxSize())
                                 }
                             }
-                            side(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 32.dp), true)
+                            side(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 32.dp), true, false)
                         } else {
                             Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).widthIn(max = 760.dp).padding(bottom = 32.dp)) {
                                 if (!three) panel(Modifier, true, null)
-                                side(Modifier, three)
+                                side(Modifier, three, false)
                             }
                         }
                     }
@@ -351,7 +354,7 @@ internal fun PodcastPage(episode: Episode, drag: SheetDragState, onDismiss: () -
                             stage(Modifier.padding(horizontal = 20.dp))
                         }
                         Box(Modifier.holdBelow(scrollState)) { panel(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp), false) { subtitlePageOpen = true } }
-                        side(Modifier.graphicsLayer {}.padding(horizontal = 20.dp), false)
+                        side(Modifier.graphicsLayer {}.padding(horizontal = 20.dp), false, true)
                     }
                 }
             }

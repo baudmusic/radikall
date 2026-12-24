@@ -26,6 +26,8 @@ internal class ScoreBlock(
     /** 真正响的时刻：方块在这时点亮，位置最多差半格。 */
     val at: Double,
     val strength: Float,
+    /** 哪一刻才有的（画面的时间，毫秒）：正看着的地方刚分析出来的音淡入，不突然冒出一片。 */
+    val born: Double = Double.NEGATIVE_INFINITY,
 )
 
 /** 按这么多格一块地排。每一块只看自己那段时间里的音，所以画面怎么滚，已经排好的都不会变。 */
@@ -36,19 +38,19 @@ internal class ScoreLayout(val rows: Int, val cellMs: Double) {
 
     private val pages = mutableMapOf<Long, Page>()
 
-    /** [from, to] 这段时间里要画的方块，第 0 行是最低的音。 */
-    fun visit(onsets: List<Onset>, from: Double, to: Double, draw: (row: Int, block: ScoreBlock) -> Unit) {
+    /** [from, to] 这段时间里要画的方块，第 0 行是最低的音。[time] 是画面的时间，用来记哪些是刚出来的。 */
+    fun visit(onsets: List<Onset>, from: Double, to: Double, time: Double = Double.NEGATIVE_INFINITY, draw: (row: Int, block: ScoreBlock) -> Unit) {
         val first = floor(from / cellMs / PAGE).toLong()
         val last = floor(to / cellMs / PAGE).toLong()
         for (index in first..last) {
-            val page = pages[index]?.takeIf { it.onsets === onsets } ?: Page(onsets, layOut(onsets, index)).also { pages[index] = it }
+            val page = pages[index]?.takeIf { it.onsets === onsets } ?: Page(onsets, layOut(onsets, index, pages[index]?.rows, time)).also { pages[index] = it }
             page.rows.forEachIndexed { row, blocks -> blocks.forEach { draw(row, it) } }
         }
         // 听几个小时也只留附近的几块。
         if (pages.size > last - first + 9) pages.keys.removeAll { it < first - 4 || it > last + 4 }
     }
 
-    private fun layOut(onsets: List<Onset>, page: Long): List<List<ScoreBlock>> {
+    private fun layOut(onsets: List<Onset>, page: Long, before: List<List<ScoreBlock>>?, time: Double): List<List<ScoreBlock>> {
         val start = page * PAGE
         val perRow = ONSET_BANDS / rows.toDouble()
         // 同一格里有几个音时留最用力的那个。
@@ -63,7 +65,8 @@ internal class ScoreLayout(val rows: Int, val cellMs: Double) {
             val taken = row[column]
             if (taken == null || taken.strength < onset.strength) row[column] = onset
         }
-        return cells.map { row ->
+        return cells.mapIndexed { number, row ->
+            val known = before?.get(number)?.associateBy { it.column }
             val columns = row.keys.sorted()
             val blocks = mutableListOf<ScoreBlock>()
             var end = Long.MIN_VALUE
@@ -74,7 +77,7 @@ internal class ScoreLayout(val rows: Int, val cellMs: Double) {
                 val room = (columns.getOrNull(index + 1) ?: (start + PAGE)) - column
                 val square = start + PAGE - column >= 3 &&
                     ((room >= 3 && (onset.strength > 0.5f || onset.long)) || (room == 2L && onset.strength > 0.78f))
-                blocks += ScoreBlock(column, square, onset.at, onset.strength)
+                blocks += ScoreBlock(column, square, onset.at, onset.strength, if (known == null) Double.NEGATIVE_INFINITY else known[column]?.born ?: time)
                 end = column + if (square) 3 else 1
             }
             blocks

@@ -16,6 +16,8 @@ export interface ScoreBlock {
   /** 真正响的时刻：方块在这时点亮，位置最多差半格。 */
   at: number;
   strength: number;
+  /** 哪一刻才有的（画面的时间，毫秒）：正看着的地方刚分析出来的音淡入，不突然冒出一片。 */
+  born: number;
 }
 
 /** 按这么多格一块地排。每一块只看自己那段时间里的音，所以画面怎么滚，已经排好的都不会变。 */
@@ -29,14 +31,14 @@ export class ScoreLayout {
     readonly cellMs: number,
   ) {}
 
-  /** [from, to] 这段时间里要画的方块，每行一个数组，第 0 行是最低的音。 */
-  visit(onsets: readonly Onset[], version: number, from: number, to: number, draw: (row: number, block: ScoreBlock) => void): void {
+  /** [from, to] 这段时间里要画的方块，每行一个数组，第 0 行是最低的音。[time] 是画面的时间，用来记哪些是刚出来的。 */
+  visit(onsets: readonly Onset[], version: number, from: number, to: number, time: number, draw: (row: number, block: ScoreBlock) => void): void {
     const first = Math.floor(from / this.cellMs / PAGE);
     const last = Math.floor(to / this.cellMs / PAGE);
     for (let page = first; page <= last; page++) {
       let entry = this.pages.get(page);
       if (entry == null || entry.version !== version) {
-        entry = { version, rows: this.layoutPage(onsets, page) };
+        entry = { version, rows: this.layoutPage(onsets, page, entry?.rows ?? null, time) };
         this.pages.set(page, entry);
       }
       entry.rows.forEach((blocks, row) => {
@@ -47,7 +49,7 @@ export class ScoreLayout {
     for (const page of this.pages.keys()) if (page < first - 4 || page > last + 4) this.pages.delete(page);
   }
 
-  private layoutPage(onsets: readonly Onset[], page: number): ScoreBlock[][] {
+  private layoutPage(onsets: readonly Onset[], page: number, before: ScoreBlock[][] | null, time: number): ScoreBlock[][] {
     const start = page * PAGE;
     const perRow = ONSET_BANDS / this.rows;
     // 同一格里有几个音时留最用力的那个。
@@ -61,7 +63,8 @@ export class ScoreLayout {
       const taken = row.get(column);
       if (taken == null || taken.strength < onset.strength) row.set(column, onset);
     }
-    return cells.map((row) => {
+    return cells.map((row, number) => {
+      const known = before == null ? null : new Map(before[number].map((block) => [block.column, block.born]));
       const columns = [...row.keys()].sort((a, b) => a - b);
       const blocks: ScoreBlock[] = [];
       let end = -Infinity;
@@ -71,7 +74,7 @@ export class ScoreLayout {
         const onset = row.get(column)!;
         const room = (columns[i + 1] ?? start + PAGE) - column;
         const square = start + PAGE - column >= 3 && ((room >= 3 && (onset.strength > 0.5 || onset.long)) || (room === 2 && onset.strength > 0.78));
-        blocks.push({ column, square, at: onset.at, strength: onset.strength });
+        blocks.push({ column, square, at: onset.at, strength: onset.strength, born: known == null ? -Infinity : known.get(column) ?? time });
         end = column + (square ? 3 : 1);
       });
       return blocks;
