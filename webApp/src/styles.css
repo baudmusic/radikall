@@ -1,27 +1,8 @@
 /*
- * Noto Sans JP；界面文案里它缺的简体字已经从 Noto Sans SC 按同样的字重补进这三个文件
- * （tools/merge_noto_sans_sc.py，和 App 用的是同一份），简体字不再退回系统字体、忽粗忽细。
+ * Noto Sans JP；界面文案里它缺的简体字已经从 Noto Sans SC 按同样的字重补进来（和 App 用的是同一份），
+ * 简体字不再退回系统字体、忽粗忽细。网页版切成很多小片，只下载用到的字：fonts.css 由 tools/build_web_fonts.py 生成。
  */
-@font-face {
-  font-family: "Noto Sans JP Web";
-  src: url("/fonts/noto_sans_jp_regular.ttf") format("truetype");
-  font-weight: 400;
-  font-style: normal;
-}
-
-@font-face {
-  font-family: "Noto Sans JP Web";
-  src: url("/fonts/noto_sans_jp_medium.ttf") format("truetype");
-  font-weight: 500;
-  font-style: normal;
-}
-
-@font-face {
-  font-family: "Noto Sans JP Web";
-  src: url("/fonts/noto_sans_jp_bold.ttf") format("truetype");
-  font-weight: 700;
-  font-style: normal;
-}
+@import "./fonts.css";
 
 /*
  * 配色全部取自日本の伝統色（https://nipponcolors.com/），中间层次用两色按比例混合或加透明度得到，不另造色值。

@@ -1,0 +1,4 @@
+# Cloudflare 静态文件的响应头（默认是每次都要回来问一遍有没有变）。
+# 字体文件名带内容哈希，内容变了名字就变，可以一直缓存。
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable

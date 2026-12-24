@@ -15,14 +15,13 @@
 
 字体来源：https://github.com/google/fonts/tree/main/ofl/notosanssc ，Windows 11 自带的 C:/Windows/Fonts/NotoSansSC-VF.ttf 也是它（SIL Open Font License 1.1，见 licenses/OFL-Noto-Sans.txt）。
 需要 fontTools（pip install fonttools）。改的是 shared/src/commonMain/composeResources/font/ 下的三个文件，
-并把结果复制到 webApp/public/fonts/。
+网页版的字体是从这三个文件切出来的，补完字以后再跑一次 python tools/build_web_fonts.py。
 """
 
 import argparse
 import copy
 import glob
 import os
-import shutil
 import sys
 
 from fontTools import subset
@@ -31,7 +30,6 @@ from fontTools.varLib import instancer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMPOSE_FONT_DIR = os.path.join(ROOT, 'shared', 'src', 'commonMain', 'composeResources', 'font')
-WEB_FONT_DIR = os.path.join(ROOT, 'webApp', 'public', 'fonts')
 WEIGHTS = {'regular': 400, 'medium': 500, 'bold': 700}
 SUBTITLE_WEIGHTS = {'regular', 'medium'}
 # 搜索用的简繁、日中对照表，不是界面文案，里面有两千多个冷僻字。
@@ -155,7 +153,6 @@ def main() -> None:
         temp_path = jp_path + '.tmp'
         jp.save(temp_path)
         os.replace(temp_path, jp_path)
-        shutil.copyfile(jp_path, os.path.join(WEB_FONT_DIR, file_name))
         print(f'{file_name}: 补了 {count} 个字，{os.path.getsize(jp_path) // 1024} KB')
 
 
