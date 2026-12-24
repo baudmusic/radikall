@@ -5053,14 +5053,14 @@ img[data-still] {
   transition: none !important;
 }
 
-:is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img, .face img, .show-home-art img, .show-main img, img.program-detail-image) {
+:is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img, .face img, .show-home-art img, .show-main img, .chart-art img, .pod-cover img, .pod-program img, .pod-tile-box img, .later-art img, .log-face img, .special-poster img, .subtitle-stage-row > img, img.program-detail-image) {
   opacity: 0;
   transition: opacity 320ms var(--ease);
   /* 万一没收到 load（脚本出错之类），6 秒后也一定显示出来。 */
   animation: img-fallback-show 0s 6s forwards;
 }
 
-:is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img, .face img, .show-home-art img, .show-main img, img.program-detail-image)[data-loaded] {
+:is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img, .face img, .show-home-art img, .show-main img, .chart-art img, .pod-cover img, .pod-program img, .pod-tile-box img, .later-art img, .log-face img, .special-poster img, .subtitle-stage-row > img, img.program-detail-image)[data-loaded] {
   opacity: 1;
 }
 
@@ -5098,7 +5098,7 @@ img[data-still] {
     transition: none;
   }
 
-  :is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img, .face img, .show-home-art img, .show-main img, img.program-detail-image) {
+  :is(.station-cover, .station-logo-crop img, .station-logo-fallback, .player-bar-art, .player-cover, .player-logo-plate img, .song-art img, .face img, .show-home-art img, .show-main img, .chart-art img, .pod-cover img, .pod-program img, .pod-tile-box img, .later-art img, .log-face img, .special-poster img, .subtitle-stage-row > img, img.program-detail-image) {
     transition: none;
   }
 

@@ -7,6 +7,7 @@ import "./styles.css";
 import "./discover/discover.css";
 import "./podcast/podcast.css";
 import "./timetable/timetable.css";
+import "./posters/posters.css";
 
 keepLinkThroughUpdate();
 registerSW({ immediate: true });

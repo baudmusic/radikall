@@ -1,0 +1,470 @@
+/*
+ * 首页的唱片架和特集页（canvas「Radikall 首页海报 构思」）。在 styles.css、discover.css 之后载入。
+ */
+.shelf {
+  width: min(1800px, calc(100% - 64px));
+  margin: 0 auto;
+  padding: 2px 0 16px;
+}
+
+@media (max-width: 979px) {
+  .shelf {
+    width: calc(100% - 32px);
+  }
+}
+
+.shelf-row {
+  display: flex;
+  height: var(--poster-h);
+  overflow: hidden;
+}
+
+.shelf-stage {
+  position: relative;
+}
+
+/* 手机上抽出来以后盖在上面的一层：海报排成一行，由浏览器自己滑，一张一停。 */
+.shelf-track {
+  --poster-gap: 12px;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  gap: var(--poster-gap);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  background: var(--page);
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  visibility: hidden;
+}
+
+.shelf-track[data-on] {
+  visibility: visible;
+}
+
+.shelf-track::-webkit-scrollbar {
+  display: none;
+}
+
+.shelf-track button {
+  position: relative;
+  flex: none;
+  width: var(--poster-w);
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+}
+
+.shelf-track .poster {
+  left: 0;
+  margin-left: 0;
+  opacity: 1;
+}
+
+/* 一条侧脊。抽出来时它变宽，别的变窄；海报一直按整张的大小摆在中间，像从缝里露出来。 */
+.spine {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+  transition: flex-grow 620ms var(--ease-slide), flex-basis 620ms var(--ease-slide);
+}
+
+.spine::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line-strong);
+  transition: opacity 320ms var(--ease);
+}
+
+.spine:first-child::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 1px;
+  background: var(--line-strong);
+  transition: opacity 320ms var(--ease);
+}
+
+.shelf[data-open]:not(.wide) .spine {
+  flex-grow: 0;
+}
+
+.shelf[data-open]:not(.wide) .spine.on {
+  flex-grow: 1;
+}
+
+.shelf[data-open]:not(.wide) .spine::before,
+.shelf[data-open]:not(.wide) .spine::after,
+.spine.on::before,
+.spine.on::after {
+  opacity: 0;
+}
+
+.shelf.wide .spine {
+  flex: 0 0 var(--spine-w);
+}
+
+.shelf.wide .spine.on {
+  flex-basis: var(--poster-w);
+}
+
+.spine-name {
+  position: absolute;
+  inset: 12px 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  text-align: left;
+  writing-mode: vertical-rl;
+  transition: opacity 280ms var(--ease), color 240ms var(--ease), transform 480ms var(--spring-press);
+}
+
+.spine-name > span {
+  max-height: calc(var(--poster-h) - 18px);
+  max-width: 34px;
+  overflow: hidden;
+}
+
+.v-char,
+.v-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 13.5px;
+  line-height: 1;
+}
+
+.v-num {
+  text-combine-upright: all;
+  letter-spacing: 0;
+}
+
+.v-run {
+  letter-spacing: 0.02em;
+}
+
+.spine:active .spine-name {
+  transform: translateY(-4px);
+}
+
+.shelf[data-open]:not(.wide) .spine-name,
+.spine.on .spine-name,
+.shelf[data-open]:not(.wide) .spine-new,
+.spine.on .spine-new {
+  opacity: 0;
+}
+
+.spine-new {
+  position: absolute;
+  top: 5px;
+  left: 50%;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: opacity 280ms var(--ease);
+}
+
+.poster {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  display: block;
+  width: var(--poster-w);
+  height: 100%;
+  margin-left: calc(var(--poster-w) / -2);
+  opacity: 0;
+  transition: opacity 380ms var(--ease);
+}
+
+.spine.on .poster {
+  opacity: 1;
+}
+
+.poster-word {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 0 24px;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 28px;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.poster img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 420ms var(--ease);
+  animation: img-fallback-show 0s 6s forwards;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.poster img[data-loaded] {
+  opacity: 1;
+}
+
+/* 架子的搁板：和小节标题下面那根线是同一种。 */
+.shelf-board {
+  position: relative;
+  height: 1px;
+  background: var(--ink);
+}
+
+.shelf-board i {
+  position: absolute;
+  top: -1px;
+  left: 0;
+  height: 3px;
+  background: var(--accent);
+  transition: transform 620ms var(--ease-slide), width 620ms var(--ease-slide);
+}
+
+.shelf-note {
+  display: grid;
+  grid-template-rows: 0fr;
+  margin-bottom: 0;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    grid-template-rows 520ms var(--ease-slide),
+    margin 520ms var(--ease-slide),
+    opacity 360ms var(--ease),
+    visibility 0s 360ms;
+}
+
+.shelf[data-open] .shelf-note {
+  grid-template-rows: 1fr;
+  margin-bottom: -8px;
+  opacity: 1;
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+.shelf-note > div {
+  transition: padding 620ms var(--ease-slide);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.shelf-name,
+.shelf-back {
+  height: 42px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.shelf-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  text-align: left;
+}
+
+.shelf.wide .shelf-name {
+  flex: none;
+  max-width: 60%;
+}
+
+.shelf-name svg {
+  flex: none;
+  color: var(--ink-2);
+}
+
+.shelf-back {
+  flex: none;
+  color: var(--ink-2);
+}
+
+/* ───── 特集页 ───── */
+.special-poster {
+  overflow: hidden;
+  aspect-ratio: 656 / 240;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+/* 桌面的弹层没有把手那一行：让出右上角的关闭按钮。 */
+.detail-layer.wide .special-poster {
+  margin-top: 30px;
+}
+
+.special-poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.special-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.special-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.special-head h2 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 29px;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.special-head p,
+.special-more,
+.special-note {
+  margin: 6px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
+}
+
+.special-section {
+  margin-top: 28px;
+}
+
+.special-more {
+  margin-top: 10px;
+}
+
+/* 还没问到的先占着差不多的高度，下面的不会跳。 */
+.special-row {
+  min-height: 75px;
+}
+
+.special-line {
+  grid-template-columns: 80px minmax(0, 1fr) auto;
+}
+
+.special-row .chart-open:disabled {
+  cursor: default;
+}
+
+.special-podcast {
+  list-style: none;
+}
+
+.special-podcast:has(.special-note) .chart-row {
+  border-bottom: 0;
+}
+
+.special-podcast:has(.special-note),
+.special-podcast.special-row {
+  border-bottom: 1px solid var(--line);
+}
+
+.special-note {
+  margin: -4px 0 0;
+  padding: 0 0 12px;
+}
+
+.special-people {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 16px 8px;
+  padding-top: 16px;
+}
+
+.special-person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.special-person > .clip1 {
+  max-width: 100%;
+}
+
+.special-missing {
+  padding: 40px 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  text-align: center;
+}
+
+@media (hover: hover) {
+  .special-person:hover {
+    color: var(--accent);
+  }
+
+  .spine:hover .spine-name,
+  .shelf-name:hover,
+  .shelf-back:hover {
+    color: var(--accent);
+  }
+
+  .shelf.wide .spine:not(.on):hover .spine-name {
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spine,
+  .shelf-board i,
+  .shelf-note {
+    transition-duration: 0ms;
+  }
+}

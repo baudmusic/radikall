@@ -77,10 +77,16 @@ function remember<T>(cache: Map<string, Promise<T>>, key: string, load: () => Pr
   return request;
 }
 
-function fetchPerson(id: string): Promise<Person | null> {
+const peopleById = new Map<string, Person | null>();
+/** 按编号已经取到的；还没取是 undefined。 */
+export const peekPersonById = (id: string): Person | null | undefined => peopleById.get(id);
+
+export function fetchPersonById(id: string): Promise<Person | null> {
   return remember(people, id, async () => {
     const body = await getJson<{ actor?: RawActor }>(`${PEOPLE_BASE}/actors/${encodeURIComponent(id)}`);
-    return note(toPerson(body?.actor, id));
+    const person = note(toPerson(body?.actor, id));
+    peopleById.set(id, person);
+    return person;
   });
 }
 
@@ -151,7 +157,7 @@ export function fetchCast(stationId: string, startAt: string, performer: string)
   return remember(casts, `${stationId}@${startAt}`, async () => {
     const program = await fetchRecord(stationId, startAt);
     if (program == null) return [];
-    const members = await Promise.all(program.actorIds.slice(0, 12).map((id) => fetchPerson(id).catch(() => null)));
+    const members = await Promise.all(program.actorIds.slice(0, 12).map((id) => fetchPersonById(id).catch(() => null)));
     // 从收藏点进来的，记着的出演者里可能没写嘉宾：再看这一次登记的。
     const guests = guestPart(performer) || guestPart(program.performer);
     const cast = members

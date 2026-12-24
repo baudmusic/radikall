@@ -72,6 +72,10 @@ import type { PopularProgram, SearchHit } from "./search/understand";
 import { HeaderNav, TabBar, type MainTab } from "./sections/MainTabs";
 import type { DayProgram } from "./radiko/areaDay";
 import { Timetable } from "./timetable/Timetable";
+import type { Poster } from "./posters/api";
+import { PosterShelf } from "./posters/PosterShelf";
+import { SpecialPage } from "./posters/SpecialPage";
+import { usePosters } from "./posters/usePosters";
 import { MineView, type MineActions } from "./sections/MineView";
 import { ReminderSheet, type ReminderDraft } from "./sections/ReminderSheet";
 import { ProgramHome, type ProgramHomeActions } from "./program/ProgramHome";
@@ -206,6 +210,7 @@ type Sheet =
   | { kind: "topic"; topic: Topic; dayKey: string; areaId: string }
   | { kind: "discover"; page: DiscoverPage }
   | { kind: "podcast"; channelId: string; hint: ChannelHint | null }
+  | { kind: "special"; poster: Poster }
   | { kind: "songs" }
   | { kind: "later" };
 
@@ -229,6 +234,8 @@ function sheetKey(sheet: Sheet): string {
       return `discover|${sheet.page}`;
     case "podcast":
       return `podcast|${sheet.channelId}`;
+    case "special":
+      return `special|${sheet.poster.id}`;
     default:
       return sheet.kind;
   }
@@ -1863,6 +1870,25 @@ export default function App() {
     playChainAt({ topic, dayKey, items, index, part: 0 }, index, openPage);
   }
 
+  // ───── 首页的唱片架（canvas「Radikall 首页海报 构思」） ─────
+  const posters = usePosters(bootstrap != null && tab === "radio");
+  const openPoster = (poster: Poster) => {
+    const { kind, id } = poster.link;
+    if (kind === "special") {
+      openSheet({ kind: "special", poster });
+      return;
+    }
+    if (kind === "channel") {
+      openPodcast(id, null);
+      return;
+    }
+    // 单集的海报：打开它的播客，这一集就在最前面几集里。
+    void fetchEpisode(id).catch(() => null).then((episode) => {
+      if (episode == null) say(pocopy.loadFailed);
+      else openPodcast(episode.channelId, { title: episode.channelTitle, stationName: episode.stationName, imageUrl: null });
+    });
+  };
+
   // ───── 全部电台的节目表（canvas「Radikall 节目表」） ─────
   /** 表里总要有一个具体的地区：浏览的是「全国」时，用播放认证的那个。 */
   const tableAreaId = selectedAreaId !== ALL_AREAS_ID ? selectedAreaId : playback.resolvedAreaId !== ALL_AREAS_ID && playback.resolvedAreaId !== "" ? playback.resolvedAreaId : "JP13";
@@ -2682,6 +2708,8 @@ export default function App() {
         return discoverPageTitle(sheet.page, dcopy, lcopy);
       case "podcast":
         return pocopy.podcast;
+      case "special":
+        return sheet.poster.spine;
       case "songs":
         return kcopy.songsTitle;
       case "later":
@@ -2735,6 +2763,26 @@ export default function App() {
         return <DiscoverFull {...discoverProps} page={sheet.page} />;
       case "podcast":
         return podcastHome(sheet.channelId, sheet.hint);
+      case "special":
+        return (
+          <SpecialPage
+            language={language}
+            lcopy={lcopy}
+            poster={sheet.poster}
+            areaId={tableAreaId}
+            stationName={stationNameOf}
+            now={now}
+            actions={{
+              onReplay: (program) => {
+                setSheets([]);
+                replayProgram(hitToProgram(program));
+              },
+              onOpenProgram: (target) => openSheet({ kind: "program", target }, true),
+              onOpenPerson: (person) => openSheet({ kind: "person", name: person.name, imageUrl: person.imageUrl }, true),
+              podcasts: podcastActions(true),
+            }}
+          />
+        );
       case "person":
         return (
           <PersonPage
@@ -2977,6 +3025,9 @@ export default function App() {
 
       {tab === "radio" ? (
       <div key="radio" className="tab-view">
+      {drivingMode || bootstrap == null ? null : (
+        <PosterShelf key={wideLayout ? "wide" : "phone"} language={language} posters={posters} wide={wideLayout} onOpen={openPoster} />
+      )}
       <main
         key={selectedAreaId}
         className="station-stage"
