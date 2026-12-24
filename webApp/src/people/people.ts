@@ -181,7 +181,7 @@ function commonTitle(a: string, b: string): string | null {
   const right = cleanQuery(b);
   let length = 0;
   while (length < Math.min(left.length, right.length) && left[length] === right[length]) length += 1;
-  const boundary = (text: string) => length === text.length || /[\s「『(（<\[【#▽▼~〜-]/u.test(text[length]) || /[\s」』)）]/u.test(text[length - 1]);
+  const boundary = (text: string) => length === text.length || /[\s「『(（<\[【#▽▼~〜-]/u.test(text[length]) || /[\s「『(（<\[【#▽▼~〜」』)）-]/u.test(text[length - 1] ?? "");
   const common = left.slice(0, length).trim();
   return common.length >= 6 && boundary(left) && boundary(right) ? common.replace(/[\s「『(（<\[【#▽▼~〜-]+$/u, "") : null;
 }
