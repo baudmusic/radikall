@@ -129,8 +129,9 @@ export async function drawShareCard(card: ShareCard): Promise<Blob | null> {
     card.imageUrl == null ? null : loadImage(card.imageUrl),
     card.art == null ? null : card.art.kind === "person" ? loadImage(card.art.imageUrl) : cover == null ? null : loadImage(cover),
     loadImage("/logo3.png"),
-    document.fonts.load(`700 78px ${FONT}`, `${card.time}${card.title}`).catch(() => []),
-    document.fonts.load(`400 19px ${FONT}`, `${card.subtitle}${card.scanText}${card.date}`).catch(() => []),
+    // 字体是按字切片的：画到的字都要列上，没列的那几个字会用系统字体画（「…」是 wrap 截断时加的）。
+    document.fonts.load(`700 78px ${FONT}`, `${card.time}${card.date}${card.stationName}${card.title}…`).catch(() => []),
+    document.fonts.load(`400 19px ${FONT}`, `${card.stationName}${card.subtitle}${card.scanText}…`).catch(() => []),
   ]);
   const canvas = document.createElement("canvas");
   canvas.width = W * SCALE;
