@@ -94,7 +94,7 @@ private const val CONSOLE_URL = "https://cloud.siliconflow.cn/"
 private val ControlMaxWidth = 420.dp
 
 /** 原生版里已经能翻的几类；别的跟着后面几批功能一起加。 */
-private val NATIVE_TRANSLATE_KINDS = listOf(TranslateKind.Timeline, TranslateKind.About, TranslateKind.Episode, TranslateKind.Bio)
+private val NATIVE_TRANSLATE_KINDS = listOf(TranslateKind.Timeline, TranslateKind.About, TranslateKind.Episode, TranslateKind.Bio, TranslateKind.Discover)
 
 /** 设置里「字幕与翻译（Beta）」的各行，内容和顺序跟 Web 端一样（spec 第 8 节）。 */
 internal fun subtitleSettingsRows(copy: SubtitleStrings, settings: SubtitleSettings, stacked: Boolean, language: AppLanguage): List<@Composable () -> Unit> {

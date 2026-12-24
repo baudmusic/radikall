@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.radiko.content.ChapterKind
 import com.radiko.i18n.AppStrings
+import com.radiko.discover.plays
 import com.radiko.i18n.appStrings
 import com.radiko.program.ProgramStatus
 import com.radiko.program.broadcastDayKey
@@ -146,6 +147,11 @@ fun NowPlayingSheet(
         val sortedWeekly = remember(weekly) { weekly.sortedBy { it.startAt } }
         val timefree = playerState.mode as? PlaybackMode.Timefree
         val replay = timefree != null
+        // 连着听一个话题：进度条是一段一档，下面是「留在这一档」和接下来的几档，没有简介、时间轴和歌。
+        val chainPlayer = remember { RadikoAppGraph.chainPlayer }
+        val activeChain by chainPlayer.chain.collectAsState()
+        val chain = activeChain?.takeIf { it.talk.plays(timefree?.program) }
+        val chained = chain != null
         val liveProgram = sortedWeekly.programAt(now) ?: playerState.currentProgram.takeIf { !replay }
         // 舞台上的那一档：回听时是回听的节目，否则是正在播的。
         // 从搜索、「我的」进来的回听只带着节目名和时间：节目表里有同一档时用节目表的（有简介、网站）。
@@ -158,9 +164,11 @@ fun NowPlayingSheet(
         val colors = palette.heroColors(replay = replay, followPageColor = followPageColor).animated()
         // 回听已经播完的节目：官方章节（谈话、嘉宾、栏目），日志升级成时间轴，进度条按它分段。
         val position by rememberUpdatedState(timefree?.position?.toEpochMilliseconds())
-        val content = rememberProgramChapters(timefree?.program?.takeIf { !replayOnAir }) { position }
+        val content = rememberProgramChapters(timefree?.program?.takeIf { !replayOnAir && !chained }) { position }
         val breaks = remember(content.chapters, timefree?.program?.startAt) { timefree?.program?.let { chapterBreaks(it, content.chapters) }.orEmpty() }
-        val hero = if (timefree != null) {
+        val hero = if (chain != null && timefree != null) {
+            replayHeroModel(timefree.program, emptyList(), timefree.position, now, strings).copy(meta = chainMeta(chain), recentSong = null)
+        } else if (timefree != null) {
             replayHeroModel(timefree.program, songs, timefree.position, now, strings).copy(breaks = breaks)
         } else {
             liveHeroModel(program, songs, now, strings)
@@ -172,7 +180,8 @@ fun NowPlayingSheet(
             broadcastLogPrograms(sortedWeekly, songs, now, after = logFollowing, replayingStartAt = timefree?.program?.startAt)
         }
         // 几天前的节目不在「最近的歌」里：回听的那一档和日志里已经播完的几档，按时段去取。
-        LaunchedEffect(logEntries.map { it.program.startAt }, timefree?.program?.startAt) {
+        LaunchedEffect(logEntries.map { it.program.startAt }, timefree?.program?.startAt, chained) {
+            if (chained) return@LaunchedEffect
             timefree?.program?.let(onRequestProgramSongs)
             logEntries.filter { it.status == ProgramStatus.Replayable || it.status == ProgramStatus.NotReplayable }
                 .forEach { onRequestProgramSongs(it.program) }
@@ -216,9 +225,9 @@ fun NowPlayingSheet(
                 )
             }
         }
-        val onRewind: (() -> Unit)? = actions?.let { { it.skipBy((-15).seconds) } }
+        val onRewind: (() -> Unit)? = actions?.let { { if (chained) chainPlayer.skip((-15).seconds) else it.skipBy((-15).seconds) } }
         // 前进 30 秒只在回听时有意义（直播已经在最新的位置）。
-        val onForward: (() -> Unit)? = actions?.takeIf { replay }?.let { { it.skipBy(30.seconds) } }
+        val onForward: (() -> Unit)? = actions?.takeIf { replay }?.let { { if (chained) chainPlayer.skip(30.seconds) else it.skipBy(30.seconds) } }
         val onPlaySong: ((ProgramEntry, OnAirSong) -> Unit)? = actions?.let { replayActions ->
             { songProgram, song -> song.startInstant?.let { replayActions.playFrom(songProgram, it) } }
         }
@@ -238,7 +247,7 @@ fun NowPlayingSheet(
         val programSongs = remember(program?.startAt, songs) {
             program?.let { songsIn(it, songs) }.orEmpty().mapNotNull { song -> song.startInstant?.let { SongAt(song, it.toEpochMilliseconds()) } }
         }
-        val songsLoading = if (replay && !replayOnAir) program?.startAt !in nowPlayingState.programSongs || program?.startAt in nowPlayingState.loadingSongs else nowPlayingState.isLoadingSongs
+        val songsLoading = !chained && if (replay && !replayOnAir) program?.startAt !in nowPlayingState.programSongs || program?.startAt in nowPlayingState.loadingSongs else nowPlayingState.isLoadingSongs
         val latestActions by rememberUpdatedState(actions)
         val subtitleSource = if (!subtitlesOn) null else remember(program?.startAt, replay, programSongs, content.chapters, songsLoading, start, end) {
             SubtitleSource(
@@ -258,7 +267,9 @@ fun NowPlayingSheet(
             )
         }
         val topicChapter = timefree?.let { content.chapterAt(it.position.toEpochMilliseconds()) }?.takeIf { it.kind != ChapterKind.Music }
-        val topic = topicChapter?.let { SubtitleTopic(chapterWho(strings, it), chapterTitle(strings, it, content.text(it)), it.guestImageUrl) }
+        val chainTexts = rememberTopicTexts(emptyList(), chain?.topic)
+        val chainSaid = chain?.talk?.said?.let { chainTexts.said(it).first }
+        val topic = if (chained) chainSaid?.let { SubtitleTopic("", it) } else topicChapter?.let { SubtitleTopic(chapterWho(strings, it), chapterTitle(strings, it, content.text(it)), it.guestImageUrl) }
         // 手机上放大的整页字幕；桌面上右边（中间）一栏切到「时间轴」还是「字幕」。
         var subtitlePageOpen by remember { mutableStateOf(false) }
         LaunchedEffect(subtitlesOn) { if (!subtitlesOn) subtitlePageOpen = false }
@@ -274,8 +285,8 @@ fun NowPlayingSheet(
             if (playerState.isPlaying && playingSong != null && program != null) libraryRepository.noteHeard(playingSong.ref.key, program.heardAt(playingSong.startCompact))
         }
         // 节目主页要的资料，等播放页推上来、安静下来以后先取好，点开就是齐的。
-        LaunchedEffect(program?.stationId, program?.startAt) {
-            if (program == null) return@LaunchedEffect
+        LaunchedEffect(program?.stationId, program?.startAt, chained) {
+            if (program == null || chained) return@LaunchedEffect
             delay(2_500L)
             runCatching {
                 RadikoAppGraph.contentRepository.record(program.stationId, program.startAt)?.seasonId?.let { RadikoAppGraph.contentRepository.season(it) }
@@ -290,6 +301,7 @@ fun NowPlayingSheet(
                 val chapter = content.chapterAt(at.toEpochMilliseconds())
                 val song = hero.recentSong
                 val about = when {
+                    chain != null -> MomentAbout.Part(chainSaid ?: shared.title, chain.talk.performer.ifEmpty { shared.title }, null, Instant.fromEpochMilliseconds(chain.talk.parts[0].start))
                     chapter != null && chapter.kind != ChapterKind.Music ->
                         MomentAbout.Part(chapterTitle(strings, chapter, content.text(chapter)), chapterWho(strings, chapter), chapter.guestImageUrl, Instant.fromEpochMilliseconds(chapter.start))
                     song != null -> song.startInstant?.takeIf { chapter != null || at - it < SONG_LENGTH_MS.milliseconds }?.let { MomentAbout.Song(song.ref, it) }
@@ -387,14 +399,29 @@ fun NowPlayingSheet(
                         showSong = !subtitlesOn,
                         program = program,
                         onOpenProgram = onOpenProgram,
+                        scrubber = chain?.let { current -> { ChainBar(current, timefree?.position?.toEpochMilliseconds() ?: current.span.start, colors, chainPlayer::jump, it) } },
+                        steps = chain?.let { current ->
+                            TransportSteps(
+                                onPrevious = { chainPlayer.jump(current.index - 1) }.takeIf { current.index > 0 },
+                                onNext = { chainPlayer.jump(current.index + 1) }.takeIf { current.hasNext },
+                            )
+                        },
                         modifier = modifier,
                     )
+                }
+                val heading: ((HeroColors) -> @Composable (Modifier) -> Unit)? = chain?.let { current ->
+                    { headingColors -> { ChainHeading(current, headingColors, onOpenTopic = { app.openTopic(current.topic, current.dayKey, current.areaId) }, it) } }
+                }
+                val about: @Composable (Modifier) -> Unit = { modifier ->
+                    SlideSwap(if (chained) "stay" else "about", modifier) { kind ->
+                        if (kind == "stay") ChainStay(chainPlayer::stay) else AboutProgram(program = program, pending = aboutPending)
+                    }
                 }
                 // 桌面上开着字幕时，日志那一栏可以切到大字幕。窗口高时左边另有一小块字幕，这里先放时间轴；
                 // 窗口矮（笔记本）时没有地方放那一小块，字幕只在这里，所以先放字幕。
                 var tall by remember { mutableStateOf(false) }
                 val tab = pickedTab ?: if (tall) 0 else 1
-                val tabs: (@Composable () -> Unit)? = if (!wide || subtitleSource == null) null else {
+                val tabs: (@Composable () -> Unit)? = if (!wide || subtitleSource == null || chained) null else {
                     {
                         LogTabs(
                             labels = listOf(if (content.chapters != null && replay) strings.timelineTab else strings.broadcastLogTitle, strings.subtitlesTab),
@@ -406,7 +433,11 @@ fun NowPlayingSheet(
                 val showWide = tabs != null && tab == 1
                 // fillHeight：占满给它的高度、在里面滚动；columns：宽栏里排成对齐的几列（方案 C）。
                 val log: @Composable (Modifier, Boolean, Boolean) -> Unit = { modifier, fillHeight, columns ->
-                    if (showWide && subtitleSource != null && tabs != null) SubtitleWide(
+                    if (chain != null) ChainQueue(
+                        chain = chain,
+                        onJump = chainPlayer::jump,
+                        modifier = modifier.fadeInOnChange(chained).then(if (fillHeight) Modifier.verticalScroll(rememberScrollState()) else Modifier),
+                    ) else if (showWide && subtitleSource != null && tabs != null) SubtitleWide(
                         source = subtitleSource,
                         isPlaying = playerState.isPlaying,
                         isLoading = playerState.isLoading,
@@ -432,7 +463,7 @@ fun NowPlayingSheet(
                         activeSongStart = hero.recentSong?.startCompact?.takeIf { replay },
                         fillHeight = fillHeight,
                         columns = columns,
-                        modifier = modifier,
+                        modifier = modifier.fadeInOnChange(chained),
                     )
                 }
                 // sideBySide：方案 C 里地图和说明、按钮左右排。
@@ -478,6 +509,7 @@ fun NowPlayingSheet(
                             onBackToLive = onBackToLive,
                             onShare = onShare,
                             wide = true,
+                            heading = heading?.invoke(palette.heroColors(replay = false, followPageColor = true)),
                             modifier = Modifier
                                 .statusBarsPadding()
                                 .height(72.dp)
@@ -507,8 +539,8 @@ fun NowPlayingSheet(
                                             .verticalScroll(heroScroll),
                                     ) {
                                         heroCard()
-                                        subtitles(Modifier.padding(top = 14.dp), true, !showWide) { pickedTab = 1 }
-                                        AboutProgram(program = program, pending = aboutPending, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
+                                        subtitles(Modifier.padding(top = 14.dp), true, !showWide, if (chained) null else ({ pickedTab = 1 }))
+                                        about(Modifier.padding(top = 24.dp, bottom = 8.dp))
                                     }
                                     Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                                         log(Modifier.weight(1f).then(measureLog), true, true)
@@ -540,9 +572,9 @@ fun NowPlayingSheet(
                                     BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxHeight()) {
                                         Column(modifier = Modifier.fillMaxSize()) {
                                             // 这里没有地方放那一小块：字幕只在下面的标签里。直播时「打开字幕」照旧放这里。
-                                            subtitles(Modifier.padding(bottom = 18.dp), true, false, null)
-                                            AboutProgram(program = program, pending = aboutPending)
-                                            HorizontalDivider(thickness = 1.dp, color = palette.line, modifier = Modifier.padding(top = 16.dp))
+                                            subtitles(Modifier.padding(bottom = 18.dp), true, chained, null)
+                                            about(Modifier)
+                                            if (!chained) HorizontalDivider(thickness = 1.dp, color = palette.line, modifier = Modifier.padding(top = 16.dp))
                                             log(Modifier.padding(top = 18.dp, bottom = 8.dp).weight(1f).then(measureLog), true, false)
                                         }
                                     }
@@ -604,19 +636,20 @@ fun NowPlayingSheet(
                                     onDismiss = onDismiss,
                                     onBackToLive = onBackToLive,
                                     onShare = onShare,
+                                    heading = heading?.invoke(colors),
                                     modifier = Modifier.padding(start = 8.dp, end = 20.dp, top = 10.dp, bottom = 6.dp),
                                 )
                                 heroBody(Modifier.padding(horizontal = 20.dp))
                             }
                             subtitles(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp), false, true) { subtitlePageOpen = true }
-                            AboutProgram(program = program, pending = aboutPending, modifier = Modifier.holdBelow(scrollState).graphicsLayer {}.padding(start = 20.dp, end = 20.dp, top = 22.dp))
-                            HorizontalDivider(
+                            about(Modifier.holdBelow(scrollState).graphicsLayer {}.padding(start = 20.dp, end = 20.dp, top = 22.dp))
+                            if (!chained) HorizontalDivider(
                                 thickness = 1.dp,
                                 color = palette.line,
                                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp),
                             )
                             log(Modifier.graphicsLayer {}.padding(start = 20.dp, end = 20.dp, top = 20.dp), false, false)
-                            if (station != null) {
+                            if (station != null && !chained) {
                                 HorizontalDivider(
                                     thickness = 1.dp,
                                     color = palette.line,
@@ -640,7 +673,10 @@ fun NowPlayingSheet(
                     colors = colors,
                     replay = replay,
                     onTogglePlayback = onTogglePlayback,
-                    scrubber = { HeroScrubber(hero, colors, onSeek, describe, it) },
+                    scrubber = {
+                        if (chain != null) ChainBar(chain, timefree?.position?.toEpochMilliseconds() ?: chain.span.start, colors, chainPlayer::jump, it)
+                        else HeroScrubber(hero, colors, onSeek, describe, it)
+                    },
                 ),
                 isPlaying = playerState.isPlaying,
                 isLoading = playerState.isLoading,

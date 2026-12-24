@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.radiko.i18n.appStrings
+import com.radiko.i18n.discoverStrings
 import com.radiko.station.ProgramEntry
 import com.radiko.station.Station
 import com.radiko.ui.theme.radikoPalette
@@ -80,6 +81,12 @@ fun PlayerBar(
     /** 下面没有分区导航时才让出系统导航栏的位置（有导航时由导航让）。 */
     applyNavigationBarPadding: Boolean = true,
     wide: Boolean = false,
+    /** 连着听时第一行写话题名和第几档。 */
+    heading: String? = null,
+    /** 「2 / 13」：话题名长时截的是名字，这个一直看得见。 */
+    headingCount: String? = null,
+    /** 连着听时的「下一档」；没有时为 null。 */
+    onNext: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val strings = appStrings()
@@ -165,8 +172,9 @@ fun PlayerBar(
                 val copy = BarCopy(
                     stationId = station?.id,
                     art = program?.imageUrl?.takeIf { station != null && it.isNotBlank() },
-                    title = station?.let { "${it.name} · ${if (replay) strings.replayLabel else strings.liveLabel}" }
+                    title = heading?.takeIf { station != null } ?: station?.let { "${it.name} · ${if (replay) strings.replayLabel else strings.liveLabel}" }
                         ?: strings.playerBarIdleTitle,
+                    count = headingCount?.takeIf { station != null },
                     subtitle = program?.title?.takeIf { station != null } ?: strings.playerBarIdleSubtitle,
                 )
                 val copyContent: @Composable RowScope.(BarCopy) -> Unit = { shown ->
@@ -202,6 +210,7 @@ fun PlayerBar(
                 if (wide && !replay && station != null && untilLabel != null) {
                     Text(text = untilLabel, style = playerTextStyle(12), color = secondary, maxLines = 1)
                 }
+                if (onNext != null) PlayerBarNext(content, onNext)
                 PlayerBarButton(
                     playerState = playerState,
                     replay = replay,
@@ -239,6 +248,7 @@ private data class BarCopy(
     val stationId: String?,
     val art: String?,
     val title: String,
+    val count: String?,
     val subtitle: String,
 )
 
@@ -271,7 +281,9 @@ private fun RowScope.PlayerBarCopy(
                 color = secondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
+            copy.count?.let { Text(it, style = playerTextStyle(if (drivingModeEnabled) 14 else 12), color = secondary, maxLines = 1) }
         }
         ScrollingText(
             text = copy.subtitle,
@@ -279,6 +291,17 @@ private fun RowScope.PlayerBarCopy(
             color = content,
         )
     }
+}
+
+/** 连着听：跳到下一档。 */
+@Composable
+private fun PlayerBarNext(tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val scale = animatedPressScale(interaction, hoverScale = 1.1f, pressScale = 0.9f)
+    Box(
+        modifier = Modifier.size(width = 34.dp, height = 44.dp).scaled(scale).hoverIfSupported(interaction).clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(PlayerIcons.StepNext, contentDescription = discoverStrings().nextProgram, tint = tint, modifier = Modifier.size(22.dp)) }
 }
 
 /** 圆形停止 / 暂停 / 播放键：悬停放大到 106%，按下缩到 94%；手机上按下缩到 88%、松手弹回，图标交叉缩放淡入。 */

@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -49,6 +50,8 @@ internal fun StationSearchField(
     onSubmit: (() -> Unit)? = null,
     /** 清空按钮的无障碍说明。 */
     clearLabel: String? = null,
+    /** 点进来、离开时调用：最近搜索只在点进来时出现。 */
+    onFocusChange: ((Boolean) -> Unit)? = null,
 ) {
     val palette = radikoPalette()
     val interactionSource = remember { MutableInteractionSource() }
@@ -63,6 +66,8 @@ internal fun StationSearchField(
     if (autoFocus) {
         LaunchedEffect(Unit) { runCatching { focusRequester.requestFocus() } }
     }
+    val latestFocusChange by rememberUpdatedState(onFocusChange)
+    LaunchedEffect(focused) { latestFocusChange?.invoke(focused) }
     val shape = RoundedCornerShape(50)
     BasicTextField(
         value = query,

@@ -49,6 +49,8 @@ data class NowPlayingState(
      * [onAirSongs] 只有最近几十首，几天前的节目要单独按时段取（见 [NowPlayingViewModel.loadProgramSongs]）。
      */
     val programSongs: Map<String, List<OnAirSong>> = emptyMap(),
+    /** 连着听时打开的：节目表和歌都没取。 */
+    val isQuiet: Boolean = false,
     /** [programSongs] 里还在取的那几档。 */
     val loadingSongs: Set<String> = emptySet(),
 ) {
@@ -77,7 +79,8 @@ class NowPlayingViewModel(
     /** 上一次取到周节目表的台和时刻：5 分钟内重新打开同一个台的播放页，不重新下载、解析。 */
     private var scheduleFetched: Pair<String, kotlinx.datetime.Instant>? = null
 
-    fun show(stationId: String) {
+    /** [load]：连着听一个话题时为 false，十来档换来换去，用不上每个台的节目表和歌，不取。 */
+    fun show(stationId: String, load: Boolean = true) {
         val stationChanged = _state.value.stationId != stationId
         if (stationChanged) pinnedDayKey = null
         _state.update { current ->
@@ -91,12 +94,18 @@ class NowPlayingViewModel(
                 todayPrograms = if (stationChanged) emptyList() else current.todayPrograms,
                 scheduleDays = if (stationChanged) emptyList() else current.scheduleDays,
                 selectedDayKey = if (stationChanged) null else current.selectedDayKey,
-                isLoadingSongs = true,
-                isLoadingSchedule = stationChanged || current.weeklyPrograms.isEmpty(),
+                isQuiet = !load,
+                isLoadingSongs = load,
+                isLoadingSchedule = load && (stationChanged || current.weeklyPrograms.isEmpty()),
                 showAllSongs = false,
             )
         }
 
+        if (!load) {
+            songsRefreshJob?.cancel()
+            scheduleRefreshJob?.cancel()
+            return
+        }
         startSongsRefresh(stationId)
         startScheduleRefresh(stationId)
     }

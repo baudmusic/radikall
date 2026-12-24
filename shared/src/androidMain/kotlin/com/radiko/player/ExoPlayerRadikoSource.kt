@@ -43,7 +43,6 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -82,6 +81,9 @@ class AndroidExoRadioPlayer(
 
     /** 当前会话是不是回听；回听时 [handlePlayerError] 不能跳回直播点。 */
     private var currentTimefree: TimefreePlayback? = null
+
+    /** 连着听一个话题：系统控件照整个话题显示。 */
+    private var queue: PlaybackQueue? = null
 
     /** 用户暂停着：播放器里换成了一段不下载、不出声的空白，只为了留住系统的媒体控件（见 [pause]）。 */
     private var parked = false
@@ -135,6 +137,10 @@ class AndroidExoRadioPlayer(
             player.playWhenReady = true
             startPositionUpdates(player)
         }
+    }
+
+    override fun setQueue(queue: PlaybackQueue?) {
+        this.queue = queue
     }
 
     override fun updateMetadata(station: Station, program: ProgramEntry?) {
@@ -289,6 +295,7 @@ class AndroidExoRadioPlayer(
                 player = player,
                 parked = { parked },
                 timefree = { currentTimefree },
+                queue = { queue },
                 position = { dateTime.value },
                 request = { controlEvents.tryEmit(it) },
             ),
@@ -466,10 +473,9 @@ private class LiveStreamLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(MAX_RET
     }
 }
 
-/** 回听这一档在系统控件上的样子：节目开头、长度，以及当前播到哪里。 */
-private class TimefreeWindow(val start: Instant, val end: Instant, val position: Instant) {
-    val durationMs: Long get() = (end - start).inWholeMilliseconds
-    val positionMs: Long get() = (position - start).inWholeMilliseconds.coerceIn(0L, durationMs)
+/** 回听在系统控件上的样子：多长、播到哪里，拖到某处时要做什么。平时是正在放的那一档，连着听时是整个话题。 */
+private class TimefreeWindow(val durationMs: Long, position: Long, val seek: (Long) -> PlayerControlRequest) {
+    val positionMs: Long = position.coerceIn(0L, durationMs)
 }
 
 /**
@@ -478,6 +484,7 @@ private class TimefreeWindow(val start: Instant, val end: Instant, val position:
  * 直播时除了暂停、继续都原样转发；暂停、继续交给 ViewModel：再按播放要重新连上直播点，不能从暂停的地方接着放旧的窗口。回听时：
  * - 时长和位置按整档节目报告（radiko 的回听流本身是 15 秒的滑动窗口，原样报的话系统进度条毫无意义）；
  * - 不当成直播、可以拖，后退 15 秒 / 前进 30 秒；
+ * - 连着听一个话题时，时长和位置按整个话题算，多出上一档、下一档；
  * - 拖动、后退、前进、暂停、继续都不让 ExoPlayer 在小窗口里自己处理，而是发给 ViewModel 重建会话，
  *   和界面上的进度条、按钮是同一套逻辑。
  *
@@ -488,6 +495,7 @@ private class SystemControlsPlayer(
     /** 用户暂停着，播放器里是一段空白。 */
     private val parked: () -> Boolean,
     private val timefree: () -> TimefreePlayback?,
+    private val queue: () -> PlaybackQueue?,
     private val position: () -> Instant?,
     private val request: (PlayerControlRequest) -> Unit,
 ) : ForwardingPlayer(player) {
@@ -496,8 +504,20 @@ private class SystemControlsPlayer(
         val start = parseTokyoCompactTimestamp(playback.program.startAt) ?: return null
         val end = parseTokyoCompactTimestamp(playback.program.endAt) ?: return null
         if (end <= start) return null
-        return TimefreeWindow(start, end, position() ?: playback.seekAt)
+        val at = position() ?: playback.seekAt
+        queue()?.let { queue ->
+            return TimefreeWindow(queue.duration.inWholeMilliseconds, queue.offsetOf(at).inWholeMilliseconds) { PlayerControlRequest.QueueSeek(it.milliseconds) }
+        }
+        return TimefreeWindow((end - start).inWholeMilliseconds, (at - start).inWholeMilliseconds) { PlayerControlRequest.SeekTo(start + it.milliseconds) }
     }
+
+    /** 连着听时能按的上一档、下一档。 */
+    private fun steps(): List<Int> = queue()?.takeIf { window() != null }?.let { queue ->
+        buildList {
+            if (queue.hasPrevious) addAll(previousCommands)
+            if (queue.hasNext) addAll(nextCommands)
+        }
+    }.orEmpty()
 
     override fun getDuration(): Long = window()?.durationMs ?: if (parked()) C.TIME_UNSET else super.getDuration()
     override fun getContentDuration(): Long = window()?.durationMs ?: if (parked()) C.TIME_UNSET else super.getContentDuration()
@@ -512,32 +532,41 @@ private class SystemControlsPlayer(
     override fun getSeekBackIncrement(): Long = if (window() != null) 15_000L else super.getSeekBackIncrement()
     override fun getSeekForwardIncrement(): Long = if (window() != null) 30_000L else super.getSeekForwardIncrement()
 
-    override fun isCommandAvailable(command: Int): Boolean =
-        (window() != null && command in timefreeCommands) || super.isCommandAvailable(command)
+    override fun isCommandAvailable(command: Int): Boolean = getAvailableCommands().contains(command)
 
     override fun getAvailableCommands(): Player.Commands {
         if (window() == null) return super.getAvailableCommands()
-        return super.getAvailableCommands().buildUpon().addAll(*timefreeCommands.toIntArray()).build()
+        val commands = super.getAvailableCommands().buildUpon()
+        // 连着听时只列真的有的那一边；平时照旧。
+        if (queue() != null) commands.removeAll(*(previousCommands + nextCommands).toIntArray())
+        return commands.addAll(*(timefreeCommands + steps()).toIntArray()).build()
     }
+
+    override fun seekToPrevious() = step(-1) { super.seekToPrevious() }
+    override fun seekToPreviousMediaItem() = step(-1) { super.seekToPreviousMediaItem() }
+    override fun seekToNext() = step(1) { super.seekToNext() }
+    override fun seekToNextMediaItem() = step(1) { super.seekToNextMediaItem() }
+
+    private inline fun step(by: Int, otherwise: () -> Unit) = if (queue() != null && window() != null) request(PlayerControlRequest.QueueStep(by)) else otherwise()
 
     override fun seekTo(positionMs: Long) {
         val current = window() ?: return super.seekTo(positionMs)
-        request(PlayerControlRequest.SeekTo(current.start + positionMs.milliseconds))
+        request(current.seek(positionMs))
     }
 
     override fun seekTo(mediaItemIndex: Int, positionMs: Long) {
         val current = window() ?: return super.seekTo(mediaItemIndex, positionMs)
-        request(PlayerControlRequest.SeekTo(current.start + positionMs.milliseconds))
+        request(current.seek(positionMs))
     }
 
     override fun seekBack() {
         val current = window() ?: return super.seekBack()
-        request(PlayerControlRequest.SeekTo(current.position - 15.seconds))
+        request(current.seek(current.positionMs - 15_000L))
     }
 
     override fun seekForward() {
         val current = window() ?: return super.seekForward()
-        request(PlayerControlRequest.SeekTo(current.position + 30.seconds))
+        request(current.seek(current.positionMs + 30_000L))
     }
 
     override fun pause() = request(PlayerControlRequest.Pause)
@@ -556,5 +585,7 @@ private class SystemControlsPlayer(
             Player.COMMAND_SEEK_BACK,
             Player.COMMAND_SEEK_FORWARD,
         )
+        val previousCommands = listOf(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+        val nextCommands = listOf(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
     }
 }

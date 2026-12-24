@@ -56,7 +56,10 @@ private const val SHIFT_MS = 420
 private const val FIRST_ROWS = 14
 private const val ROWS_PER_FRAME = 4
 
-/** 列表里的一行。[key] 相同就是同一行：换了一批内容以后它从原来的位置滑过去，不会重新出现，展开过的也还展开着。 */
+/**
+ * 列表里的一行。[key] 相同就是同一行：换了一批内容以后它从原来的位置滑过去，不会重新出现，展开过的也还展开着。
+ * 在 @Composable 的循环里造它要包一层 key(…)：不然 Compose 按第几个复用里面那块，要走的那一行会变成下一行的字。
+ */
 internal class MotionRow(val key: String, val content: @Composable () -> Unit)
 
 /** 从一批行换到另一批行的那 0.42 秒。 */

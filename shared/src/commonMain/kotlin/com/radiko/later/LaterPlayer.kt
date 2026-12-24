@@ -109,6 +109,12 @@ class LaterPlayer(
         part = item.takeIf { it.part != null }
     }
 
+    /** 开始连着听别的了：正在放的那一段不再归稍后听管。 */
+    fun release() {
+        part = null
+        _upNext.value = null
+    }
+
     /** 先停在这。 */
     fun stay() {
         _upNext.value = null

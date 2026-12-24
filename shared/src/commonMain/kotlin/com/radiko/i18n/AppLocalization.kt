@@ -849,7 +849,7 @@ val aboutCreditsUrl: String get() = "https://github.com/jackyzy823/rajiko"
 
     // ===== 第五轮：分区导航、节目搜索、我的、开播提醒 =====
     val tabRadio: String get() = text("电台", "電台", "Stations", "放送局", "방송국")
-    val tabSearch: String get() = text("搜索", "搜尋", "Search", "検索", "검색")
+    val tabSearch: String get() = text("发现", "發現", "Discover", "見つける", "둘러보기")
     val tabMine: String get() = text("我的", "我的", "Library", "マイ", "보관함")
     val searchProgramsPlaceholder: String get() = text("搜索节目、主持人、电台", "搜尋節目、主持人、電台", "Search programs, hosts, stations", "番組・出演者・放送局を検索", "프로그램, 진행자, 방송국 검색")
     val recentSearches: String get() = text("最近搜索", "最近搜尋", "Recent searches", "最近の検索", "최근 검색")

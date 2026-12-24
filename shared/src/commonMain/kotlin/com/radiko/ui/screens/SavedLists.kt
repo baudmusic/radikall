@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,7 +86,7 @@ internal fun SongListPage(library: LibraryState, onOpen: (SavedSong) -> Unit, on
     }
     MotionColumn(
         library.songs.map { song ->
-            MotionRow(song.key) {
+            key(song.key) { MotionRow(song.key) {
                 val playable = song.heard.firstOrNull { it.playableAt(now) }
                 val last = playable ?: song.heard.firstOrNull()
                 Row(modifier = Modifier.fillMaxWidth().bottomHairline(palette.line).padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -111,7 +112,7 @@ internal fun SongListPage(library: LibraryState, onOpen: (SavedSong) -> Unit, on
                         else -> CircleActionButton(PlayerIcons.Search, copy.openSong(song.title), onClick = { onOpen(song) }, iconSize = 16.dp)
                     }
                 }
-            }
+            } }
         },
     )
 }

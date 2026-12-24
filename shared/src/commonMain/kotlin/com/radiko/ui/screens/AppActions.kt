@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Immutable
+import com.radiko.discover.Topic
 import com.radiko.library.HeardAt
 import com.radiko.library.LaterItem
 import com.radiko.program.ProgramLink
@@ -70,6 +71,8 @@ internal class AppActions(
     /** 节目主页。 */
     val openProgram: (DetailTarget) -> Unit = {},
     val openReader: (ReaderText) -> Unit = {},
+    /** 今日话题里的一个话题。 */
+    val openTopic: (topic: Topic, dayKey: String, areaId: String) -> Unit = { _, _, _ -> },
 )
 
 /** 歌在这一档的这个时刻播过。 */

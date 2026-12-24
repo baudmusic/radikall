@@ -4,6 +4,7 @@ import com.radiko.auth.TokenManager
 import com.radiko.i18n.AppLocalizer
 import com.radiko.platform.ConnectionType
 import com.radiko.platform.PlatformConnectionInfo
+import com.radiko.player.PlaybackQueue
 import com.radiko.player.PlayerControlRequest
 import com.radiko.player.RadioPlayer
 import com.radiko.player.StreamPlaybackRequest
@@ -133,6 +134,16 @@ class PlayerViewModel internal constructor(
     /** 回听自己播到了节目结尾（不是用户拖过去的）：稍后听接着放下一档。 */
     val timefreeEnded: SharedFlow<ProgramEntry> = _timefreeEnded.asSharedFlow()
 
+    private val _timefreeFailed = MutableSharedFlow<ProgramEntry>(extraBufferCapacity = 1)
+
+    /** 这一档回听放不了：一开始就没放成，或者断了很多次都接不上（错误已经写在 [PlayerState.error] 里）。连着听会跳到下一档。 */
+    val timefreeFailed: SharedFlow<ProgramEntry> = _timefreeFailed.asSharedFlow()
+
+    private val _queueRequests = MutableSharedFlow<PlayerControlRequest>(extraBufferCapacity = 4)
+
+    /** 连着听时系统控件发来的上一档、下一档、拖动。 */
+    val queueRequests: SharedFlow<PlayerControlRequest> = _queueRequests.asSharedFlow()
+
     /** 直播要不要晚一点播，见 [setLiveDelayed]。 */
     private var liveDelayed = false
 
@@ -211,6 +222,7 @@ class PlayerViewModel internal constructor(
             radioPlayer.controlRequests.collect { request ->
                 when (request) {
                     is PlayerControlRequest.SeekTo -> if (_state.value.mode is PlaybackMode.Timefree) seekTo(request.at)
+                    is PlayerControlRequest.QueueSeek, is PlayerControlRequest.QueueStep -> _queueRequests.emit(request)
                     PlayerControlRequest.Pause -> if (activeTarget != null) stop()
                     PlayerControlRequest.Play -> if (activeTarget == null) togglePlayback()
                 }
@@ -243,6 +255,7 @@ class PlayerViewModel internal constructor(
         if (recoveryAttempts >= RECOVERY_DELAYS_MS.size) {
             stop()
             _state.update { it.copy(error = strings().playbackConnectionLost) }
+            if (target is PlaybackTarget.Timefree) _timefreeFailed.tryEmit(target.program)
             return
         }
 
@@ -347,6 +360,24 @@ class PlayerViewModel internal constructor(
         val start = parseTokyoCompactTimestamp(program.startAt) ?: return
         val station = StationRegistry.getStation(program.stationId) ?: return
         goTo(station, program, start + offset, play = autoPlay)
+    }
+
+    /** 连着听时系统控件上显示整个话题；null 是照正在放的那一档。 */
+    fun setQueue(queue: PlaybackQueue?) = radioPlayer.setQueue(queue)
+
+    private var preparedFor: String? = null
+
+    /** 连着听的下一档：地区的认证和播放地址先取好（都有缓存），换过去时少等一次网络。 */
+    fun prepareTimefree(program: ProgramEntry) {
+        if (preparedFor == program.stationId) return
+        val station = StationRegistry.getStation(program.stationId) ?: return
+        preparedFor = program.stationId
+        scope.launch {
+            runCatching {
+                sessions.authSession(station, preferredAuthAreaFor(station))
+                sessions.timefreeStreamUrl(station.id, program.startAt, program.endAt, program.startAt)
+            }.onFailure { if (it is CancellationException) throw it }
+        }
     }
 
     /**
@@ -649,6 +680,7 @@ class PlayerViewModel internal constructor(
                         error = throwable.message ?: strings.genericPlaybackError,
                     )
                 }
+                if (target is PlaybackTarget.Timefree) _timefreeFailed.tryEmit(target.program)
             }
         }
     }

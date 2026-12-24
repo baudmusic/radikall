@@ -11,6 +11,8 @@ import com.radiko.library.ListeningRecorder
 import com.radiko.library.LibraryRepository
 import com.radiko.auth.RadikoAuth
 import com.radiko.auth.TokenManager
+import com.radiko.platform.ConnectionType
+import com.radiko.platform.PlatformConnectionInfo
 import com.radiko.platform.PlatformEnvironment
 import com.radiko.platform.PlatformRuntimeInfo
 import com.radiko.program.NowOnAirRepository
@@ -96,9 +98,38 @@ object RadikoAppGraph {
         com.radiko.later.LaterPlayer(
             library = libraryRepository,
             playerState = playerViewModel.state,
-            ended = playerViewModel.timefreeEnded,
+            ended = chainPlayer.otherEnds,
             play = { program, offset -> playerViewModel.playTimefree(program, offset, autoPlay = true) },
             stop = playerViewModel::stop,
+        )
+    }
+
+    /** 今日话题、飙升榜（发现页）。 */
+    val topicsRepository: com.radiko.discover.TopicsRepository by lazy { com.radiko.discover.TopicsRepository(httpClient, contentRepository) }
+    val trendRepository: com.radiko.discover.TrendRepository by lazy { com.radiko.discover.TrendRepository(contentRepository) }
+
+    /** 连着听一个话题。 */
+    val chainPlayer: com.radiko.discover.ChainPlayer by lazy {
+        // 桌面版不知道有没有网，一直是 UNKNOWN；手机上没网时才是。
+        var seen = PlatformConnectionInfo.currentConnectionType() != ConnectionType.UNKNOWN
+        com.radiko.discover.ChainPlayer(
+            playerState = playerViewModel.state,
+            ended = playerViewModel.timefreeEnded,
+            failed = playerViewModel.timefreeFailed,
+            requests = playerViewModel.queueRequests,
+            play = { program, offset ->
+                laterPlayer.release()
+                playerViewModel.playTimefree(program, offset, autoPlay = true)
+            },
+            stop = playerViewModel::stop,
+            toggle = playerViewModel::togglePlayback,
+            prepare = playerViewModel::prepareTimefree,
+            queue = playerViewModel::setQueue,
+            online = {
+                val online = PlatformConnectionInfo.currentConnectionType() != ConnectionType.UNKNOWN
+                seen = seen || online
+                online || !seen
+            },
         )
     }
 
@@ -159,10 +190,13 @@ object RadikoAppGraph {
     fun startBackgroundWork() {
         if (backgroundStarted) return
         backgroundStarted = true
-        ListeningRecorder(libraryRepository).start(backgroundScope, playerViewModel.state)
+        ListeningRecorder(libraryRepository, chaining = { chainPlayer.chain.value != null }).start(backgroundScope, playerViewModel.state)
         subtitleController.start()
         libraryRepository.pruneLater()
-        laterPlayer.start(CoroutineScope(SupervisorJob() + Dispatchers.Main))
+        CoroutineScope(SupervisorJob() + Dispatchers.Main).let {
+            laterPlayer.start(it)
+            chainPlayer.start(it)
+        }
         backgroundScope.launch { com.radiko.library.GuestAlerts(libraryRepository, peopleRepository).run() }
         runCatching { PlatformReminderScheduler.sync(libraryRepository.state.value.reminders) }
     }

@@ -89,6 +89,14 @@ internal sealed interface Sheet {
         override val key get() = "read:${text.kind}:${text.title}:${text.meta}"
     }
 
+    data class Topic(val topic: com.radiko.discover.Topic, val dayKey: String, val areaId: String) : Sheet {
+        override val key get() = "topic:${topic.id}"
+    }
+
+    data class Discover(val page: DiscoverPage) : Sheet {
+        override val key get() = "discover:$page"
+    }
+
     data object Songs : Sheet {
         override val key get() = "songs"
     }

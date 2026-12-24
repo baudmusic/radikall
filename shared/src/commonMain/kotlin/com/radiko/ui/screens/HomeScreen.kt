@@ -88,7 +88,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.radiko.discover.ChainEvent
+import com.radiko.discover.ChainNow
+import com.radiko.discover.Topic
+import com.radiko.discover.isFresh
+import com.radiko.discover.toProgram
 import com.radiko.i18n.appStrings
+import com.radiko.i18n.discoverStrings
+import com.radiko.platform.ConnectionType
+import com.radiko.platform.PlatformConnectionInfo
 import com.radiko.platform.PlatformRuntimeInfo
 import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.program.programAt
@@ -117,6 +125,12 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.rememberScrollState
+import kotlin.math.roundToInt
 import androidx.compose.foundation.border
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -186,6 +200,32 @@ fun HomeScreen(
     LaunchedEffect(playerState.currentAreaId) {
         searchViewModel.loadPopular(playerState.currentAreaId)
     }
+    // 今日话题、连着听、飙升榜（发现页，canvas「第三步」）。
+    val chainPlayer = remember { RadikoAppGraph.chainPlayer }
+    val chain by chainPlayer.chain.collectAsState()
+    val topicsRepository = remember { RadikoAppGraph.topicsRepository }
+    val trendRepository = remember { RadikoAppGraph.trendRepository }
+    val topicDays by topicsRepository.days.collectAsState()
+    val trend by trendRepository.programs.collectAsState()
+    val topicArea = playerState.currentAreaId.takeIf { it != ALL_AREAS_ID } ?: "JP13"
+    var askedArea by remember { mutableStateOf<String?>(null) }
+    var chartTab by rememberSaveable { mutableStateOf(ChartTab.Trend) }
+    val discoverScroll = rememberScrollState()
+    // 打开着发现页才去取（第一次要几十个请求）。
+    LaunchedEffect(tab == MainTab.Search, topicArea) {
+        if (tab != MainTab.Search) return@LaunchedEffect
+        trendRepository.refresh()
+        topicsRepository.load(topicArea)
+        askedArea = topicArea
+    }
+    // 以前打开过发现页的：先读出上次存的；不在用流量时，过几秒在后台取好当天的，切过去就是整块。
+    LaunchedEffect(Unit) {
+        if (!topicsRepository.restore() || PlatformConnectionInfo.currentConnectionType() == ConnectionType.CELLULAR) return@LaunchedEffect
+        delay(5_000L)
+        topicsRepository.load(topicArea)
+    }
+    /** 打开播放页。连着听时换来换去，不取每个台的节目表和歌。 */
+    fun openPlayer(stationId: String) = nowPlayingViewModel.show(stationId, load = chainPlayer.chain.value == null)
     // 离开搜索（换分区、去播放页、设提醒）时先让搜索框失去焦点、收起键盘：
     // 不然输入框的光标小水滴会留在播放页上面，键盘收起时还会让播放页推上来的动画卡一下。
     val focusManager = LocalFocusManager.current
@@ -198,6 +238,8 @@ fun HomeScreen(
         keyboard?.hide()
         focusManager.clearFocus(force = true)
     }
+    // 点进搜索框又去滑发现页：不搜了，收起键盘和最近搜索。
+    LaunchedEffect(discoverScroll.isScrollInProgress) { if (discoverScroll.isScrollInProgress && tab == MainTab.Search) leaveSearchField() }
     fun selectTab(next: MainTab) {
         if (next != tab) leaveSearchField()
         if (next != tab) {
@@ -230,7 +272,7 @@ fun HomeScreen(
         sheets.dismiss()
         val start = parseTokyoCompactTimestamp(program.startAt)
         playerViewModel.playTimefree(program, offset = if (at != null && start != null) at - start else Duration.ZERO, autoPlay = true)
-        nowPlayingViewModel.show(program.stationId)
+        openPlayer(program.stationId)
     }
     fun playStation(stationId: String) {
         leaveSearchField()
@@ -245,7 +287,7 @@ fun HomeScreen(
         leaveSearchField()
         sheets.dismiss()
         laterPlayer.play(item)
-        nowPlayingViewModel.show(item.stationId)
+        openPlayer(item.stationId)
     }
     /** 加到稍后听；已经在里面的移出去。都能撤销。 */
     fun toggleLater(item: LaterItem) {
@@ -322,7 +364,7 @@ fun HomeScreen(
             if (entry.replay && entry.programStartAt != null && entry.programEndAt != null && start != null) {
                 val program = ProgramEntry(entry.stationId, entry.title, "", entry.performer.ifBlank { null }, entry.programStartAt, entry.programEndAt, null, entry.imageUrl, null)
                 playerViewModel.playTimefree(program, offset = position?.let { it - start } ?: Duration.ZERO, autoPlay = true)
-                nowPlayingViewModel.show(entry.stationId)
+                openPlayer(entry.stationId)
             } else {
                 playerViewModel.playStation(entry.stationId)
             }
@@ -396,6 +438,10 @@ fun HomeScreen(
         },
     )
 
+    /** 弹层里点进去的叠在上面，页面上点的换掉原来那张。 */
+    fun openTopic(topic: Topic, dayKey: String, areaId: String) = openSheet(Sheet.Topic(topic, dayKey, areaId), inside = sheets.pages.isNotEmpty())
+    val chainNow = chain?.let { ChainNow(it.topic.id, it.talk.id, playerState.isPlaying || playerState.isLoading) }
+
     val personActions = PersonActions(
         onToggleSaved = libraryRepository::togglePerson,
         onGuestAlerts = { person, on ->
@@ -431,6 +477,42 @@ fun HomeScreen(
             delay(30_000L)
             value = Clock.System.now()
         }
+    }
+    val topicDay = topicDays[topicArea]?.takeIf { askedArea == topicArea || it.isFresh(clockNow) }
+    val discover = remember(topicDay, askedArea == topicArea, trend, searchState.popular, searchState.popularAreaId, topicArea, clockNow, chainNow, chartTab, strings) {
+        DiscoverModel(
+            day = topicDay,
+            settled = askedArea == topicArea,
+            trend = trend,
+            popular = searchState.popular,
+            topicArea = strings.areaLabel(topicDay?.areaId ?: topicArea),
+            popularArea = strings.areaLabel(searchState.popularAreaId ?: topicArea),
+            nationwide = strings.areaLabel(ALL_AREAS_ID),
+            now = clockNow,
+            chain = chainNow,
+            chartTab = chartTab,
+            onChartTab = { chartTab = it },
+            canPlayTopic = { chainPlayer.playable(it).isNotEmpty() },
+            onOpenTopic = { topic -> topicDay?.let { openTopic(topic, it.dayKey, it.areaId) } },
+            onPlayTopic = { topic ->
+                val day = topicDay
+                if (day != null) {
+                    // 正在听的就是它：只是暂停、接着放，不打开播放页。
+                    val fresh = chainPlayer.chain.value?.topic?.id != topic.id
+                    leaveSearchField()
+                    chainPlayer.play(topic, day.dayKey, day.areaId)
+                    if (fresh) {
+                        sheets.dismiss()
+                        chainPlayer.chain.value?.let { openPlayer(it.talk.stationId) }
+                    }
+                }
+            },
+            onSeeAll = { openSheet(Sheet.Discover(it)) },
+            chart = ChartActions(
+                onReplay = { program, at -> program.toProgramEntry()?.let { replay(it, at) } },
+                onOpenDetail = { openSheet(Sheet.Program(it), inside = sheets.pages.isNotEmpty()) },
+            ),
+        )
     }
     val preferredAreaIds by rememberUpdatedState(
         listOfNotNull(playerState.currentAreaId.takeIf { it != ALL_AREAS_ID }, playerState.playbackAreaId),
@@ -484,10 +566,11 @@ fun HomeScreen(
         stationGridState.scrollToItem(0)
     }
 
-    LaunchedEffect(nowPlayingState.isVisible, playerState.currentStation?.id) {
+    LaunchedEffect(nowPlayingState.isVisible, playerState.currentStation?.id, chain == null) {
         val stationId = playerState.currentStation?.id
-        if (nowPlayingState.isVisible && stationId != null && stationId != nowPlayingState.stationId) {
-            nowPlayingViewModel.show(stationId)
+        // 不再连着听了：节目表和歌还没取，补上。
+        if (nowPlayingState.isVisible && stationId != null && (stationId != nowPlayingState.stationId || nowPlayingState.isQuiet && chain == null)) {
+            openPlayer(stationId)
         }
     }
 
@@ -534,12 +617,17 @@ fun HomeScreen(
             toggleLater = { latestToggleLater(it) },
             openProgram = { target -> latestOpenSheet(Sheet.Program(target), inside) },
             openReader = { text -> latestOpenSheet(Sheet.Read(text), inside) },
+            openTopic = { topic, dayKey, areaId -> latestOpenSheet(Sheet.Topic(topic, dayKey, areaId), inside) },
         )
         val appActions = remember { actionsFor(inside = false) }
         val sheetActions = remember { actionsFor(inside = true) }
         // 用户点了翻译、没翻成：说明原因。
         val translateCopy = translateStrings()
         LaunchedEffect(translateCopy) { RadikoAppGraph.textTranslator.problems.collect { appActions.say(translateCopy.failed(it)) } }
+        val discoverCopy = discoverStrings()
+        LaunchedEffect(discoverCopy) { chainPlayer.events.collect { appActions.say(if (it == ChainEvent.Finished) discoverCopy.finished else discoverCopy.skipped) } }
+        var headerFocused by remember { mutableStateOf(false) }
+        val headerSearch = remember { arrayOf(Rect.Zero, Rect.Zero) }
         CompositionLocalProvider(LocalTour provides tour, LocalHomeCovered provides homeCovered, LocalAppActions provides appActions) {
         BoxWithConstraints(
             modifier = Modifier
@@ -552,7 +640,12 @@ fun HomeScreen(
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Initial)
                             if (event.type == PointerEventType.Press) {
-                                event.changes.firstOrNull()?.let { tour.onPress(it.position + rootOffset) }
+                                event.changes.firstOrNull()?.let {
+                                    val at = it.position + rootOffset
+                                    tour.onPress(at)
+                                    // 桌面：按在搜索框和下面的最近搜索外面，就是离开搜索框。
+                                    if (headerFocused && headerSearch.none { area -> area.contains(at) }) focusManager.clearFocus()
+                                }
                             }
                         }
                     }
@@ -623,7 +716,9 @@ fun HomeScreen(
                             searchActions.onQueryChange(query)
                         },
                         onSubmit = { searchActions.onSubmit(searchState.query) },
-                        nav = { HeaderNav(current = tab.takeIf { it != MainTab.Search }, onSelect = { selectTab(it) }) },
+                        onSearchFocus = { headerFocused = it },
+                        onSearchPlaced = { headerSearch[0] = it },
+                        nav = { HeaderNav(current = tab, onSelect = { selectTab(it) }) },
                         onOpenSettings = onOpenSettings,
                     )
                 }
@@ -656,7 +751,6 @@ fun HomeScreen(
                     MainTab.Search -> SearchScreen(
                         state = searchState,
                         recentSearches = library.recentSearches,
-                        areaLabel = strings.areaLabel(playerState.currentAreaId.takeIf { it != ALL_AREAS_ID } ?: "JP13"),
                         scopeLabel = strings.areaLabel(ALL_AREAS_ID),
                         stationMatches = stationMatches,
                         wide = wide,
@@ -665,6 +759,8 @@ fun HomeScreen(
                         favoriteProgramKeys = favoriteProgramKeys,
                         favoriteStationIds = favoriteStationIds,
                         actions = searchActions,
+                        discover = discover,
+                        discoverScroll = discoverScroll,
                         modifier = if (wide) Modifier else Modifier.statusBarsPadding(),
                         hint = if (tourState.welcomeSeen && !tourState.searchHintSeen) {
                             {
@@ -711,7 +807,7 @@ fun HomeScreen(
                                     canTrigger = { stationGridState.isScrolledToBottom() },
                                     onTrigger = {
                                         playerState.currentStation?.let { station ->
-                                            nowPlayingViewModel.show(station.id)
+                                            openPlayer(station.id)
                                         }
                                     },
                                 ),
@@ -787,12 +883,12 @@ fun HomeScreen(
                         },
                         onClick = {
                             playerState.currentStation?.let { station ->
-                                nowPlayingViewModel.show(station.id)
+                                openPlayer(station.id)
                             }
                         },
                         onSwipeUp = {
                             playerState.currentStation?.let { station ->
-                                nowPlayingViewModel.show(station.id)
+                                openPlayer(station.id)
                             }
                         },
                         drivingModeEnabled = drivingModeEnabled,
@@ -801,6 +897,17 @@ fun HomeScreen(
                         fallbackProgram = barProgram,
                         applyNavigationBarPadding = wide || drivingModeEnabled,
                         wide = wide,
+                        heading = chain?.let { current ->
+                            val topics = remember(current.topic) { listOf(current.topic) }
+                            rememberTopicTexts(topics).topic(current.topic).title
+                        },
+                        headingCount = chain?.let { "${it.index + 1} / ${it.items.size}" },
+                        onNext = chain?.takeIf { it.hasNext }?.let { current ->
+                            {
+                                haptic()
+                                chainPlayer.jump(current.index + 1)
+                            }
+                        },
                         modifier = Modifier.align(Alignment.BottomCenter),
                     )
                 }
@@ -913,6 +1020,18 @@ fun HomeScreen(
                         is Sheet.Song -> SongCard(sheet.song, sheet.heard, wide, library, onShare = { shareSong(sheet.song, it) }, onPlay = ::playHeard)
                         is Sheet.Share -> SharePage(sheet.moment)
                         is Sheet.Read -> ReaderPage(sheet.text)
+                        is Sheet.Topic -> TopicPage(
+                            topic = sheet.topic,
+                            dayKey = sheet.dayKey,
+                            areaName = strings.areaLabel(sheet.areaId),
+                            playable = remember(sheet.topic, clockNow) { chainPlayer.playable(sheet.topic) },
+                            chain = chainNow?.takeIf { it.topicId == sheet.topic.id },
+                            now = clockNow,
+                            onToggle = { chainPlayer.play(sheet.topic, sheet.dayKey, sheet.areaId) },
+                            onPlayFrom = { chainPlayer.play(sheet.topic, sheet.dayKey, sheet.areaId, it) },
+                            onPlayPart = { replay(it.toProgram(), Instant.fromEpochMilliseconds(it.parts[0].start)) },
+                        )
+                        is Sheet.Discover -> DiscoverFull(sheet.page, discover)
                         Sheet.Songs -> SongListPage(
                             library = library,
                             onOpen = { sheetActions.openSong(it.ref, null) },
@@ -934,6 +1053,33 @@ fun HomeScreen(
                 }
             }
             RowMenu(rowMenu, onDismiss = { rowMenu = null })
+
+            // 桌面：点进顶栏的搜索框、还没输入时，下面浮着最近搜索。
+            AnimatedVisibility(
+                visible = wide && headerFocused && searchState.query.isBlank() && library.recentSearches.isNotEmpty(),
+                enter = fadeIn(tween(200)) + slideInVertically(tween(260, easing = RadikoMotion.Ease)) { -it / 8 },
+                exit = fadeOut(tween(140)),
+                modifier = Modifier.offset { IntOffset((headerSearch[0].left - rootOffset.x).roundToInt(), (headerSearch[0].bottom - rootOffset.y + 8.dp.toPx()).roundToInt()) },
+            ) {
+                val palette = radikoPalette()
+                RecentSearches(
+                    items = library.recentSearches,
+                    wrap = true,
+                    onSearch = { query ->
+                        selectTab(MainTab.Search)
+                        searchActions.onSubmit(query)
+                    },
+                    onRemove = searchActions.onRemoveRecent,
+                    onClear = searchActions.onClearRecent,
+                    modifier = Modifier
+                        .onGloballyPositioned { headerSearch[1] = it.boundsInWindow() }
+                        .width(with(LocalDensity.current) { headerSearch[0].width.toDp() })
+                        .shadow(18.dp, RoundedCornerShape(14.dp), ambientColor = palette.shadow, spotColor = palette.shadow)
+                        .background(palette.page, RoundedCornerShape(14.dp))
+                        .border(1.dp, palette.lineStrong, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                )
+            }
 
             // 听完了稍后听里的一档：播放页开着时在播放页里倒数，不然浮在播放条上面。
             AnimatedVisibility(
@@ -1092,6 +1238,9 @@ private fun HomeHeader(
     query: String,
     onQueryChange: (String) -> Unit,
     onSubmit: () -> Unit,
+    onSearchFocus: (Boolean) -> Unit,
+    /** 搜索框在窗口里的位置：最近搜索浮在它下面。 */
+    onSearchPlaced: (Rect) -> Unit,
     /** 桌面：地区后面的分区导航。 */
     nav: @Composable () -> Unit,
     onOpenSettings: () -> Unit,
@@ -1135,9 +1284,11 @@ private fun HomeHeader(
                 placeholder = strings.searchProgramsPlaceholder,
                 onSubmit = onSubmit,
                 clearLabel = strings.clearAction,
+                onFocusChange = onSearchFocus,
                 modifier = Modifier
                     .width(340.dp)
-                    .padding(end = 8.dp),
+                    .padding(end = 8.dp)
+                    .onGloballyPositioned { onSearchPlaced(it.boundsInWindow()) },
             )
         }
         HeaderIconButton(

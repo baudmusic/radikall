@@ -219,6 +219,8 @@ internal fun PlayerTopBar(
     wide: Boolean = false,
     /** 分享这一刻；为 null 时不出现（还没有节目、这个台没有回听）。 */
     onShare: (() -> Unit)? = null,
+    /** 连着听时台名那里换成话题名和第几档。 */
+    heading: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val strings = appStrings()
     val stationName = station?.name ?: strings.unknownStationFallback
@@ -238,7 +240,9 @@ internal fun PlayerTopBar(
             iconSize = 24.dp,
             hoverTint = if (colors.onStage) colors.ink else radikoPalette().accent,
         )
-        if (wide) {
+        if (heading != null) {
+            heading(Modifier.weight(1f))
+        } else if (wide) {
             Text(stationName, style = playerTextStyle(16, FontWeight.SemiBold), color = colors.ink, maxLines = 1)
             subtitle?.let { Text(it, style = playerTextStyle(13), color = colors.ink2, maxLines = 1) }
             Spacer(Modifier.weight(1f))
@@ -545,6 +549,9 @@ internal fun HeroBody(
     program: ProgramEntry? = null,
     /** 点标题：打开节目主页。 */
     onOpenProgram: (() -> Unit)? = null,
+    /** 连着听时换成一段一档的进度条，按钮多两个：上一档、下一档。 */
+    scrubber: (@Composable (Modifier) -> Unit)? = null,
+    steps: TransportSteps? = null,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         ProgramCover(imageUrl = model.imageUrl, station = station, panelColor = colors.panel)
@@ -563,7 +570,7 @@ internal fun HeroBody(
             modifier = Modifier.padding(top = if (wide) 18.dp else 16.dp),
             label = "program_heading",
         ) { shown -> ProgramHeading(model = shown, colors = colors, wide = wide, modifier = if (onOpenProgram == null) Modifier else Modifier.quietClick(onClick = onOpenProgram)) }
-        HeroScrubber(model, colors, onSeek, describe, Modifier.padding(top = 14.dp))
+        if (scrubber != null) scrubber(Modifier.padding(top = 14.dp)) else HeroScrubber(model, colors, onSeek, describe, Modifier.padding(top = 14.dp))
         TransportRow(
             replay = replay,
             isPlaying = isPlaying,
@@ -572,6 +579,7 @@ internal fun HeroBody(
             onRewind = onRewind,
             onForward = onForward,
             colors = colors,
+            steps = steps,
             modifier = Modifier.padding(top = 10.dp),
         )
         // 歌单取到以后这一条展开淡入；收起时用最后那首把动画放完。

@@ -134,17 +134,20 @@ internal class RowColor private constructor(private val base: Lab, private val f
     fun outline(alpha: Float): Color = base.toColor(alpha)
 
     companion object {
+        /** 五档颜色，从最深（最低音）到最浅。一天的谱（发现页）也用回听那一组。 */
+        fun stops(live: Boolean, dark: Boolean): LongArray = when {
+            live && dark -> longArrayOf(0x35629B, 0x4072AF, 0x7FA3D3, 0xBCD0EA, 0xF8F6F8)
+            live -> longArrayOf(0x2B5488, 0x3764A0, 0x4072AF, 0x7297C6, 0xA3BBDB)
+            dark -> longArrayOf(0xEF6F76, 0xFE9495, 0xFFB5A9, 0xFFD6C6, 0xFFF4E5)
+            else -> longArrayOf(0xEF6F76, 0xF7828A, 0xFE9495, 0xFFAFA2, 0xFFC9AE)
+        }
+
         /**
          * 用户定的两组颜色：直播 #4072AF 和 #F8F6F8，回听 #FE9495 和 #FFF4E5。从低音到高音五档，中间按 OKLab 过渡。
          * 浅色模式主色在正中间，往下深、往上浅；深色模式主色在第二档，一路亮到那个浅色。
          */
         fun rows(live: Boolean, dark: Boolean, rows: Int): List<RowColor> {
-            val stops = when {
-                live && dark -> longArrayOf(0x35629B, 0x4072AF, 0x7FA3D3, 0xBCD0EA, 0xF8F6F8)
-                live -> longArrayOf(0x2B5488, 0x3764A0, 0x4072AF, 0x7297C6, 0xA3BBDB)
-                dark -> longArrayOf(0xEF6F76, 0xFE9495, 0xFFB5A9, 0xFFD6C6, 0xFFF4E5)
-                else -> longArrayOf(0xEF6F76, 0xF7828A, 0xFE9495, 0xFFAFA2, 0xFFC9AE)
-            }.map(::lab)
+            val stops = stops(live, dark).map(::lab)
             fun at(p: Float): Lab {
                 val x = p.coerceIn(0f, 1f) * (stops.size - 1)
                 val i = min(stops.size - 2, x.toInt())

@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -23,6 +25,10 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.radiko.i18n.appStrings
+import com.radiko.i18n.discoverStrings
+
+/** 连着听时最外边的两个键：上一档、下一档；没有时为 null。 */
+internal class TransportSteps(val onPrevious: (() -> Unit)?, val onNext: (() -> Unit)?)
 
 /**
  * 后退 15 秒 / 播放（64dp）/ 前进 30 秒。对应的回调为 null 时按钮置灰、不能按：
@@ -39,13 +45,15 @@ internal fun TransportRow(
     onForward: (() -> Unit)?,
     colors: HeroColors,
     modifier: Modifier = Modifier,
+    steps: TransportSteps? = null,
 ) {
     val strings = appStrings()
     Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally),
+        modifier = modifier.fillMaxWidth().then(if (steps == null) Modifier else Modifier.wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 380.dp).fillMaxWidth()),
+        horizontalArrangement = if (steps == null) Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally) else Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (steps != null) RoundControl(discoverStrings().previousProgram, steps.onPrevious) { Icon(PlayerIcons.StepPrevious, contentDescription = null, tint = colors.ink, modifier = Modifier.size(24.dp)) }
         SkipButton(forward = false, seconds = 15, label = strings.rewind15, onClick = onRewind, colors = colors)
 
         val playLabel = when {
@@ -88,6 +96,7 @@ internal fun TransportRow(
         }
 
         SkipButton(forward = true, seconds = 30, label = strings.forward30, onClick = onForward, colors = colors)
+        if (steps != null) RoundControl(discoverStrings().nextProgram, steps.onNext) { Icon(PlayerIcons.StepNext, contentDescription = null, tint = colors.ink, modifier = Modifier.size(24.dp)) }
     }
 }
 
@@ -98,7 +107,10 @@ private fun SkipButton(
     label: String,
     onClick: (() -> Unit)?,
     colors: HeroColors,
-) {
+) = RoundControl(label, onClick) { SkipIcon(forward = forward, seconds = seconds, tint = colors.ink) }
+
+@Composable
+private fun RoundControl(label: String, onClick: (() -> Unit)?, icon: @Composable () -> Unit) {
     // 前进后退：悬停放大到 110%，按下缩到 90%（手机上 88%，松手弹回，有轻触感）；置灰时不动。
     val interactionSource = remember { MutableInteractionSource() }
     val haptic = rememberTouchHaptic()
@@ -120,6 +132,6 @@ private fun SkipButton(
             .alpha(if (onClick == null) 0.35f else 1f),
         contentAlignment = Alignment.Center,
     ) {
-        SkipIcon(forward = forward, seconds = seconds, tint = colors.ink)
+        icon()
     }
 }

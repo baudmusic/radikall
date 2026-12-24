@@ -26,8 +26,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +36,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
@@ -126,17 +127,14 @@ internal fun dayAndClock(startAt: String): Pair<String, String> {
 
 /**
  * 节目搜索（canvas「第五轮 · 搜索」「多语言搜索」）。
- * 还没输入：最近搜索 + 「大家在回听」（回听人气排行，一列像目录一样的字）。
+ * 还没输入：发现页（[Discover]）；点进搜索框时多一行最近搜索。
  * 有结果：「按 … 搜索」一行（换过写法时）、筛选、最佳匹配、正在播 / 将播出 / 可以回听、折起来的「只在介绍里提到」。
- * 桌面：搜索框在顶栏里，人气排行放右边一栏。
+ * 桌面：搜索框在顶栏里，榜单放右边一栏。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SearchScreen(
     state: SearchUiState,
     recentSearches: List<String>,
-    /** 人气排行的地区（「东京 · 过去 7 天」）。 */
-    areaLabel: String,
     /** 节目搜索的范围（「全国 · 共 12 档」）。 */
     scopeLabel: String,
     /** 搜到的电台（跨区：台名、台号、地区名）。 */
@@ -147,6 +145,10 @@ internal fun SearchScreen(
     favoriteProgramKeys: Set<String>,
     favoriteStationIds: Set<String>,
     actions: SearchActions,
+    /** 还没输入时的内容：今日话题、飙升榜。桌面上搜出结果以后，榜放右边。 */
+    discover: DiscoverModel,
+    /** 滚到哪里由外面记着：换到别的分区再回来，还在原处。 */
+    discoverScroll: ScrollState,
     modifier: Modifier = Modifier,
     /** 还没输入时最上面的提示（新版导览「用中文也能搜」）。 */
     hint: (@Composable () -> Unit)? = null,
@@ -154,6 +156,7 @@ internal fun SearchScreen(
     val strings = appStrings()
     val palette = radikoPalette()
     val bottom = PaddingValues(bottom = 140.dp)
+    var focused by remember { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxSize()) {
         if (showField) {
             StationSearchField(
@@ -161,56 +164,25 @@ internal fun SearchScreen(
                 onQueryChange = actions.onQueryChange,
                 placeholder = strings.searchProgramsPlaceholder,
                 height = 42.dp,
-                autoFocus = state.query.isEmpty(),
+                onFocusChange = { focused = it },
                 onSubmit = { actions.onSubmit(state.query) },
                 clearLabel = strings.clearAction,
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 9.dp),
             )
         }
         LoadingLine(visible = state.loading, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-        val side = if (wide) 32.dp else 16.dp
-        // 「大家在回听」：数据到了才整块出现（不先出一个空标题）；标题淡入，下面一行行错开 35ms 浮上来。
-        val popularShownAt = remember(state.popular) { if (state.popular.isEmpty()) null else TimeSource.Monotonic.markNow() }
-        val popular: LazyListScope.() -> Unit = {
-            if (state.popular.isNotEmpty()) {
-                item(key = "rank-head") {
-                    SectionHead(strings.popularTitle, Modifier.padding(top = 8.dp).staggeredEnter(0, popularShownAt)) {
-                        Text(strings.popularSubtitle(areaLabel), style = playerTextStyle(12), color = palette.ink2)
-                    }
-                }
-            }
-            state.popular.take(if (wide) 10 else 8).forEachIndexed { index, program ->
-                item(key = "rank:${program.stationId}@${program.startAt}") {
-                    RankRow(
-                        rank = index + 1,
-                        program = program,
-                        onClick = { actions.onOpenDetail(DetailTarget(program.stationId, program.title, program.performer, program.startAt, program.endAt, program.imageUrl)) },
-                        modifier = Modifier.staggeredEnter(index + 1, popularShownAt),
-                    )
-                }
+        if (showField) {
+            AnimatedVisibility(
+                visible = focused && state.query.isBlank() && recentSearches.isNotEmpty(),
+                enter = expandVertically(tween(300, easing = RadikoMotion.EaseSlide)) + fadeIn(tween(240, delayMillis = 60)),
+                exit = shrinkVertically(tween(260, easing = RadikoMotion.EaseSlide)) + fadeOut(tween(140)),
+            ) {
+                RecentSearches(recentSearches, wrap = false, onSearch = actions.onSubmit, onRemove = actions.onRemoveRecent, onClear = actions.onClearRecent, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp))
             }
         }
+        val side = if (wide) 32.dp else 16.dp
         if (state.query.isBlank()) {
-            LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = side).widthLimit(wide), contentPadding = bottom) {
-                if (hint != null) {
-                    item(key = "tour-hint") {
-                        Box(modifier = Modifier.padding(top = 14.dp, bottom = 4.dp)) { hint() }
-                    }
-                }
-                if (recentSearches.isNotEmpty()) {
-                    item {
-                        SectionHead(strings.recentSearches, Modifier.padding(top = 8.dp)) {
-                            Text(strings.clearAction, style = playerTextStyle(13), color = palette.ink2, modifier = Modifier.clickable(onClick = actions.onClearRecent))
-                        }
-                        FlowRow(modifier = Modifier.padding(top = 12.dp, bottom = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            recentSearches.forEach { query ->
-                                Chip(text = query, onClick = { actions.onSubmit(query) }, onRemove = { actions.onRemoveRecent(query) })
-                            }
-                        }
-                    }
-                }
-                popular()
-            }
+            Discover(discover, wide, discoverScroll, Modifier.padding(horizontal = side), hint)
             return@Column
         }
         Row(modifier = Modifier.fillMaxSize().padding(horizontal = side), horizontalArrangement = Arrangement.spacedBy(64.dp)) {
@@ -218,13 +190,11 @@ internal fun SearchScreen(
                 results(state, scopeLabel, stationMatches, wide, reminderIds, favoriteProgramKeys, favoriteStationIds, actions)
             }
             if (wide) {
-                LazyColumn(modifier = Modifier.width(380.dp).fillMaxSize(), contentPadding = bottom) { popular() }
+                Column(modifier = Modifier.width(420.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 140.dp)) { DiscoverAside(discover, Modifier.padding(top = 14.dp)) }
             }
         }
     }
 }
-
-private fun Modifier.widthLimit(wide: Boolean): Modifier = this
 
 private fun LazyListScope.results(
     state: SearchUiState,
@@ -651,36 +621,7 @@ private fun StationMatches(
 }
 
 @Composable
-private fun RankRow(rank: Int, program: PopularProgram, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val palette = radikoPalette()
-    val (day, clock) = dayAndClock(program.startAt)
-    val station = StationRegistry.getStation(program.stationId)?.name ?: program.stationId
-    Row(
-        modifier = modifier.fillMaxWidth().clickable(onClick = onClick).bottomHairline(palette.line).padding(vertical = 11.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Text(
-            rank.toString(),
-            style = playerTextStyle(13, FontWeight.SemiBold),
-            color = if (rank <= 3) palette.accent else palette.ink3,
-            modifier = Modifier.width(20.dp).padding(top = 2.dp),
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(program.title, style = playerTextStyle(15, FontWeight.Medium, 1.4f), color = palette.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                listOf(station, "$day $clock", program.performer).filter { it.isNotBlank() }.joinToString(" · "),
-                style = playerTextStyle(12),
-                color = palette.ink2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun Chip(text: String, onClick: () -> Unit, onRemove: () -> Unit) {
+internal fun QueryChip(text: String, onClick: () -> Unit, onRemove: () -> Unit) {
     val palette = radikoPalette()
     Row(
         modifier = Modifier

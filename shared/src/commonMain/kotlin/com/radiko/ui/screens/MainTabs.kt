@@ -123,7 +123,7 @@ private fun TabItem(icon: ImageVector, label: String, selected: Boolean, onClick
 internal fun HeaderNav(current: MainTab?, onSelect: (MainTab) -> Unit, modifier: Modifier = Modifier) {
     val strings = appStrings()
     Row(modifier = modifier.padding(start = 26.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        listOf(MainTab.Radio to strings.tabRadio, MainTab.Mine to strings.tabMine).forEach { (tab, label) ->
+        listOf(MainTab.Radio to strings.tabRadio, MainTab.Search to strings.tabSearch, MainTab.Mine to strings.tabMine).forEach { (tab, label) ->
             NavItem(label = label, selected = tab == current, onClick = { onSelect(tab) })
         }
     }

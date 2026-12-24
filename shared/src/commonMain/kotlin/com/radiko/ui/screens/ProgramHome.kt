@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.radiko.content.Chapter
@@ -533,7 +534,7 @@ private fun EpisodeRow(
                     Text(copy.daysLeft(days), style = playerTextStyle(12, lineHeight = 1.5f), color = palette.ink2)
                 }
             }
-            if (open && hasHighlights) HighlightRows(translate, auto, title, program, onPlayAt)
+            if (open && hasHighlights) HighlightRows(translate, auto, title, program, onPlayAt = onPlayAt)
             if (open && (onRead != null || onToggleLater != null)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp), modifier = Modifier.padding(top = 2.dp)) {
                     onRead?.let { TextLink(tcopy.readFull, size = 13, onClick = it) }
@@ -571,7 +572,7 @@ internal fun expiresText(copy: com.radiko.i18n.SavedStrings, now: Instant): Stri
 
 /** 这一期的三段看点：时刻和标题，点了从那里听。译文和播放页的时间轴共用。取之前先占着三行的地方，没有看点的再收起来。 */
 @Composable
-private fun HighlightRows(translate: Translate, auto: Boolean, title: String, program: ProgramEntry, onPlayAt: (Long) -> Unit) {
+internal fun HighlightRows(translate: Translate, auto: Boolean, title: String, program: ProgramEntry, top: Dp = 6.dp, lines: Int = 1, onPlayAt: (Long) -> Unit) {
     val strings = appStrings()
     val tcopy = translateStrings()
     val palette = radikoPalette()
@@ -584,7 +585,7 @@ private fun HighlightRows(translate: Translate, auto: Boolean, title: String, pr
     val sources = remember(parts) { parts.orEmpty().filter { it.needsTranslation }.map { it.source } }
     WantTexts(translate, auto, TextFormat.Part, title, sources)
     if (parts?.isEmpty() == true) return
-    Column(modifier = Modifier.padding(top = 6.dp).heightIn(min = 100.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(modifier = Modifier.padding(top = top).heightIn(min = 100.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         parts?.forEach { part: Chapter ->
             val translated = if (auto && part.needsTranslation) chapterText(translate.text(TextFormat.Part, part.source)) else null
             val label = part.song?.let { "♪ ${it.title}" } ?: chapterTitle(strings, part, translated)
@@ -605,7 +606,7 @@ private fun HighlightRows(translate: Translate, auto: Boolean, title: String, pr
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(time, style = playerTextStyle(13, FontWeight.Medium), color = palette.info, modifier = Modifier.width(40.dp))
-                Text(label, style = playerTextStyle(13), color = animatedHoverTint(interaction, rest = palette.ink), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).fadeInOnChange(translated != null))
+                Text(label, style = playerTextStyle(13), color = animatedHoverTint(interaction, rest = palette.ink), maxLines = lines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = if (lines > 1) 3.dp else 0.dp).fadeInOnChange(translated != null))
             }
         }
     }

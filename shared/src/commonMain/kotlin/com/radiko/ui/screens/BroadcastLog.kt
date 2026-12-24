@@ -210,7 +210,7 @@ internal fun BroadcastLog(
     for (row in logRows(entries, nowCompact, replaying = replayingStartAt != null)) {
         when (row) {
             is LogRow.Day -> dayKeyDate(row.dayKey)?.let { day ->
-                rows += MotionRow("d:${row.dayKey}") { DayLine(strings.monthDayWeekday(day.monthNumber, day.dayOfMonth, day.dayOfWeek), metrics) }
+                rows += key(row.dayKey) { MotionRow("d:${row.dayKey}") { DayLine(strings.monthDayWeekday(day.monthNumber, day.dayOfMonth, day.dayOfWeek), metrics) } }
             }
             LogRow.Now -> rows += MotionRow(NOW_ROW) { NowLine(time = calendarClock(nowCompact), metrics = metrics) }
             is LogRow.Program -> rows.addSection(sections[next++], shownFilter, metrics)
@@ -876,14 +876,14 @@ private fun SongLine(
  * [onClick] 为 null 时置灰、不能点。歌和可回听的节目共用。
  */
 @Composable
-internal fun PlayCircle(label: String, onClick: (() -> Unit)?, modifier: Modifier = Modifier) {
+internal fun PlayCircle(label: String, onClick: (() -> Unit)?, modifier: Modifier = Modifier, size: Dp = 32.dp) {
     val palette = radikoPalette()
     val interactionSource = remember { MutableInteractionSource() }
     val frame = animatedFrame(interactionSource, restColor = palette.lineStrong, hoverScale = 1.08f, pressScale = 0.94f)
     val glyph = animatedHoverTint(interactionSource, rest = palette.ink, hover = palette.lineHover)
     Box(
         modifier = modifier
-            .size(32.dp)
+            .size(size)
             .then(if (onClick == null) Modifier else Modifier.scaled(frame))
             .clip(CircleShape)
             .then(if (onClick == null) Modifier.border(1.dp, palette.lineStrong, CircleShape) else Modifier.frameBorder(1.dp, frame, CircleShape))

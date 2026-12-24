@@ -2,6 +2,7 @@ package com.radiko.player
 
 import com.radiko.station.Station
 import com.radiko.station.ProgramEntry
+import kotlin.time.Duration
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,9 +40,26 @@ sealed interface PlayerControlRequest {
     /** 暂停：回听时记住位置，直播时就是停止。 */
     data object Pause : PlayerControlRequest
 
+    /** 连着听时拖动系统进度条、后退 / 前进：去整个话题的这个位置（见 [PlaybackQueue]）。 */
+    data class QueueSeek(val offset: Duration) : PlayerControlRequest
+
+    /** 连着听时系统控件上的上一档（-1）、下一档（1）。 */
+    data class QueueStep(val by: Int) : PlayerControlRequest
+
     /** 暂停以后在系统控件上按播放：回听从记住的位置继续，直播重新连上直播点。 */
     data object Play : PlayerControlRequest
 }
+
+/**
+ * 连着听一个话题：系统控件上的进度条是整个话题一条线，能跳上一档、下一档，不是正在放的那一档节目自己的长度。
+ */
+class PlaybackQueue(
+    val duration: Duration,
+    val hasPrevious: Boolean,
+    val hasNext: Boolean,
+    /** 播到这个真实时刻，是整个话题的第几秒。 */
+    val offsetOf: (Instant) -> Duration,
+)
 
 interface RadioPlayer {
     val isPlaying: StateFlow<Boolean>
@@ -76,6 +94,9 @@ interface RadioPlayer {
     val playbackDateTime: StateFlow<Instant?> get() = NoPlaybackDateTime
 
     suspend fun play(request: StreamPlaybackRequest)
+
+    /** 连着听时系统控件照 [queue] 显示；null 是照正在放的那一档。没有系统媒体控件的平台不用管。 */
+    fun setQueue(queue: PlaybackQueue?) = Unit
     fun updateMetadata(station: Station, program: ProgramEntry?)
 
     /**

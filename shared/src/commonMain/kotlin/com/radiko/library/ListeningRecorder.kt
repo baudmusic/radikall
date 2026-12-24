@@ -15,6 +15,8 @@ import kotlinx.datetime.Clock
 class ListeningRecorder(
     private val library: LibraryRepository,
     private val clock: Clock = Clock.System,
+    /** 正在连着听：一个话题里换十来档，每档几分钟，不往「继续收听」里塞。 */
+    private val chaining: () -> Boolean = { false },
 ) {
     private var started = false
 
@@ -28,7 +30,7 @@ class ListeningRecorder(
             var lastEntry: HistoryEntry? = null
             states.collect { state ->
                 val now = clock.now().toEpochMilliseconds()
-                val entry = if (state.isPlaying) entryFor(state, now) else null
+                val entry = if (state.isPlaying && !chaining()) entryFor(state, now) else null
                 if (entry == null) {
                     // 停了：把最后的位置、时长记下来。
                     lastEntry?.let { library.recordListen(it.copy(listenedAtMillis = now, listenedMillis = now - sessionStart)) }

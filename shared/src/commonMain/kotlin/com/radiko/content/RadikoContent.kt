@@ -1,6 +1,8 @@
 package com.radiko.content
 
 import com.radiko.program.parseTokyoCompactTimestamp
+import com.radiko.program.tokyoCompactTimestamp
+import com.radiko.search.PopularProgram
 import com.radiko.text.nfkc
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -12,6 +14,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -127,6 +130,14 @@ class RadikoContentRepository(
 
         private suspend fun forget(key: String, entry: Entry<T>) = mutex.withLock { if (entries[key] === entry) entries = entries - key }
 
+        /** 从别的接口顺带拿到的：手上还没有时记下来，省一个请求。 */
+        suspend fun seed(key: String, value: T) = mutex.withLock {
+            val known = entries[key]
+            if (known != null && known.expires?.let { clock.now() < it } != false) return@withLock
+            val keep = keepFor(value)
+            entries = entries + (key to Entry(CompletableDeferred(value)).also { if (keep.isFinite()) it.expires = clock.now() + keep })
+        }
+
         @OptIn(ExperimentalCoroutinesApi::class)
         fun peek(key: String): T? = entries[key]?.request?.takeIf { it.isCompleted && it.getCompletionExceptionOrNull() == null }?.getCompleted()
     }
@@ -169,6 +180,15 @@ class RadikoContentRepository(
         val program = record(stationId, startAt)
         if (program == null || start == null || !program.hasChapter) return@get emptyList()
         parseChapters(getJson("$CONTENT_BASE/programs/${program.id}/chapters/highlights", RawHighlights.serializer())?.highlights.orEmpty(), start, emptyMap())
+    }
+
+    /** 飙升榜：正在升的 15 档，全国一份。每一档的登记资料也一起来了，记下来给看点、节目主页用。 */
+    internal suspend fun trend(): List<PopularProgram> = getJson("$CONTENT_BASE/programs/trend/list", RawTrend.serializer())?.programs.orEmpty().mapNotNull { program ->
+        val start = program.startAt?.let(::instantOf)?.let(::tokyoCompactTimestamp)
+        val end = instantOf(program.endAt)?.let(::tokyoCompactTimestamp)
+        if (program.stationId.isEmpty() || program.title.isEmpty() || start == null || end == null) return@mapNotNull null
+        program.id?.let { records.seed("${program.stationId}@$start", program.toRecord(it)) }
+        PopularProgram(program.stationId, program.title.replace(BLANKS, " ").trim(), program.performer.replace(BLANKS, " ").trim(), start, end, program.imageUrl.ifEmpty { null })
     }
 
     suspend fun season(id: String): Season? = seasons.get(id) {
@@ -223,6 +243,7 @@ class RadikoContentRepository(
         val TIMEOUT = 10.seconds
         val PENDING = 5.minutes
         val X_ACCOUNT = Regex("^\\w{1,15}$")
+        val BLANKS = Regex("[\\s\\u3000\\u00a0]+")
         val json = Json {
             ignoreUnknownKeys = true
             coerceInputValues = true
@@ -247,6 +268,11 @@ internal class RawRecord(
     val url: String = "",
     val rSeasonId: String = "",
     val genre: RawGenre? = null,
+    // 飙升榜里才用得到的几样。
+    val stationId: String = "",
+    val title: String = "",
+    val endAt: String = "",
+    val imageUrl: String = "",
 ) {
     fun toRecord(id: String) = ProgramRecord(
         id = id,
@@ -260,6 +286,9 @@ internal class RawRecord(
         music = genre?.program?.name == "音楽",
     )
 }
+
+@Serializable
+private class RawTrend(val programs: List<RawRecord> = emptyList())
 
 @Serializable
 internal class RawGenre(val program: RawName? = null)
