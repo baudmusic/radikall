@@ -51,7 +51,7 @@ export class Diagnostics {
   asrErrors: string[] = [];
   translations: { ttftMs: number | null; totalMs: number; lines: number; promptTokens?: number; completionTokens?: number; cacheHitTokens?: number }[] = [];
   translateErrors: string[] = [];
-  music = { yamnet: 0, nonJapanese: 0, unscreened: 0, speech: 0, trimmedSec: 0 };
+  music = { yamnet: 0, quiet: 0, nonJapanese: 0, unscreened: 0, speech: 0, trimmedSec: 0 };
   /** 直接用官方逐字稿、没送转写的段。 */
   script = { views: 0, sec: 0 };
   firstJaMs: number | null = null;
@@ -166,7 +166,7 @@ export class Diagnostics {
     const ja = this.jumps.map((j) => j.jaMs).filter((v): v is number => v != null);
     const zh = this.jumps.map((j) => j.zhMs).filter((v): v is number => v != null);
     if (ja.length > 0) lines.push(`换位置后首句：日文中位 ${fmtMs(median(ja))}，中文中位 ${fmtMs(median(zh))}（${this.jumps.length} 次）`);
-    lines.push(`跳过的音乐段：YAMNet ${this.music.yamnet}，非日语 ${this.music.nonJapanese}；两头剪掉 ${Math.round(this.music.trimmedSec)} s${this.music.unscreened ? `；未经音乐识别 ${this.music.unscreened}` : ""}`);
+    lines.push(`跳过的音乐段：YAMNet ${this.music.yamnet}，非日语 ${this.music.nonJapanese}；没人说话 ${this.music.quiet}；两头剪掉 ${Math.round(this.music.trimmedSec)} s${this.music.unscreened ? `；未经音乐识别 ${this.music.unscreened}` : ""}`);
     const errors = this.asrErrors.length + this.translateErrors.length + this.decodeErrors.length;
     if (errors > 0) lines.push(`错误 ${errors} 次（详见报告）`);
     return lines;
@@ -212,7 +212,7 @@ export class Diagnostics {
     const asrSec = this.asr.reduce((s, a) => s + a.audioSec, 0);
     push(`  ${this.asr.length} 段，${asrSec.toFixed(0)} s 音频（${this.customAsr ? "自定义服务，不估算费用" : `约 ¥${(asrSec * ASR_YUAN_PER_SEC).toFixed(3)}`}），上传 ${fmtMB(this.asr.reduce((s, a) => s + a.bytes, 0))}，往返中位 ${fmtMs(median(this.asr.map((a) => a.ms)))}，p90 ${fmtMs(p90(this.asr.map((a) => a.ms)))}`);
     push(`  官方逐字稿代替转写 ${this.script.views} 段，${this.script.sec.toFixed(0)} s`);
-    push(`  音乐段：YAMNet 跳过 ${this.music.yamnet}，两头剪掉 ${this.music.trimmedSec.toFixed(0)} s，Qwen3 非日语丢弃 ${this.music.nonJapanese}，未经音乐识别就送转写 ${this.music.unscreened}；说话段 ${this.music.speech}`);
+    push(`  音乐段：YAMNet 跳过 ${this.music.yamnet}，没人说话跳过 ${this.music.quiet}，两头剪掉 ${this.music.trimmedSec.toFixed(0)} s，Qwen3 非日语丢弃 ${this.music.nonJapanese}，未经音乐识别就送转写 ${this.music.unscreened}；说话段 ${this.music.speech}`);
     if (this.lead != null) push(`  提前处理：现在提前 ${(this.lead.now / 60_000).toFixed(1)} 分钟${this.lead.done ? "，已处理到节目结尾" : ""}（换位置后从 ${(this.lead.min / 60_000).toFixed(1)} 分钟起，连续听着每分钟加 1 分钟，最多 ${(this.lead.max / 60_000).toFixed(0)} 分钟）`);
     if (this.live != null) push(`  直播：播放位置落后最新音频 ${(this.live.behindMs / 1000).toFixed(1)} s，字幕处理到播放位置后 ${(this.live.aheadMs / 1000).toFixed(1)} s`);
     for (const e of this.asrErrors.slice(-5)) push(`  错误：${e}`);

@@ -110,7 +110,8 @@ export function SubtitleBoard({ source, size }: { source: SubtitleSource; size: 
   const problem = subtitleProblem(copy, state, engine, settings.display);
   // 停着没播：字幕要播起来才准备，不要一直转着说「马上就来」。
   const idle = !isPlaying && !source.isLoading;
-  const mode = span != null ? "music" : index >= 0 || (covered && cues.length > 0) ? "talk" : "wait";
+  // 处理过、但这里没人说话（片头的环境声）：空着，不要一直说「第一句马上就来」。
+  const mode = span != null ? "music" : index >= 0 || covered ? "talk" : "wait";
 
   // 歌停了以后动画多留一会儿，等它淡出。
   const [lastSpan, setLastSpan] = useState<{ span: MusicSpan; found: ReturnType<SubtitleSource["songFor"]> } | null>(null);

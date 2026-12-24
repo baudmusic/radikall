@@ -33,8 +33,8 @@ import type { SubtitleFeed } from "../feed";
 import { providerLabel, type Provider } from "../providers";
 import { recordAsr, recordChat } from "../usage";
 import { GIVE_UP_MS, SPLIT_AFTER_MS, listen, type Heard } from "./listen";
-import { cleanScript, scriptCoverage, scriptLines, segmentScript, type CleanScript, type ScriptLine } from "./transcript";
-import { YamnetClient, scoreRange, trimMusicEdges, type ChunkMusicScore, type YamnetWindow } from "./yamnet";
+import { cleanScript, fitToVoice, scriptCoverage, segmentScript, type CleanScript, type ScriptLine } from "./transcript";
+import { YamnetClient, isQuiet, musicGaps, scoreRange, trimMusicEdges, type ChunkMusicScore, type YamnetWindow } from "./yamnet";
 
 import { LEAD_MAX_MS, LEAD_MIN_MS, leadFor, ListenTracker } from "./lead";
 
@@ -56,6 +56,10 @@ const SCRIPT_WAIT_MS = 4_000;
 const STUCK_WORTH_MS = 1_500;
 /** 离播放位置不到这么远的算急的。 */
 const URGENT_MS = 30_000;
+/** 对时间时往前往后各多看这么远的逐字稿和声音。 */
+const SCRIPT_REACH_MS = 60_000;
+/** 上一窗没收、这一窗算出来又早了一点的行，差这么多以内补在开头。 */
+const LATE_LINE_MS = 6_000;
 /** 两段音乐隔得这么近就当是同一首。 */
 const MUSIC_JOIN_MS = 2_500;
 
@@ -140,6 +144,8 @@ export interface ChunkView {
   reason?: "yamnet" | "non-japanese";
   /** 用的是官方逐字稿，没有送转写。 */
   scripted?: boolean;
+  /** 没人说话，也不是音乐：什么都不出。 */
+  quiet?: boolean;
   music: ChunkMusicScore | null;
   rawText?: string;
   dupText?: string;
@@ -215,6 +221,10 @@ export class SubtitleEngine implements SubtitleFeed {
   /** 官方逐字稿卡住、没写下来的几段时间：有转写的 key 时，说话的部分送转写补上。 */
   private scriptStuck: CleanScript["stuck"] = [];
   private scriptLoading: Promise<void> = Promise.resolve();
+  /** 已经放进字幕的那几行（scriptText 里第几行）。 */
+  private readonly scriptUsed = new Set<number>();
+  /** 分过类的窗口，按时间排好，t 是绝对时刻（秒）：看前面是不是一直在放歌、哪里没人说话。 */
+  private heard: YamnetWindow[] = [];
 
   private readonly source: AudioSource;
   /** 直播时和 source 是同一个。 */
@@ -675,6 +685,7 @@ export class SubtitleEngine implements SubtitleFeed {
     this.runs = this.runs.filter((run) => run.end >= oldest);
     this.spans = this.spans.filter((span) => span.end >= oldest);
     this.onsets = this.onsets.filter((onset) => onset.at >= oldest);
+    this.heard = this.heard.filter((w) => w.t * 1000 >= oldest);
   }
 
   /** 记下一段音乐，并算出里面的音。pcm 从 origin 开始。 */
@@ -764,8 +775,17 @@ export class SubtitleEngine implements SubtitleFeed {
       }
 
       const abs = (sec: number) => origin + sec * 1000;
+      const zero = origin / 1000;
+      if (windows != null && windows.length > 0) {
+        // 重叠的那截以新的为准。
+        const fresh = windows.map((w) => ({ ...w, t: w.t + zero }));
+        const from = fresh[0].t - 0.01;
+        const to = fresh[fresh.length - 1].t + 0.01;
+        this.heard = [...this.heard.filter((w) => w.t < from || w.t > to), ...fresh].sort((a, b) => a.t - b.t);
+      }
       const views: ChunkView[] = planned.map((p) => {
-        const music = windows != null ? scoreRange(windows, p.ownStart, p.ownEnd) : null;
+        const near = windows == null ? null : this.heard.filter((w) => w.t > zero + p.ownStart - 60 && w.t < zero + p.ownEnd);
+        const music = near != null ? scoreRange(near, zero + p.ownStart, zero + p.ownEnd) : null;
         const view: ChunkView = {
           id: this.nextChunkId++,
           start: abs(p.start),
@@ -784,9 +804,9 @@ export class SubtitleEngine implements SubtitleFeed {
           view.state = "music";
           view.reason = "yamnet";
           this.diag.music.yamnet++;
-        } else if (windows != null) {
+        } else if (near != null) {
           // 两头修剪：DJ 压着前奏说完、歌就开始了的段，只送说话那一截（歌词不会被转出来）。
-          const kept = trimMusicEdges(windows, p.ownStart, p.ownEnd);
+          const kept = trimMusicEdges(near, zero + p.ownStart, zero + p.ownEnd)?.map((sec) => sec - zero) ?? null;
           if (kept == null) {
             view.state = "music";
             view.reason = "yamnet";
@@ -797,6 +817,11 @@ export class SubtitleEngine implements SubtitleFeed {
             if (kept[0] > p.ownStart) view.sendStart = view.speechStart;
             if (kept[1] < p.ownEnd) view.sendEnd = view.speechEnd;
             this.diag.music.trimmedSec += (p.ownEnd - p.ownStart) - (kept[1] - kept[0]);
+          }
+          if (view.state !== "music" && isQuiet(near, view.speechStart / 1000, view.speechEnd / 1000)) {
+            view.state = "empty";
+            view.quiet = true;
+            this.diag.music.quiet++;
           }
         }
         return view;
@@ -880,14 +905,15 @@ export class SubtitleEngine implements SubtitleFeed {
       }
 
       // 按顺序收尾：非日语丢弃、硬切处去重、分句、估时间。
+      const scripted = this.scriptLinesFor(views);
       for (const view of views) {
-        if (view.state === "music" || view.state === "error") {
+        if (view.state === "music" || view.state === "error" || view.quiet) {
           run.lastText = "";
           continue;
         }
         const cut = cuts.get(view);
         if (cut != null) this.cutLost(view, cut);
-        const lines = view.scripted && script != null ? scriptLines(this.scriptText, view.speechStart, view.speechEnd) : null;
+        const lines = view.scripted && script != null ? scripted.get(view) ?? [] : null;
         let text = lines != null ? lines.map((line) => line.text).join("") : view.rawText ?? "";
         if (nonJapanese(text).flag) {
           view.state = "music";
@@ -956,6 +982,37 @@ export class SubtitleEngine implements SubtitleFeed {
     } finally {
       this.windowBusy = false;
     }
+  }
+
+  /**
+   * 逐字稿的哪几行归哪一段。先按声音对一遍时间（transcript.ts 的 fitToVoice），再看每行的中点落在哪段的说话里；每行只用一次。
+   * 对时间时用到后面的声音，上一窗还没听到，所以同一行在两窗里算出来的位置会差一点：上一窗没收的，这一窗开头补上。
+   */
+  private scriptLinesFor(views: readonly ChunkView[]): Map<ChunkView, ScriptLine[]> {
+    const result = new Map<ChunkView, ScriptLine[]>();
+    const takes = (view: ChunkView) => view.scripted === true && view.state === "queued";
+    if (!views.some(takes)) return result;
+    const from = views[0].ownStart;
+    const to = views[views.length - 1].ownEnd;
+    const near: number[] = [];
+    this.scriptText.forEach((line, i) => {
+      if (line.end > from - SCRIPT_REACH_MS && line.start < to + SCRIPT_REACH_MS && !this.scriptUsed.has(i)) near.push(i);
+    });
+    const gaps = musicGaps(this.heard.filter((w) => w.t * 1000 > from - 2 * SCRIPT_REACH_MS && w.t * 1000 < to + SCRIPT_REACH_MS))
+      .map((gap) => ({ start: gap.start * 1000, end: gap.end * 1000 }));
+    const fitted = fitToVoice(near.map((i) => this.scriptText[i]), this.script ?? [], gaps);
+    near.forEach((index, i) => {
+      const line = fitted[i];
+      const middle = (line.start + line.end) / 2;
+      const first = views[0];
+      const view = views.find((item) => takes(item) && middle >= item.speechStart && middle < item.speechEnd)
+        ?? (takes(first) && middle < first.speechStart && middle > first.speechStart - LATE_LINE_MS && this.scriptText[index].end > from ? first : null);
+      if (view == null) return;
+      this.scriptUsed.add(index);
+      const late = middle < view.speechStart;
+      result.set(view, [...(result.get(view) ?? []), late ? { start: view.speechStart, end: Math.max(view.speechStart + 500, line.end), text: line.text } : line]);
+    });
+    return result;
   }
 
   private noteSplit(view: ChunkView, heard: Heard): void {

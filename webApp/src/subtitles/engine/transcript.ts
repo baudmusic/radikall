@@ -22,6 +22,16 @@ const LINE = { ideal: 20, min: 8, max: 34, maxMs: 8_000, gapMs: 1_200 };
 /** 听写模型在音乐、静音上常编出来的一句，粘在真话前面，去掉。 */
 const MADE_UP = /ご(?:視聴|清聴)ありがとうございました[。、\s]*/gu;
 
+/** 歌一开始，听写模型常编出「作詞・作曲・編曲 初音ミク」：它前面是话，后面是歌词，要在这里分开。 */
+const SONG_MARK = /(?:作詞|作曲|編曲)(?:・(?:作詞|作曲|編曲))+\s*(?:初音ミク)?/u;
+
+/** 听不出来时吐的「mememe」。 */
+const BABBLE = /^(?:me)+(?![a-z])/iu;
+
+/** 说话再快，一秒也就这么多字；比这还密，说明话早就开始了，稿子把开头记晚了。 */
+const MAX_CHARS_PER_SEC = 11;
+const QUICK_CHARS_PER_SEC = 7;
+
 /**
  * 去掉编出来的那句；字数和时长对不上的一段（「0–28 秒：一句话」），把开头收到说完这些字大概要的时间。
  */
@@ -47,11 +57,12 @@ export interface CleanScript {
  * 官方稿在播放前的整理：去掉编出来的话，把卡住的地方拆开。
  * 卡住的一小段往往有几十秒、上千个字，前后各有几句真话：前面的从这段开头算，后面的贴着这段结尾，中间空出来。
  */
-export function cleanScript(chunks: readonly TranscriptChunk[]): CleanScript {
+export function cleanScript(raw: readonly TranscriptChunk[]): CleanScript {
+  const chunks = raw.flatMap(splitAtSong);
   const out: TranscriptChunk[] = [];
   const stuck: CleanScript["stuck"] = [];
   const keep = (chunk: TranscriptChunk) => {
-    const tight = tightenChunk(chunk);
+    const tight = tightenChunk({ ...chunk, text: chunk.text.replace(BABBLE, "").trim() });
     if (tight.text !== "") out.push(tight);
   };
   for (let i = 0; i < chunks.length; i++) {
@@ -82,7 +93,99 @@ export function cleanScript(chunks: readonly TranscriptChunk[]): CleanScript {
     keep({ ...chunk, start: tailStart, text: tail });
     if (tailStart > headEnd) stuck.push({ start: headEnd, end: tailStart });
   }
-  return { chunks: out, stuck };
+  return startEarlier(out, stuck);
+}
+
+/** 「……最後までお付き合いのほど作詞・作曲・編曲 初音ミク風が通り過ぎる道を……」：前一半是话，按说话的速度算；后一半是歌词。 */
+function splitAtSong(chunk: TranscriptChunk): TranscriptChunk[] {
+  const mark = chunk.text.match(SONG_MARK);
+  if (mark?.index == null) return [chunk];
+  const head = chunk.text.slice(0, mark.index).trim();
+  const tail = chunk.text.slice(mark.index + mark[0].length).trim();
+  const middle = Math.min(chunk.end, chunk.start + (head.length / USUAL_CHARS_PER_SEC) * 1000);
+  return [{ ...chunk, end: middle, text: head }, { ...chunk, start: middle, text: tail }].filter((part) => part.text !== "" && part.end > part.start);
+}
+
+/** 字太密的一段，前面又空着（多半是听写卡住过）：把开头往前挪，挪到说得过来为止。 */
+function startEarlier(chunks: readonly TranscriptChunk[], stuck: CleanScript["stuck"]): CleanScript {
+  const out: TranscriptChunk[] = [];
+  let holes = stuck;
+  for (const chunk of chunks) {
+    const sec = (chunk.end - chunk.start) / 1000;
+    const start = Math.max(out[out.length - 1]?.end ?? 0, chunk.end - (chunk.text.length / QUICK_CHARS_PER_SEC) * 1000);
+    if (chunk.text.length / sec <= MAX_CHARS_PER_SEC || start >= chunk.start) {
+      out.push(chunk);
+      continue;
+    }
+    out.push({ ...chunk, start });
+    holes = holes.map((hole) => (hole.end >= start && hole.end <= chunk.end ? { ...hole, end: Math.max(hole.start, start) } : hole)).filter((hole) => hole.end > hole.start);
+  }
+  return { chunks: out, stuck: holes };
+}
+
+/** 对过时间以后，一小段里一秒最多这么多字；再密就是话压在音乐上没听出来，不调。 */
+const FITTED_CHARS_PER_SEC = 14;
+
+/**
+ * 和声音对时间。稿子的时刻在说话中间准到半秒，但歌刚放完、话刚开始的地方常常早好几秒：听写模型把前奏、尾奏也算进那一句里。
+ * 音频分类知道哪里只有音乐：一小段稿子里有音乐的部分不分给字，把字摊在有人说话的时间里。
+ * gaps 是只有音乐的几段时间，从早到晚。返回的行和 lines 一一对应。
+ */
+export function fitToVoice(lines: readonly ScriptLine[], chunks: readonly TranscriptChunk[], gaps: readonly { start: number; end: number }[]): ScriptLine[] {
+  if (gaps.length === 0) return [...lines];
+  const voiced = new Map<number, [number, number][] | null>();
+  const voiceOf = (index: number): [number, number][] | null => {
+    const known = voiced.get(index);
+    if (known !== undefined) return known;
+    const chunk = chunks[index];
+    const inside = gaps.filter((gap) => gap.end > chunk.start && gap.start < chunk.end);
+    let parts: [number, number][] | null = null;
+    if (inside.length > 0) {
+      parts = [];
+      let at = chunk.start;
+      for (const gap of inside) {
+        if (gap.start > at) parts.push([at, gap.start]);
+        at = Math.max(at, gap.end);
+      }
+      if (at < chunk.end) parts.push([at, chunk.end]);
+      const sec = parts.reduce((sum, [from, to]) => sum + to - from, 0) / 1000;
+      if (sec <= 0.3 || chunk.text.length / sec > FITTED_CHARS_PER_SEC) parts = null;
+    }
+    voiced.set(index, parts);
+    return parts;
+  };
+  const move = (time: number, index: number, opening: boolean): number => {
+    const parts = voiceOf(index);
+    if (parts == null) return time;
+    const chunk = chunks[index];
+    let left = ((time - chunk.start) / (chunk.end - chunk.start)) * parts.reduce((sum, [from, to]) => sum + to - from, 0);
+    for (const [from, to] of parts) {
+      const length = to - from;
+      // 正好落在两段说话的交界：一行的开头算后一段的，结尾算前一段的。
+      if (left < length - 1 || (!opening && left <= length + 1)) return from + Math.max(0, left);
+      left -= length;
+    }
+    return parts[parts.length - 1][1];
+  };
+  return lines.map((line) => {
+    const first = lastStarted(chunks, line.start + 1);
+    const last = lastStarted(chunks, line.end - 1);
+    if (first < 0 || last < 0) return line;
+    const start = move(line.start, first, true);
+    return { start, end: Math.max(start, move(line.end, last, false)), text: line.text };
+  });
+}
+
+/** 开始得不晚于 time 的最后一小段。 */
+function lastStarted(chunks: readonly TranscriptChunk[], time: number): number {
+  let low = 0;
+  let high = chunks.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (chunks[middle].start <= time) low = middle + 1;
+    else high = middle;
+  }
+  return low - 1;
 }
 
 /** [from, to) 里有多大一部分是官方稿写到的（0–1）。 */
@@ -216,12 +319,4 @@ function breakLines(text: string, times: readonly number[], joints: ReadonlyMap<
   }
   push(from, text.length);
   return lines;
-}
-
-/** 中点落在 [from, to) 里的几行。 */
-export function scriptLines(lines: readonly ScriptLine[], from: number, to: number): ScriptLine[] {
-  return lines.filter((line) => {
-    const middle = (line.start + line.end) / 2;
-    return middle >= from && middle < to;
-  });
 }
