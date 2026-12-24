@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { isReplayableAt } from "../broadcastDay";
 import { laterKey, useLibrary } from "../library";
 import type { LibraryCopy } from "../libraryCopy";
@@ -28,7 +28,38 @@ export interface ChartActions {
 
 const keyOf = (program: PopularProgram) => `${program.stationId}@${program.startAt}`;
 
-/** 两个标题就是切换：选中的墨色加粗，下面那一小段韓紅花滑过去。 */
+/** 两个标题就是切换：选中的墨色加粗，下面那一小段韓紅花滑过去。右边放小字和按钮。 */
+export function HeadTabs<T extends string>({ tabs, value, onChange, children }: { tabs: readonly { value: T; label: string }[]; value: T; onChange: (value: T) => void; children?: ReactNode }) {
+  const refs = useRef(new Map<T, HTMLButtonElement | null>());
+  const [tick, setTick] = useState(0);
+  const labels = tabs.map((tab) => tab.label).join("|");
+  useLayoutEffect(() => setTick(refs.current.get(value)?.offsetLeft ?? 0), [value, labels]);
+  return (
+    <div className="section-head chart-head" style={{ "--tick": `${tick}px` } as CSSProperties}>
+      <div className="chart-tabs" role="tablist">
+        {tabs.map((tab) => (
+          <button
+            key={tab.value}
+            ref={(element) => {
+              refs.current.set(tab.value, element);
+            }}
+            type="button"
+            role="tab"
+            aria-selected={tab.value === value}
+            onClick={() => {
+              if (tab.value !== value) haptic();
+              onChange(tab.value);
+            }}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+      {children}
+    </div>
+  );
+}
+
 export function ChartHead({ language, copy, lcopy, tab, tabs, nationwide, areaLabel, onTab }: {
   language: LanguageCode;
   copy: DiscoverCopy;
@@ -42,34 +73,12 @@ export function ChartHead({ language, copy, lcopy, tab, tabs, nationwide, areaLa
   onTab: (tab: ChartTab) => void;
 }) {
   const translate = useTranslate(language);
-  const refs = useRef<Partial<Record<ChartTab, HTMLButtonElement | null>>>({});
-  const [tick, setTick] = useState(0);
-  useLayoutEffect(() => setTick(refs.current[tab]?.offsetLeft ?? 0), [tab, tabs.length, language]);
   const title: Record<ChartTab, string> = { trend: copy.trendTitle, popular: lcopy.popularTitle };
   return (
-    <div className="section-head chart-head" style={{ "--tick": `${tick}px` } as CSSProperties}>
-      <div className="chart-tabs" role="tablist">
-        {tabs.map((value) => (
-          <button
-            key={value}
-            ref={(element) => {
-              refs.current[value] = element;
-            }}
-            type="button"
-            role="tab"
-            aria-selected={value === tab}
-            onClick={() => {
-              if (value !== tab) haptic();
-              onTab(value);
-            }}
-          >
-            {title[value]}
-          </button>
-        ))}
-      </div>
+    <HeadTabs tabs={tabs.map((value) => ({ value, label: title[value] }))} value={tab} onChange={onTab}>
       <span className="section-sub clip1">{tab === "trend" ? nationwide : lcopy.popularSubtitle(areaLabel)}</span>
       {tab === "trend" ? <TranslateButton translate={translate} kind="discover" /> : null}
-    </div>
+    </HeadTabs>
   );
 }
 

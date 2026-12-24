@@ -13,6 +13,7 @@ import {
 } from "./program";
 import { parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } from "../../src/broadcastDay";
 import { SHONAN_COVER_PATH, SHONAN_ID, SHONAN_IMAGE_PATH, shonanCover, shonanImage, shonanLiveUrl, shonanStation } from "./shonan";
+import { isPodcastId, podcastEpisodes } from "./podcast";
 import { findSongIds } from "./songLinks";
 import { buildLiveStreamUrl, buildTimefreeStreamUrl, withLiveWindow, withTimefreeSeek } from "./stream";
 import type {
@@ -77,6 +78,15 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
   // 做分享图用的节目图、人物照：radiko 的图片服务器不允许别的网站画进图片里，由这里转一次。只在打开分享面板时用。
   if (path === "/api/image" && request.method === "GET") {
     return proxyRadikoImage(url.searchParams.get("u") ?? "");
+  }
+
+  // 播客：一个频道最近的 20 集。别的（频道资料、单集、章节、逐字稿）浏览器直接问 radiko，不经过这里。
+  const podcastMatch = path.match(/^\/api\/podcast\/([^/]+)\/episodes$/u);
+  if (podcastMatch && request.method === "GET") {
+    if (!isPodcastId(podcastMatch[1])) throw new HttpError(400, "Unknown podcast");
+    const episodes = await podcastEpisodes(podcastMatch[1]);
+    if (episodes == null) throw new HttpError(404, "Unknown podcast");
+    return jsonResponse({ episodes }, 200, "public, max-age=600");
   }
 
   // 歌曲卡「去听完整版」：各家音乐平台上确切的这首歌。

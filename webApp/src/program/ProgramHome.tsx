@@ -2,6 +2,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Reveal } from "../Reveal";
 import { broadcastClock, broadcastDayKey, broadcastDayKeyAt, parseTokyoCompactTimestamp, programStatusAt, replayExpiresAt, tokyoCompactTimestamp } from "../broadcastDay";
 import { fetchRecord, fetchSeason, peekRecord, peekSeason, type ProgramRecord, type Season } from "../chapters/radikoContent";
+import { DayBlocks, daysLeft, laterMinutes } from "../later/LaterList";
+import { podcastCopy } from "../podcast/copy";
+import { useSeasonChannels } from "../podcast/hooks";
+import { isSameShow } from "../podcast/match";
+import { EarlierAsPodcast, SegmentPodcasts } from "../podcast/ProgramPodcasts";
+import type { PodcastActions } from "../podcast/Rows";
 import { Highlights } from "./Highlights";
 import { laterKey, nextWeek, reminderId, type LaterItem, type Reminder } from "../library";
 import type { LibraryCopy } from "../libraryCopy";
@@ -20,6 +26,7 @@ import { RoundButton } from "../search/SearchView";
 import { seriesKey } from "../search/understand";
 import { BellIcon, LaterIcon, ShareIcon, SmallPlayIcon, StarIcon } from "../sections/icons";
 import { SectionHead } from "../sections/MainTabs";
+import { useLongPress } from "../sections/StationMenu";
 import { useArrived } from "../sections/sheetMotion";
 import { haptic } from "../touchMotion";
 import { translateCopy } from "../translate/copy";
@@ -39,8 +46,16 @@ export interface ProgramHomeActions {
   onRemindEvery: (reminders: Reminder[], on: boolean) => void;
   onToggleFavorite: (program: DetailTarget) => void;
   onToggleLater: (item: LaterItem) => void;
+  podcasts: PodcastActions;
 }
 
+/**
+ * 整档都按环节拆成了播客（还在更新的有这么多个），「每一期」才收成一排日子。
+ * 只有一两个小环节做成播客的，每一期的看点别处看不到，照旧列着。
+ */
+const MIN_SEGMENTS = 3;
+const ACTIVE_MS = 30 * 86_400_000;
+const MIN_REPLAY_CHIPS = 3;
 const SHOWN_SONGS = 8;
 const MIN_SONGS = 4;
 /** 收起的一期只看得到一行，这么多字的日文就够了。 */
@@ -62,6 +77,7 @@ const TODAY = /(?:本日|今日|今週|今回|今夜|今月|ゲスト|第\d+回|
 /**
  * 节目主页（canvas ⑦）：图、时段、官网和 X；一段介绍；收藏、每期提醒、分享；主持；
  * 「每一期」写嘉宾和一句话，最近一期展开，列 radiko 挑的三段看点，点了从那里听；还没播的是一排铃铛；音乐节目再列最近放过的歌。
+ * 同名的播客接在「每一期」下面（7 天以内是回听，再早的是播客）；一档拆成好几个播客的，回听收成一排日子，下面列播客。
  * 播出列表来自这个台的节目表（过去 7 天 + 之后几天），介绍、看点直接问 radiko，不占 Worker 的额度。
  *
  * 打开时图、名字、按钮、主持、「每一期」的标题马上就在，之后不再挪；节目表和各期的资料到了，下面那一块一次淡入。
@@ -103,17 +119,32 @@ export function ProgramHome({
   const settled = week.programs != null || week.failed;
   const about = settled ? ref ?? target : null;
 
-  const [more, setMore] = useState(false);
-  const shown = more ? episodes : episodes.slice(0, SHOWN_EPISODES);
-  const wantedRecords = settled ? [...(about != null ? [about] : []), ...shown] : [];
-  const records = useRecords(wantedRecords);
-  const loaded = settled && wantedRecords.every((program) => records.has(program.startAt));
-  const ready = useArrived(useReady(loaded, READY_MS, settled));
-  const slow = useReady(false, SLOW_MS);
   // 点进来的这一次的资料不用等节目表：介绍、官网、主持先从它来。
   const own = useRecords([target]).get(target.startAt);
+  // 它没有登记节目编号时，用列表里别的一期的。
+  const [otherSeason, setOtherSeason] = useState<string | null>(null);
+  const seasonId = own?.seasonId ?? otherSeason;
+  const title = showTitle(target.title);
+  const channels = useSeasonChannels(seasonId);
+  const samePodcast = channels?.length === 1 && isSameShow(channels[0].title, title) ? channels[0] : null;
+  const segments = samePodcast == null ? channels ?? [] : [];
+  const replays = episodes.filter((program) => statusOf(program) === "replayable");
+  const split = segments.filter((channel) => now - (channel.updatedAt ?? 0) < ACTIVE_MS).length >= MIN_SEGMENTS && replays.length >= MIN_REPLAY_CHIPS;
+  // 一天里分两段播的（第一部、第二部），按天排，一天一行。
+  const replayDays = [...new Set(replays.map((program) => broadcastDayKey(program.startAt)))].map((day) => [day, replays.filter((program) => broadcastDayKey(program.startAt) === day).reverse()] as const);
+  const inParts = replayDays.some(([, parts]) => parts.length > 1);
+  // 下面接着播客的，过了期、只能看不能听的那几期就不列了。
+  const listed = samePodcast == null ? episodes : episodes.filter((program) => statusOf(program) !== "not-replayable" || (replayExpiresAt(program.startAt) ?? 0) > now);
+
+  const [more, setMore] = useState(false);
+  const shown = split ? [] : more ? listed : listed.slice(0, SHOWN_EPISODES);
+  const wantedRecords = settled ? [...(about != null ? [about] : []), ...shown] : [];
+  const records = useRecords(wantedRecords);
+  const loaded = settled && wantedRecords.every((program) => records.has(program.startAt)) && (seasonId == null || channels !== undefined);
+  const ready = useArrived(useReady(loaded, READY_MS, settled));
+  const slow = useReady(false, SLOW_MS);
   const refRecord = records.get(about?.startAt ?? "") ?? own ?? records.get(latest?.startAt ?? "") ?? null;
-  const seasonId = own?.seasonId ?? refRecord?.seasonId ?? null;
+  if (seasonId == null && refRecord?.seasonId != null) setOtherSeason(refRecord.seasonId);
   const season = useSeason(seasonId);
   // 好几期都写着的话是在介绍节目：放到上面去，每一期只留自己的那几句。
   const samples = [...new Set([...(ref != null ? [ref] : []), ...shown])].map((program) => new Set(linesOf(records.get(program.startAt)))).filter((lines) => lines.size > 0);
@@ -126,7 +157,6 @@ export function ProgramHome({
   const seasonReady = seasonId != null ? season !== undefined : own !== undefined && ready;
   const intro = seasonReady ? introLines.join("\n") : "";
 
-  const title = showTitle(target.title);
   const imageUrl = target.imageUrl ?? ref?.imageUrl ?? null;
   const performer = ref?.performer ?? target.performer;
   const slot = ref != null ? weeklySlot(copy, language, airings, ref)?.replace(/–\d+:\d+$/u, "") : null;
@@ -249,9 +279,9 @@ export function ProgramHome({
       <Hosts copy={scopy} hosts={hosts} written={hostPart(target.performer || performer || "")} />
 
       <section className="detail-section">
-        <SectionHead title={tcopy.episodes}>
-          <span className="section-sub">{tcopy.episodesHint}</span>
-          {!ready || shown.some((program) => ownLines(program).length > 0 || records.get(program.startAt)?.hasChapter) ? <TranslateButton translate={translate} kind="episode" /> : null}
+        <SectionHead title={split ? pcopy.replay : tcopy.episodes}>
+          <span className="section-sub">{split ? podcastCopy(language).wholeShow(scopy.hoursMinutes(Math.max(...replayDays.map(([, parts]) => parts.reduce((sum, program) => sum + laterMinutes(laterItem(program)), 0))))) : tcopy.episodesHint}</span>
+          {split ? null : !ready || shown.some((program) => ownLines(program).length > 0 || records.get(program.startAt)?.hasChapter) ? <TranslateButton translate={translate} kind="episode" /> : null}
         </SectionHead>
         {!ready ? (slow ? <p className="empty-line appear">{pcopy.loading}</p> : null) : <div className="appear">
         {week.programs != null && airings.length === 0 ? <p className="empty-line">{copy.noAiringsFound}</p> : null}
@@ -281,6 +311,28 @@ export function ProgramHome({
                   <span className="chip-guest clip1">{guest !== "" ? guest : broadcastClock(program.startAt, day)}</span>
                 </button>
               );
+            })}
+          </div>
+        ) : null}
+        {split ? (
+          <div className="replay-chips">
+            {replayDays.map(([day, parts]) => {
+              const date = day === broadcastDayKeyAt(now) ? copy.today : dayLabel(day, language);
+              const chips = parts.map((program) => {
+                const item = laterItem(program);
+                const clock = broadcastClock(program.startAt, day);
+                return (
+                  <ReplayChip
+                    key={program.startAt}
+                    label={inParts ? clock : date}
+                    hint={inParts ? `${copy.replayOn(monthDay(day))} ${clock}` : copy.replayOn(monthDay(day))}
+                    later={laterKeys.has(laterKey(item))}
+                    onPlay={() => actions.onReplay(program)}
+                    onToggleLater={() => actions.onToggleLater(item)}
+                  />
+                );
+              });
+              return inParts ? <div key={day} className="replay-day tnum"><span>{date}</span><span>{chips}</span></div> : chips;
             })}
           </div>
         ) : null}
@@ -322,13 +374,29 @@ export function ProgramHome({
             />
           );
         })}
-        {episodes.length > SHOWN_EPISODES ? (
+        {!split && listed.length > SHOWN_EPISODES ? (
           <button type="button" className="text-link episode-more" onClick={() => setMore((value) => !value)}>
-            {more ? copy.hideAirings : copy.moreAirings(episodes.length - SHOWN_EPISODES)}
+            {more ? copy.hideAirings : copy.moreAirings(listed.length - SHOWN_EPISODES)}
           </button>
         ) : null}
         </div>}
+        <Reveal show={ready && samePodcast != null}>
+          {samePodcast == null ? null : (
+            <EarlierAsPodcast
+              language={language}
+              translate={translate}
+              channel={samePodcast}
+              before={replays.length === 0 ? null : replays.map((program) => broadcastDayKey(program.startAt)).sort()[0]}
+              now={now}
+              actions={actions.podcasts}
+            />
+          )}
+        </Reveal>
       </section>
+
+      <Reveal show={ready && segments.length > 0}>
+        <SegmentPodcasts language={language} translate={translate} title={title} channels={segments} now={now} actions={actions.podcasts} />
+      </Reveal>
 
       <RecentSongs label={tcopy.recentSongs} all={scopy.all} less={pcopy.showLess} program={ready && refRecord?.music ? latest : null} />
     </div>
@@ -493,6 +561,7 @@ function Episode({
           ) : name === "" ? <span className="episode-line main tnum">{clock}</span> : null}
         </button>
         {last ? <span className="episode-last">{hourInTokyo(now) < 5 ? scopy.expiresToday : scopy.expiresTomorrow}</span> : null}
+        {open && status === "replayable" && !last ? <span className="episode-left tnum"><DayBlocks days={daysLeft(program, now)} />{scopy.daysLeft(daysLeft(program, now))}</span> : null}
         {open && hasHighlights ? <Highlights translate={translate} auto={auto} title={title} program={program} onPlayAt={onPlayAt} /> : null}
         {open && (onRead != null || onToggleLater != null) ? (
           <div className="episode-tools">
@@ -512,6 +581,24 @@ function Episode({
         </RoundButton>
       ) : <span className="row-note">{copy.notReplayable}</span>}
     </div>
+  );
+}
+
+/** 「▶ 12/23 周三」：点了听那一整期，长按能加到稍后听。 */
+function ReplayChip({ label, hint, later, onPlay, onToggleLater }: { label: string; hint: string; later: boolean; onPlay: () => void; onToggleLater: () => void }) {
+  const moments = useMoments();
+  const press = useLongPress((element) => {
+    moments?.openMenu(element, label, [
+      { icon: <SmallPlayIcon size={15} />, label: moments.copy.playFromStart, run: onPlay },
+      { icon: <LaterIcon on={later} />, label: later ? moments.copy.laterRemove : moments.copy.laterProgram, run: onToggleLater },
+    ]);
+  });
+  return (
+    <button type="button" className="pill replay-chip tnum" data-press="pill" aria-label={hint} onClick={() => { haptic(); onPlay(); }} {...press}>
+      <SmallPlayIcon size={11} />
+      {label}
+      {later ? <LaterIcon on size={13} /> : null}
+    </button>
   );
 }
 

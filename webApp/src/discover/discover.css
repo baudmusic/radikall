@@ -42,10 +42,69 @@
   padding: 0 6px;
 }
 
-.search-view.wide .recent-row {
+/* ───── 发现页的两边：广播 / 播客 ───── */
+.discover-sides {
+  display: flex;
+  gap: 20px;
+  padding-top: 6px;
+}
+
+.discover-sides button {
+  position: relative;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.discover-sides button::before {
+  content: "";
+  position: absolute;
+  inset: 0 -10px;
+}
+
+.discover-sides button[aria-selected="true"] {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.discover-sides button:not([aria-selected="true"]):hover {
+  color: var(--accent);
+}
+
+/* 桌面：点开顶栏的搜索框，最近搜索浮在框下面。 */
+.header-search {
+  position: relative;
+}
+
+.recent-float {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  z-index: 6;
+  padding: 12px 14px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--page);
+  box-shadow: var(--shadow-float);
+}
+
+.recent-float .recent-row {
   flex-wrap: wrap;
   margin: 0;
   padding: 0;
+}
+
+.discover .search-main > .reveal-box:first-child .search-section {
+  margin-top: 8px;
 }
 
 .search-view.wide .search-columns.discover {

@@ -26,6 +26,8 @@ export interface Chapter {
   guest: string | null;
   guestImageUrl: string | null;
   song: { title: string; artist: string; imageUrl: string | null } | null;
+  /** radiko 挑出来的看点。 */
+  highlight: boolean;
 }
 
 /** 逐字稿的一小段。时刻也是绝对的（毫秒）。 */
@@ -173,11 +175,12 @@ export interface RawChapter {
   musicTitle?: string;
   musicArtist?: string;
   musicImageUrl?: string;
+  isHighlighted?: boolean;
 }
 
 export function kindOf(raw: RawChapter): ChapterKind {
   if (raw.isMusic) return "music";
-  switch ((raw.chapterType ?? "").replace("PROGRAM_CHAPTER_TYPE_", "")) {
+  switch ((raw.chapterType ?? "").replace(/^(?:PROGRAM|PODCAST)_CHAPTER_TYPE_/u, "")) {
     case "MUSIC":
       return "music";
     case "GUEST":
@@ -224,6 +227,7 @@ export function parseChapters(raw: readonly RawChapter[], programStart: number, 
       guest,
       guestImageUrl: guest == null ? null : faces.get(nameKey(guest)) ?? null,
       song: kind === "music" && item.musicTitle ? { title: item.musicTitle, artist: item.musicArtist ?? "", imageUrl: item.musicImageUrl || null } : null,
+      highlight: item.isHighlighted === true,
     });
   }
   return chapters.sort((a, b) => a.start - b.start);

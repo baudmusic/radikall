@@ -1,5 +1,5 @@
 import { startTransition, useEffect, useState } from "react";
-import type { RefObject } from "react";
+import type { FocusEvent, RefObject } from "react";
 
 /**
  * 每隔 intervalMs 更新一次的当前时间，用来让卡片在整点切到下一档、推进进度线。
@@ -102,4 +102,18 @@ export function useNearViewport(ref: RefObject<Element | null>, rootMargin: stri
     return () => observer.disconnect();
   }, [ref, rootMargin]);
   return near;
+}
+
+/** 焦点在不在这一块里面（搜索框点开了没有）。焦点从里面一处移到另一处不算离开。 */
+export function useFocusInside(): { inside: boolean; props: { onFocus: () => void; onBlur: (event: FocusEvent<HTMLElement>) => void } } {
+  const [inside, setInside] = useState(false);
+  return {
+    inside,
+    props: {
+      onFocus: () => setInside(true),
+      onBlur: (event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setInside(false);
+      },
+    },
+  };
 }

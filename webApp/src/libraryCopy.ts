@@ -17,7 +17,7 @@ export function libraryCopy(language: LanguageCode) {
     tabSearch: p(["发现", "發現", "Discover", "見つける", "둘러보기"]),
     tabMine: p(["我的", "我的", "Library", "マイ", "보관함"]),
     mainTabsLabel: p(["分区", "分區", "Sections", "セクション", "섹션"]),
-    searchPlaceholder: p(["搜索节目、主持人、电台", "搜尋節目、主持人、電台", "Search programs, hosts, stations", "番組・出演者・放送局を検索", "프로그램, 진행자, 방송국 검색"]),
+    searchPlaceholder: p(["搜索节目、播客、主持人", "搜尋節目、Podcast、主持人", "Search programs, podcasts, hosts", "番組・ポッドキャスト・出演者を検索", "프로그램, 팟캐스트, 진행자 검색"]),
     clearQuery: p(["清空", "清空", "Clear", "クリア", "지우기"]),
     recentSearches: p(["最近搜索", "最近搜尋", "Recent searches", "最近の検索", "최근 검색"]),
     clearAction: p(["清除", "清除", "Clear", "クリア", "지우기"]),

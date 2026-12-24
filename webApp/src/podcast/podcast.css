@@ -1,0 +1,717 @@
+/*
+ * 播客（canvas「Radikall 播客」）。在 styles.css、discover.css 之后载入，用它们的颜色、小节标题、圆按钮、时间轴的行。
+ * 颜色：直播瑠璃、回听韓紅花，播客是墨。封面自己够花了，底色安静一点。
+ */
+:root {
+  --podcast: var(--nc-sumi);
+  --podcast-edge: transparent;
+}
+
+:root[data-theme="dark"] {
+  /* 深色时页面本身就是墨色：舞台再深一点，加一道细边。 */
+  --podcast: #0a0a0a;
+  --podcast-edge: color-mix(in srgb, var(--nc-gofun) 16%, transparent);
+}
+
+.player-page[data-mode="podcast"] {
+  --hero: var(--podcast);
+  --hero-ink: var(--nc-gofun);
+  --hero-ink-2: color-mix(in srgb, var(--nc-gofun) 78%, transparent);
+  --hero-panel: color-mix(in srgb, var(--nc-gofun) 10%, transparent);
+  --play-bg: var(--nc-gofun);
+  --play-fg: #1c1c1c;
+}
+
+.player-bar.podcast {
+  --bar-bg: var(--podcast);
+  --bar-ink: var(--nc-gofun);
+  --bar-ink-2: color-mix(in srgb, var(--nc-gofun) 78%, transparent);
+  box-shadow: 0 0 0 1px var(--podcast-edge), var(--shadow-float);
+}
+
+.player-bar.podcast .player-bar-action {
+  color: #1c1c1c;
+}
+
+.player-bar-art.pod-bar-art {
+  width: 48px;
+  aspect-ratio: 1;
+}
+
+.pod-bar-time {
+  flex: none;
+}
+
+/* ───── 方图、长短线 ───── */
+.pod-cover {
+  flex: none;
+  display: block;
+  width: var(--pod-cover);
+  height: var(--pod-cover);
+  overflow: hidden;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.pod-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pod-line {
+  position: relative;
+  display: block;
+  height: 3px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+
+.pod-line i {
+  position: absolute;
+  inset: 0;
+  background: var(--accent);
+  transform-origin: 0 50%;
+  transition: transform 600ms var(--ease);
+}
+
+.pod-line.done i {
+  background: color-mix(in srgb, var(--ink) 42%, transparent);
+}
+
+.pod-line.parts {
+  display: flex;
+  gap: 2px;
+  background: none;
+}
+
+.pod-line.parts > span {
+  position: relative;
+  flex: 1 1 0;
+  overflow: hidden;
+  border-radius: 1px;
+  background: var(--line-strong);
+}
+
+/* ───── 播客主页 ───── */
+.pod-home .show-home-top .pod-cover {
+  border-radius: 12px;
+}
+
+.pod-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  align-self: center;
+  min-height: 32px;
+  margin: -4px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.pod-sort:hover {
+  color: var(--accent);
+}
+
+.pod-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pod-row {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.pod-row-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pod-row-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pod-row-x {
+  flex: 1;
+  min-width: 0;
+}
+
+.pod-row-x strong {
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  transition: color 240ms var(--ease);
+}
+
+.pod-row.current .pod-row-x strong,
+.pod-row-open:hover .pod-row-x strong {
+  color: var(--accent);
+}
+
+.pod-row-meta {
+  display: block;
+  margin-top: 1px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.pod-row-meta em {
+  margin-right: 6px;
+  color: var(--accent);
+  font-style: normal;
+  font-weight: 600;
+}
+
+.pod-row.idle {
+  opacity: 0.55;
+}
+
+.pod-parts {
+  padding: 8px 0 0 76px;
+}
+
+.pod-part {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.pod-part:hover {
+  color: var(--accent);
+}
+
+.pod-part .tnum {
+  flex: none;
+  min-width: 38px;
+  color: var(--info);
+  font-weight: 500;
+}
+
+.pod-part > span:last-child {
+  min-width: 0;
+}
+
+.pod-older,
+.pod-wait {
+  color: var(--ink-2);
+}
+
+.pod-older {
+  margin: 14px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.pod-retry {
+  margin-left: 12px;
+}
+
+/* ───── 发现页的播客那一边 ───── */
+.pod-cats {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  margin: 4px -16px 0;
+  padding: 0 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pod-cats::-webkit-scrollbar {
+  display: none;
+}
+
+.pod-cats .pill {
+  flex: none;
+  white-space: nowrap;
+}
+
+.pod-cats .pill[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 600;
+}
+
+.pod-find .search-section {
+  margin-top: 20px;
+}
+
+.pod-find-wait {
+  min-height: 60vh;
+}
+
+.pod-find .chart-tabs {
+  gap: 20px;
+}
+
+.chart-line.pod-chart {
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+}
+
+.chart-line.pod-chart.plain {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.pod-chart-open {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.pod-chart-x {
+  flex: 1;
+  min-width: 0;
+}
+
+.pod-chart-open .chart-t {
+  overflow-wrap: anywhere;
+}
+
+/* 名字太长时只截名字，哪天、多长总是看得到。 */
+.pod-chart-m {
+  display: flex;
+}
+
+.pod-chart-m > span:last-child {
+  flex: none;
+  white-space: pre;
+}
+
+.pod-chart-parts {
+  padding: 0 0 10px 34px;
+}
+
+.pod-asking {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--line-strong);
+  border-top-color: var(--ink);
+  border-radius: 50%;
+  animation: pod-asking 800ms linear infinite;
+}
+
+@keyframes pod-asking {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.pod-find.wide {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 48px;
+  max-width: 1100px;
+  margin: 10px 0 0;
+}
+
+.pod-find.wide .pod-cats {
+  flex-direction: column;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+
+.pod-find.wide .pod-find-list > .search-section {
+  margin-top: 6px;
+}
+
+.pod-cat {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.pod-cat::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  margin-right: -15px;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: scale(0);
+  transition: transform 320ms var(--ease-slide), margin 320ms var(--ease-slide);
+}
+
+.pod-cat[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.pod-cat[aria-pressed="true"]::before {
+  margin-right: 0;
+  transform: none;
+}
+
+.pod-cat:hover {
+  color: var(--accent);
+}
+
+/* 够宽时右边直接看点中的那个播客，自己滚动。 */
+.pod-find.beside {
+  grid-template-columns: 132px minmax(0, 1fr) minmax(0, 0.92fr);
+  gap: 44px;
+  max-width: none;
+}
+
+.pod-find-aside {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  max-height: 100vh;
+  padding: 6px 4px 130px 40px;
+  border-left: 1px solid var(--line-strong);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.pod-find .chart-row.selected .chart-t {
+  color: var(--accent);
+}
+
+/* ───── 节目主页里的播客 ───── */
+.replay-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 14px 0 4px;
+}
+
+.replay-day {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: center;
+  flex: 1 0 100%;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.replay-day > span:last-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.episode-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.pod-earlier {
+  margin-top: 26px;
+}
+
+.pod-seam {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 0 0 14px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pod-seam-line {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pod-seam-line::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--ink);
+}
+
+.pod-seam-x strong,
+.pod-seam-x span {
+  display: block;
+}
+
+.pod-seam-x strong {
+  font-size: 15px;
+  line-height: 21px;
+  font-weight: 600;
+  transition: color 240ms var(--ease);
+}
+
+.pod-seam:hover strong {
+  color: var(--accent);
+}
+
+.pod-seam-x span,
+.pod-seam-count {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.pod-seam-count {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 13px;
+}
+
+.pod-earlier-row.current .episode-name {
+  color: var(--accent);
+}
+
+.pod-earlier-row .pod-line {
+  margin: 6px 0 4px;
+}
+
+.pod-earlier-row .pod-parts {
+  padding: 4px 0 0;
+}
+
+.pod-row-about {
+  display: block;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.pod-row-open > svg {
+  flex: none;
+  color: var(--ink-2);
+}
+
+/* ───── 播放页 ───── */
+.pod-hero {
+  box-shadow: inset 0 -1px 0 var(--podcast-edge);
+}
+
+.pod-stage {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.pod-stage-x {
+  flex: 1;
+  min-width: 0;
+}
+
+.pod-cover.large {
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.pod-stage .player-title {
+  margin: 0;
+  font-size: 21px;
+  line-height: 29px;
+  overflow-wrap: anywhere;
+}
+
+.pod-stage .player-meta {
+  margin: 5px 0 0;
+}
+
+.pod-channel {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 100%;
+  margin-top: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--hero-ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pod-channel svg {
+  flex: none;
+}
+
+.pod-transport {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  justify-items: center;
+  gap: 0;
+}
+
+.pod-speed {
+  min-width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 24px;
+  background: transparent;
+  color: var(--hero-ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pod-error {
+  margin: 12px 0 0;
+  color: var(--hero-ink);
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.pod-side > *,
+.pod-side .pod-log {
+  margin-top: 22px;
+}
+
+.pod-side > .reveal-box .pod-log {
+  margin-top: 0;
+}
+
+.pod-main .pod-log {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.pod-side > .reveal-box:empty {
+  margin-top: 0;
+}
+
+.pod-main .log-part-open:disabled {
+  color: inherit;
+  cursor: default;
+}
+
+.pod-next .pod-row {
+  border-bottom: 0;
+}
+
+.pod-about .gist {
+  margin-top: 14px;
+}
+
+@media (min-width: 980px) {
+  .player-layout > .pod-main {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 0 12px 32px 0;
+  }
+
+  .pod-main > * {
+    flex: none;
+  }
+
+  .pod-main > .subtitle-panel {
+    margin-top: 0;
+  }
+}
+
+/* 三栏：舞台、大字幕、时间轴，各滚各的。没有字幕时时间轴不拉得太宽。 */
+@media (min-width: 1200px) {
+  .pod-page .player-layout {
+    grid-template-columns: minmax(380px, 420px) minmax(0, 1fr);
+  }
+
+  .player-layout > .pod-main {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    column-gap: clamp(28px, 2.5vw, 48px);
+    overflow: hidden;
+    padding: 0;
+  }
+
+  .player-layout > .pod-main.single {
+    grid-template-columns: minmax(0, 760px);
+  }
+
+  .pod-main > .subtitle-wide {
+    min-height: 0;
+    height: 100%;
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+
+  .pod-side {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 5px 12px 32px 0;
+  }
+
+  .pod-side > .reveal-box:first-child {
+    margin-top: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pod-cat::before {
+    transition: none;
+  }
+
+  .pod-asking {
+    animation-duration: 2.4s;
+  }
+}

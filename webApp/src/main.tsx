@@ -4,6 +4,7 @@ import { registerSW } from "virtual:pwa-register";
 import App from "./App";
 import "./styles.css";
 import "./discover/discover.css";
+import "./podcast/podcast.css";
 
 registerSW({ immediate: true });
 

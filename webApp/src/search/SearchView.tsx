@@ -11,9 +11,14 @@ import { useLongPress } from "../sections/StationMenu";
 import { StationLogo } from "../StationCard";
 import { PeopleResults } from "../people/PeopleResults";
 import { savedCopy } from "../savedCopy";
+import { usePodcastSearch } from "../podcast/hooks";
+import { PodcastResults } from "../podcast/PodcastResults";
+import type { PodcastActions } from "../podcast/Rows";
+import { Reveal } from "../Reveal";
+import { useFocusInside } from "../hooks";
 import { haptic } from "../touchMotion";
 import type { LanguageCode, ProgramEntry, StationSummary } from "../types";
-import { isEmptyOutcome, seriesKey, type SearchGroup, type SearchHit } from "./understand";
+import { isEmptyOutcome, seriesKey, toJapaneseHan, type SearchGroup, type SearchHit } from "./understand";
 import type { ProgramSearchState, SearchFilter } from "./useProgramSearch";
 
 export interface SearchActions {
@@ -80,6 +85,9 @@ export function SearchView({
   wide,
   showField,
   actions,
+  now,
+  podcasts,
+  recents,
   discover,
   aside,
 }: {
@@ -98,6 +106,10 @@ export function SearchView({
   wide: boolean;
   showField: boolean;
   actions: SearchActions;
+  now: number;
+  podcasts: PodcastActions;
+  /** 点开搜索框、还没输入时，框下面的最近搜索；没有时为 null。 */
+  recents: ReactNode;
   /** 还没输入时的内容。 */
   discover: ReactNode;
   /** 桌面上搜索结果右边那一栏（榜单）。 */
@@ -108,6 +120,14 @@ export function SearchView({
   // 筛选和结果一变，整块重新淡入、前几行依次出现。
   const outcome = search.outcome;
   const version = outcome == null ? "none" : `${search.plan?.original}|${search.originalOnly}|${filter}`;
+  // 等节目的结果出来，知道 radiko 认的是哪种写法，再用那个词搜播客。
+  // 还在搜的时候留着上一次的，不闪掉。
+  const podcastKeys = useRef<readonly string[]>([]);
+  if (blank) podcastKeys.current = [];
+  else if (search.plan != null && !search.loading) podcastKeys.current = search.originalOnly ? [search.plan.original] : [...(outcome?.understood ? [outcome.understood] : []), toJapaneseHan(search.plan.original), ...search.plan.keys];
+  const podcastSearch = usePodcastSearch(podcastKeys.current);
+  const podcastResults = filter === "all" && podcastSearch.hits != null ? <PodcastResults key={version} language={language} hits={podcastSearch.hits} now={now} actions={podcasts} /> : null;
+  const field = useFocusInside();
 
   return (
     <div className={`search-view ${wide ? "wide" : ""}`}>
@@ -115,6 +135,7 @@ export function SearchView({
         <form
           className="search-top"
           role="search"
+          {...field.props}
           onSubmit={(event) => {
             event.preventDefault();
             (document.activeElement as HTMLElement | null)?.blur();
@@ -122,6 +143,7 @@ export function SearchView({
           }}
         >
           <ProgramSearchField copy={copy} value={query} onChange={actions.onQueryChange} />
+          <Reveal show={field.inside && blank && recents != null}>{recents}</Reveal>
         </form>
       ) : null}
       {blank ? null : (
@@ -179,7 +201,7 @@ export function SearchView({
             ) : null}
 
             {search.failed ? <p className="search-empty appear">{copy.searchFailed}</p> : null}
-            {outcome != null && isEmptyOutcome(outcome) && !search.loading && stationMatches.length === 0 ? (
+            {outcome != null && isEmptyOutcome(outcome) && !search.loading && stationMatches.length === 0 && !podcastSearch.loading && podcastResults == null ? (
               <p className="search-empty appear">{copy.noSearchResults(search.plan?.original ?? query)}</p>
             ) : null}
 
@@ -196,9 +218,10 @@ export function SearchView({
                 reminderIds={reminderIds}
                 favoriteKeys={favoriteKeys}
                 wide={wide}
+                podcasts={podcastResults}
                 actions={actions}
               />
-            ) : null}
+            ) : podcastResults}
           </div>
           {wide ? <aside className="search-aside">{aside}</aside> : null}
         </div>
@@ -218,6 +241,7 @@ function Results({
   reminderIds,
   favoriteKeys,
   wide,
+  podcasts,
   actions,
 }: {
   language: LanguageCode;
@@ -230,6 +254,8 @@ function Results({
   reminderIds: Set<string>;
   favoriteKeys: Set<string>;
   wide: boolean;
+  /** 播客的结果：排在「可以回听」后面。 */
+  podcasts: ReactNode;
   actions: SearchActions;
 }) {
   let rowIndex = 0;
@@ -314,7 +340,7 @@ function Results({
 
   // 桌面（canvas「桌面 · 搜索」）：左边最佳匹配、正在播、将播出，右边可以回听；两边都有内容时才分两栏。
   const left = [bestCard, now, upcoming].some((it) => it != null);
-  const right = past != null || mentions != null;
+  const right = past != null || podcasts != null || mentions != null;
   if (wide && left && right) {
     return (
       <div className="search-results two">
@@ -325,6 +351,7 @@ function Results({
         </div>
         <div>
           {past}
+          {podcasts}
           {mentions}
         </div>
       </div>
@@ -336,6 +363,7 @@ function Results({
       {now}
       {upcoming}
       {past}
+      {podcasts}
       {mentions}
     </div>
   );

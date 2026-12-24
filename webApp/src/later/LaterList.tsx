@@ -28,10 +28,19 @@ function minutesToGo(library: Parameters<typeof laterResumeAt>[0], item: LaterIt
 }
 
 /** 还能听几个播出日（今天算一天）。 */
-function daysLeft(item: LaterItem, now: number): number {
+export function daysLeft(item: { startAt: string }, now: number): number {
   const expires = replayExpiresAt(item.startAt);
   const today = parseTokyoCompactTimestamp(`${broadcastDayKeyAt(now)}050000`);
   return expires == null || today == null ? 0 : Math.min(MAX_DAYS, Math.max(1, Math.round((expires - today) / DAY_MS)));
+}
+
+/** 一格是一个还能听的播出日，过一天空一格。 */
+export function DayBlocks({ days = MAX_DAYS }: { days?: number }) {
+  return (
+    <span className="day-blocks" aria-hidden="true">
+      {Array.from({ length: MAX_DAYS }, (_, index) => <i key={index} className={index < days ? "on" : ""} />)}
+    </span>
+  );
 }
 
 /** 稍后听的一行：图、名字、哪个台哪天多长；下面是还能听几天的小方块（最后一天变红），还没播的写什么时候能听。 */
@@ -79,9 +88,7 @@ export function LaterRow({
           </span>
           {ready ? (
             <span className={`later-days tnum ${last ? "last" : ""}`}>
-              <span className="day-blocks" aria-hidden="true">
-                {Array.from({ length: MAX_DAYS }, (_, index) => <i key={index} className={index < days ? "on" : ""} />)}
-              </span>
+              <DayBlocks days={days} />
               {last ? (lateNight ? copy.expiresToday : copy.expiresTomorrow) : copy.daysLeft(days)}
             </span>
           ) : (

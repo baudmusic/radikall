@@ -30,6 +30,7 @@ export function useMediaSession({
   onSeek,
   onStep = null,
   timeline = null,
+  enabled = true,
 }: {
   playback: PlaybackState;
   /** 直播时显示的节目名（播放条上的那一个）。 */
@@ -43,8 +44,10 @@ export function useMediaSession({
   onStep?: ((by: -1 | 1) => void) | null;
   /** 连着听时，系统的进度条是整个话题，快进快退能跨节目；平时为 null，按这一档节目算。 */
   timeline?: MediaTimeline | null;
+  /** 在听播客时让给播客的那一套（podcast/PodcastSession.tsx）。 */
+  enabled?: boolean;
 }): void {
-  const supported = typeof navigator !== "undefined" && "mediaSession" in navigator;
+  const supported = enabled && typeof navigator !== "undefined" && "mediaSession" in navigator;
   // 处理函数每次渲染都换，系统那边只注册一次，从 ref 里取最新的。
   const latest = useRef({ playback, onToggle, onStop, onSeek, onStep, timeline });
   latest.current = { playback, onToggle, onStop, onSeek, onStep, timeline };

@@ -5,7 +5,7 @@ import { api } from "./api/client";
 import { DirectRouteError, markDirectRouteBlocked } from "./audioRoute";
 import { languageLabels, localizeText, t } from "./i18n";
 import { isGreyCover } from "./covers/greyCover";
-import { useClock, useMediaQuery } from "./hooks";
+import { useFocusInside, useClock, useMediaQuery } from "./hooks";
 import {
   findSlotAt,
   NowOnAirStore,
@@ -18,7 +18,7 @@ import { REPLAY_UI_ENABLED } from "./features";
 import { APP_VERSION } from "./version";
 import { chainPoint, chainStep, chainTimeline, playableTalks, plays, talkProgram, type Chain } from "./discover/chain";
 import { discoverCopy } from "./discover/copy";
-import { Discover, DiscoverAside, DiscoverFull, discoverPageTitle, type DiscoverPage, type DiscoverProps } from "./discover/Discover";
+import { Discover, DiscoverAside, DiscoverFull, discoverPageTitle, RecentSearches, type DiscoverPage, type DiscoverProps, type DiscoverSide } from "./discover/Discover";
 import type { ChartTab } from "./discover/ProgramChart";
 import type { ChainNow } from "./discover/TopicList";
 import { TopicPage } from "./discover/TopicPage";
@@ -35,6 +35,18 @@ import {
 import { libraryCopy } from "./libraryCopy";
 import { heardIn, MomentsContext, type Moment, type Moments, type ReaderText, type SongRef } from "./moments";
 import { useMediaSession } from "./mediaSession";
+import { fetchEpisode, fetchEpisodes, fetchLatestEpisode, type Channel, type Episode } from "./podcast/api";
+import { podcastCopy } from "./podcast/copy";
+import { episodeName, isUntitled } from "./podcast/format";
+import { useEpisodeChapters, usePodcastSubtitles } from "./podcast/hooks";
+import { channelLink, episodeLink, takePodcastLink } from "./podcast/link";
+import { podcastPlayer, usePodcast } from "./podcast/player";
+import { PodcastBar } from "./podcast/PodcastBar";
+import { PodcastFinder } from "./podcast/PodcastFinder";
+import { PodcastHome, type ChannelHint } from "./podcast/PodcastHome";
+import { PodcastPage } from "./podcast/PodcastPage";
+import { PodcastSession } from "./podcast/PodcastSession";
+import type { PodcastActions } from "./podcast/Rows";
 import { playerCopy } from "./nowPlaying/copy";
 import type { PlayerChain } from "./nowPlaying/ChainPlayer";
 import { ChevronIcon, ExternalIcon, StepIcon } from "./nowPlaying/icons";
@@ -83,6 +95,7 @@ import { useSubtitleEngine } from "./subtitles/useSubtitleEngine";
 import { translateCopy } from "./translate/copy";
 import { Reader } from "./translate/Reader";
 import { clearTexts, onTranslateProblem } from "./translate/store";
+import { useTranslate } from "./translate/useTranslate";
 import {
   ALL_AREAS_ID,
   areaLabel,
@@ -157,6 +170,7 @@ const DEFAULT_PLAYBACK_STATE: PlaybackState = {
 
 /** 从朋友的分享链接打开的；读的时候就从地址栏里去掉，所以只在加载时读这一次。 */
 const SHARED_LINK = takeSharedLink();
+const PODCAST_LINK = takePodcastLink();
 
 /** 弹层里的一张：节目详情、人物、歌曲卡、分享、过期的分享链接，桌面上还有收藏的歌、稍后听的整张列表。 */
 type Sheet =
@@ -168,6 +182,7 @@ type Sheet =
   | { kind: "expired"; program: ProgramEntry; at: string }
   | { kind: "topic"; topic: Topic; dayKey: string; areaId: string }
   | { kind: "discover"; page: DiscoverPage }
+  | { kind: "podcast"; channelId: string; hint: ChannelHint | null }
   | { kind: "songs" }
   | { kind: "later" };
 
@@ -189,6 +204,8 @@ function sheetKey(sheet: Sheet): string {
       return `topic|${sheet.topic.id}`;
     case "discover":
       return `discover|${sheet.page}`;
+    case "podcast":
+      return `podcast|${sheet.channelId}`;
     default:
       return sheet.kind;
   }
@@ -272,6 +289,7 @@ export default function App() {
   const [minePage, setMinePage] = useState<"songs" | "later" | null>(null);
   /** 手机上「发现」里打开的整张列表（桌面在右侧抽屉里），和榜单现在看哪一边。 */
   const [discoverPage, setDiscoverPage] = useState<DiscoverPage | null>(null);
+  const [discoverSide, setDiscoverSide] = useState<DiscoverSide>("radio");
   const [chartTab, setChartTab] = useState<ChartTab>("trend");
   /** 正在连着听的话题（discover/chain.ts）。 */
   const [chain, setChainState] = useState<Chain | null>(null);
@@ -306,6 +324,11 @@ export default function App() {
   const [scheduleOpen, setScheduleOpen] = useState(false);
   /** 设置是从播放页打开的（去填翻译的 key）：关掉以后回到播放页。 */
   const [settingsFromPlayer, setSettingsFromPlayer] = useState(false);
+  /** 在听播客：底部播放条、播放页、锁屏都换成播客的；广播这时停着。 */
+  const podcast = usePodcast((it) => it.episode);
+  const podcastBusy = usePodcast((it) => it.playing || it.loading);
+  /** 点了「放最新一集」、还在问是哪一集：又点了别的就加一，旧的回来也不放。 */
+  const podcastAsk = useRef(0);
   const [cacheClearMessage, setCacheClearMessage] = useState<string | null>(null);
   const [installPromptEvent, setInstallPromptEvent] = useState<DeferredInstallPromptEvent | null>(null);
   const [installGuideDismissed, setInstallGuideDismissed] = useState(false);
@@ -327,7 +350,7 @@ export default function App() {
   ];
   const detailStation = playback.currentStation ?? findStation(bootstrap, settings?.lastStationId ?? null);
   // 连着听时一两分钟就换一个台，节目表、正在播出都用不上：不取，省 Worker 的请求。
-  const detailRequestStation = overlay === "now-playing" && chain == null ? detailStation : null;
+  const detailRequestStation = overlay === "now-playing" && chain == null && podcast == null ? detailStation : null;
   // 换了台以后，手上的还是上一个台的：不是这个台的一律不用，不然播放页先显示别的台的节目，等数据到了才整页换掉。
   const stationNowPlaying = nowPlaying?.stationId === detailStation?.id ? nowPlaying : null;
   const stationPrograms = schedule?.stationId === detailStation?.id ? schedule?.weeklyPrograms ?? EMPTY_PROGRAMS : EMPTY_PROGRAMS;
@@ -501,7 +524,7 @@ export default function App() {
     return slot == null ? null : { ...emptyProgram(station.id), ...slot };
   };
   const subtitleState = useSubtitleEngine({
-    active: subtitleSettings.enabled && (playback.replay != null || liveSubtitlesOn),
+    active: subtitleSettings.enabled && podcast == null && (playback.replay != null || liveSubtitlesOn),
     asr: subtitleProviders.asr,
     mt: subtitleProviders.mt,
     program: playback.replay?.program
@@ -527,7 +550,15 @@ export default function App() {
   const yamnetCached = useYamnetCached(overlay === "settings");
   /** 手机上把字幕放大成一整页。 */
   const [subtitlePage, setSubtitlePage] = useState(false);
-  const subtitlePageOpen = subtitlePage && overlay === "now-playing" && subtitleSettings.enabled && (playback.replay != null || liveSubtitlesOn);
+  const subtitlePageOpen = subtitlePage && overlay === "now-playing" && subtitleSettings.enabled && (podcast != null || playback.replay != null || liveSubtitlesOn);
+  const podcastSubtitles = usePodcastSubtitles({
+    episode: podcast,
+    enabled: subtitleSettings.enabled,
+    visible: overlay === "now-playing",
+    mt: subtitleProviders.mt,
+    isPlaying: podcastBusy,
+    wantsChinese: subtitleSettings.display !== "ja",
+  });
   useEffect(() => {
     // 收起了播放页、关了字幕、回到直播：下次打开时从播放页开始，不直接停在整页字幕上。
     if (subtitlePage && !subtitlePageOpen) setSubtitlePage(false);
@@ -601,7 +632,7 @@ export default function App() {
 
   // 新版导览（canvas「第七轮」）：欢迎页 + 第一次走到那里才出现的小纸条。这里只给「现在哪张可以出」。
   const tcopy = tourCopy(language);
-  const playerOpen = overlay === "now-playing" && overlayStage === "open" && !scheduleOpen && sheets.length === 0;
+  const playerOpen = overlay === "now-playing" && overlayStage === "open" && podcast == null && !scheduleOpen && sheets.length === 0;
   // 只有直播的台：回听入口照画，点了没反应，也不提示怎么回听。
   const replayUi = REPLAY_UI_ENABLED && !detailStation?.liveOnly;
   const tour = useTour(
@@ -612,7 +643,7 @@ export default function App() {
       mineHold: tab === "mine" && overlay == null && !mineEditing && sheets.length === 0 && stationMenu == null,
     },
     // 从朋友的链接进来的先听，导览留到下次。
-    bootstrap != null && SHARED_LINK == null,
+    bootstrap != null && SHARED_LINK == null && PODCAST_LINK == null,
   );
   // 播放页第一次打开时（手机）整页轻轻下沉一下再弹回去：提示可以下拉收起，不写字。
   const [sheetDip, setSheetDip] = useState(false);
@@ -806,7 +837,7 @@ export default function App() {
   }
 
   function showNowPlaying(): void {
-    if (detailStation == null) {
+    if (detailStation == null && podcast == null) {
       return;
     }
     openPlayerPage();
@@ -1489,6 +1520,7 @@ export default function App() {
   const chainTitle = chain == null ? null : chainTexts.topic(chain.topic).title;
   // 锁屏、通知栏、媒体键：回听时还有可拖动的进度条（见 mediaSession.ts）。
   useMediaSession({
+    enabled: podcast == null,
     playback,
     liveProgramTitle: playback.currentStation != null ? playingSlot?.title ?? activeProgram?.title ?? null : null,
     replayLabel: chainTitle ?? playerCopy(language).replay,
@@ -1511,6 +1543,7 @@ export default function App() {
 
   // 桌面宽屏的首页：顶栏右边直接是细边框搜索框；手机上收在放大镜后面。驾驶模式不显示搜索。
   const wideLayout = useMediaQuery("(min-width: 980px)");
+  const headerSearch = useFocusInside();
   const drivingMode = settings?.drivingModeEnabled ?? false;
   // 底部播放条：节目图、进度（直播按节目时段，回听按播到的位置）和结束时间。
   const barProgram = playback.replay?.program ?? playingSlot ?? activeProgram ?? null;
@@ -1641,7 +1674,7 @@ export default function App() {
   useBackLayer(stationMenu != null, () => setStationMenu(null));
   useBackLayer(rowMenu != null, () => setRowMenu(null));
   useBackLayer(reminderDraft != null, () => setReminderDraft(null));
-  useBackLayer(tour.welcomeVisible && SHARED_LINK == null, () => tour.closeWelcome());
+  useBackLayer(tour.welcomeVisible && SHARED_LINK == null && PODCAST_LINK == null, () => tour.closeWelcome());
 
   /** 切分区：新的一页淡入，回到页面顶上；点当前这一格时平滑滚回顶上。 */
   function selectTab(next: MainTab): void {
@@ -2064,6 +2097,7 @@ export default function App() {
       library.toggleFavoriteProgram(toFavorite(program));
     },
     onToggleLater: (item) => toggleLater(item),
+    podcasts: podcastActions(true),
   };
 
   // ───── 歌、人、分享、稍后听（canvas「第二步：歌、人、分享、稍后听」） ─────
@@ -2220,6 +2254,97 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bootstrap]);
 
+  // ───── 播客（canvas「Radikall 播客」） ─────
+  const podcastTranslate = useTranslate(language);
+  const pocopy = podcastCopy(language);
+  // 没有标题的一集用看点当标题：取到了播放条、锁屏上的也要跟着换。
+  useEpisodeChapters(podcast != null && isUntitled(podcast) ? podcast : null);
+  const podcastName = podcast == null ? null : episodeName(pocopy, language, podcast, podcastTranslate, true);
+  // 「听到哪里」记着的标题：和现在界面上写的一样。
+  podcastPlayer.setTitles((episode) => episodeName(pocopy, language, episode, podcastTranslate, true).text);
+
+  /** 放一集播客。广播先停掉、连状态条一起收掉：同时只有一个在响。[list] 为 null 时先放着，前后的集随后补上。 */
+  function playPodcast(episode: Episode, list: readonly Episode[] | null, at?: number, options: { play?: boolean; openPage?: boolean } = {}): void {
+    const { play = true, openPage = true } = options;
+    if (playback.currentStation != null) {
+      setChain(null);
+      stopPlayback();
+      releaseAudio();
+      setPlayback((previous) => ({ ...DEFAULT_PLAYBACK_STATE, resolvedAreaId: previous.resolvedAreaId }));
+    }
+    setUpNext(null);
+    setSharedWaiting(false);
+    setSubtitlePage(false);
+    podcastPlayer.play(episode, list ?? [episode], at, play);
+    if (list == null) {
+      void fetchEpisodes(episode.channelId).catch(() => null).then((found) => {
+        if (found != null) podcastPlayer.setQueue(found);
+      });
+    }
+    if (openPage) {
+      setSheets([]);
+      openPlayerPage();
+    }
+  }
+  /** 榜单、搜索结果、节目主页里点播客。[inside]：在弹层里点的，播客主页叠在上面，能退回来。 */
+  function podcastActions(inside: boolean): PodcastActions {
+    return {
+      onOpenChannel: (channel) => {
+        dismissKeyboard();
+        openPodcast(channel.id, channel, inside);
+      },
+      onPlayLatest: async (channel) => {
+        const asked = ++podcastAsk.current;
+        const episode = await fetchLatestEpisode(channel.id).catch(() => null);
+        // 等的时候又点了别的：以后点的为准。
+        if (asked !== podcastAsk.current) return;
+        // 最新的一集后面没有别的了，不用再取列表。
+        if (episode != null) playPodcast(episode, [episode]);
+        else say(pocopy.loadFailed);
+      },
+      onPlayEpisode: (episode, list, at) => {
+        podcastAsk.current += 1;
+        dismissKeyboard();
+        playPodcast(episode, list, at);
+      },
+    };
+  }
+  // 去听广播了：播客收掉，记住听到哪里。
+  const radioBusy = playback.isLoading || playback.isPlaying;
+  useEffect(() => {
+    if (!radioBusy) return;
+    podcastAsk.current += 1;
+    podcastPlayer.close();
+  }, [radioBusy]);
+
+  function openPodcast(channelId: string, hint: ChannelHint | null, inside = false): void {
+    openSheet({ kind: "podcast", channelId, hint }, inside);
+  }
+  const copyPodcastLink = (link: string) => {
+    haptic();
+    void copyText(link).then((ok) => say(ok ? pocopy.linkCopied : pocopy.copyFailed));
+  };
+
+  const podcastOpened = useRef(false);
+  useEffect(() => {
+    if (PODCAST_LINK == null || bootstrap == null || podcastOpened.current) return;
+    podcastOpened.current = true;
+    if (PODCAST_LINK.kind === "channel") {
+      openPodcast(PODCAST_LINK.id, null);
+      return;
+    }
+    const { id, at } = PODCAST_LINK;
+    void fetchEpisode(id).catch(() => null).then((episode) => {
+      if (episode == null) {
+        say(pocopy.linkBroken);
+        return;
+      }
+      // 浏览器不许网页自己出声：停在那一刻等着点播放。
+      playPodcast(episode, null, at > 0 ? at : undefined, { play: false });
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bootstrap]);
+
   const playerFavorites = detailStation == null
     ? null
     : {
@@ -2337,6 +2462,29 @@ export default function App() {
     onOpenTopic: () => openTopic(chain.topic, chain.dayKey, topics.day?.areaId ?? popularAreaId),
   };
 
+  const recentSearches = libraryState.recentSearches.length === 0 ? null : (
+    <RecentSearches
+      lcopy={lcopy}
+      items={libraryState.recentSearches}
+      onSearch={(query) => {
+        searchActions.onSubmit(query);
+        dismissKeyboard();
+      }}
+      onRemove={searchActions.onRemoveRecent}
+      onClear={searchActions.onClearRecent}
+    />
+  );
+  const podcastHome = (channelId: string, hint: ChannelHint | null) => (
+    <PodcastHome
+      language={language}
+      channelId={channelId}
+      hint={hint}
+      now={clockNow.getTime()}
+      onPlay={(episode, list, at) => playPodcast(episode, list, at)}
+      onShare={() => copyPodcastLink(channelLink(channelId))}
+    />
+  );
+
   const topSheet = sheets.length === 0 ? null : sheets[sheets.length - 1];
   const sheetLabel = (sheet: Sheet): string => {
     switch (sheet.kind) {
@@ -2354,6 +2502,8 @@ export default function App() {
         return sheet.topic.title;
       case "discover":
         return discoverPageTitle(sheet.page, dcopy, lcopy);
+      case "podcast":
+        return pocopy.podcast;
       case "songs":
         return kcopy.songsTitle;
       case "later":
@@ -2405,6 +2555,8 @@ export default function App() {
         );
       case "discover":
         return <DiscoverFull {...discoverProps} page={sheet.page} />;
+      case "podcast":
+        return podcastHome(sheet.channelId, sheet.hint);
       case "person":
         return (
           <PersonPage
@@ -2548,12 +2700,14 @@ export default function App() {
               <form
                 className="header-search"
                 role="search"
+                {...headerSearch.props}
                 onSubmit={(event) => {
                   event.preventDefault();
                   searchActions.onSubmit(programQuery);
                 }}
               >
                 <ProgramSearchField copy={lcopy} value={programQuery} onChange={searchActions.onQueryChange} />
+                {headerSearch.inside && programQuery.trim() === "" && recentSearches != null ? <div className="recent-float appear">{recentSearches}</div> : null}
               </form>
             ) : null}
             <button
@@ -2713,15 +2867,25 @@ export default function App() {
             wide={wideLayout}
             showField={!wideLayout}
             actions={searchActions}
+            now={clockNow.getTime()}
+            podcasts={podcastActions(false)}
+            recents={recentSearches}
             aside={<DiscoverAside {...discoverProps} />}
             discover={
               <Discover
                 {...discoverProps}
                 wide={wideLayout}
-                recentSearches={libraryState.recentSearches}
-                onSearch={searchActions.onSubmit}
-                onRemoveRecent={searchActions.onRemoveRecent}
-                onClearRecent={searchActions.onClearRecent}
+                side={discoverSide}
+                onSide={setDiscoverSide}
+                podcasts={() => (
+                  <PodcastFinder
+                    language={language}
+                    now={clockNow.getTime()}
+                    wide={wideLayout}
+                    actions={podcastActions(false)}
+                    renderChannel={(channel) => podcastHome(channel.id, channel)}
+                  />
+                )}
                 hint={tour.searchHintVisible ? (
                   <SearchHint
                     copy={tcopy}
@@ -2759,6 +2923,9 @@ export default function App() {
 
       {/* 底部播放条：悬浮的圆角小卡（canvas「主页 · 横卡」），直播瑠璃、回听韓紅花；底边是进度。 */}
       <footer className="player-dock">
+        {podcast != null && podcastName != null ? (
+          <PodcastBar language={language} title={podcastName.text} japanese={podcastName.japanese} onOpen={showNowPlaying} />
+        ) : (
         <div className={`player-bar ${playback.replay != null ? "replay" : ""}`} data-press="bar">
           <button
             type="button"
@@ -2819,7 +2986,9 @@ export default function App() {
             </span>
           ) : null}
         </div>
+        )}
       </footer>
+      {podcast != null && podcastName != null ? <PodcastSession title={podcastName.text} onStop={() => podcastPlayer.close()} /> : null}
 
       {!wideLayout ? <TabBar tab={tab} copy={lcopy} onSelect={selectTab} /> : null}
 
@@ -3034,6 +3203,21 @@ export default function App() {
             className="overlay-panel now-playing-panel"
             data-tour-dip={sheetDip ? "" : undefined}
           >
+            {podcast != null ? (
+              <PodcastPage
+                language={language}
+                episode={podcast}
+                subtitles={podcastSubtitles}
+                subtitlesOn={subtitleSettings.enabled}
+                subtitlePageOpen={subtitlePageOpen}
+                setSubtitlePageOpen={setSubtitlePage}
+                onOpenSettings={openSubtitleSettings}
+                onCloseSubtitles={() => updateSubtitleSettings({ enabled: false })}
+                onOpenChannel={() => openPodcast(podcast.channelId, { title: podcast.channelTitle, stationName: podcast.stationName, imageUrl: podcast.imageUrl })}
+                onShare={(seconds) => copyPodcastLink(episodeLink(podcast.id, seconds))}
+                onClose={() => hideOverlay()}
+              />
+            ) : (
             <NowPlayingPage
               language={language}
               bootstrap={bootstrap}
@@ -3095,6 +3279,7 @@ export default function App() {
               upNext={upNextCard}
               onTourDone={tour.done}
             />
+            )}
           </section>
 
           {scheduleLayer.isMounted ? (
@@ -3124,7 +3309,7 @@ export default function App() {
 
       {upNextCard != null && overlay !== "now-playing" ? <div className="up-next-float">{upNextCard}</div> : null}
 
-      {tour.welcomeVisible && SHARED_LINK == null ? (
+      {tour.welcomeVisible && SHARED_LINK == null && PODCAST_LINK == null ? (
         <WelcomeTour copy={tcopy} wide={wideLayout} onClose={tour.closeWelcome} />
       ) : (
         <TourTipLayer tip={tour.active} copy={tcopy} touch={isTouchDevice()} onDismiss={tour.dismiss} />

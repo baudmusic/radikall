@@ -9,6 +9,8 @@ import { SectionHead } from "../sections/MainTabs";
 import { TranslateButton } from "../translate/TranslateButton";
 import { useTranslate } from "../translate/useTranslate";
 import type { LanguageCode } from "../types";
+import { podcastCopy } from "../podcast/copy";
+import { haptic } from "../touchMotion";
 import { useReady } from "../useReady";
 import type { DiscoverCopy } from "./copy";
 import { ChartHead, PopularList, TrendList, type ChartActions, type ChartTab } from "./ProgramChart";
@@ -23,6 +25,9 @@ const WIDE_CHART = 8;
 const WAIT_MS = 1_200;
 
 export type DiscoverPage = "topics" | ChartTab;
+
+/** 发现页的两边：广播（今日话题、飙升榜）和播客。 */
+export type DiscoverSide = "radio" | "podcast";
 
 export interface DiscoverProps {
   language: LanguageCode;
@@ -49,30 +54,56 @@ export interface DiscoverProps {
 }
 
 /**
- * 发现页还没输入时的内容（canvas「发现」）：最近搜索一行、今日话题、飙升榜（和「大家在回听」并成一块）。
- * 桌面上左边是全部话题，右边是榜。
+ * 发现页还没输入时的内容：一行大字切「广播 / 播客」（canvas「Radikall 播客 · 找播客」），下面只有选中的那一边。
+ * 播客那边切过来才画、才去取，停在广播时一个播客的请求都没有。
  */
-export function Discover(props: DiscoverProps & {
-  wide: boolean;
-  hint: ReactNode;
-  recentSearches: readonly string[];
-  onSearch: (query: string) => void;
-  onRemoveRecent: (query: string) => void;
-  onClearRecent: () => void;
-}) {
-  const { language, lcopy, wide, topics, hint, recentSearches } = props;
-  const ready = useReady(topics.day != null || topics.settled, WAIT_MS);
-  const recents = recentSearches.length === 0 ? null : (
-    <div className="recent-row" role="group" aria-label={lcopy.recentSearches}>
-      {recentSearches.map((item) => (
+export function Discover({ side, onSide, podcasts, ...props }: DiscoverProps & { wide: boolean; hint: ReactNode; side: DiscoverSide; onSide: (side: DiscoverSide) => void; podcasts: () => ReactNode }) {
+  const pcopy = podcastCopy(props.language);
+  const labels: Record<DiscoverSide, string> = { radio: pcopy.radio, podcast: pcopy.podcast };
+  return (
+    <>
+      <div className="discover-sides" role="tablist" aria-label={props.lcopy.tabSearch}>
+        {(["radio", "podcast"] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            aria-selected={value === side}
+            onClick={() => {
+              if (value === side) return;
+              haptic();
+              onSide(value);
+            }}
+          >
+            {labels[value]}
+          </button>
+        ))}
+      </div>
+      <div key={side} className="tab-view">{side === "radio" ? <RadioSide {...props} /> : podcasts()}</div>
+    </>
+  );
+}
+
+/** 最近搜索：点开搜索框才出现（手机在框下面撑开，桌面在框下面浮着），不占发现页的地方。 */
+export function RecentSearches({ lcopy, items, onSearch, onRemove, onClear }: { lcopy: LibraryCopy; items: readonly string[]; onSearch: (query: string) => void; onRemove: (query: string) => void; onClear: () => void }) {
+  return (
+    // 按下时不让搜索框失去焦点，不然还没点到这一行就收起来了。
+    <div className="recent-row" role="group" aria-label={lcopy.recentSearches} onMouseDown={(event) => event.preventDefault()}>
+      {items.map((item) => (
         <span key={item} className="query-chip">
-          <button type="button" onClick={() => props.onSearch(item)}>{item}</button>
-          <button type="button" className="query-chip-x" aria-label={`${lcopy.removeAction} ${item}`} onClick={() => props.onRemoveRecent(item)}><XIcon /></button>
+          <button type="button" onClick={() => onSearch(item)}>{item}</button>
+          <button type="button" className="query-chip-x" aria-label={`${lcopy.removeAction} ${item}`} onClick={() => onRemove(item)}><XIcon /></button>
         </span>
       ))}
-      <button type="button" className="text-button" onClick={props.onClearRecent}>{lcopy.clearAction}</button>
+      <button type="button" className="text-button" onClick={onClear}>{lcopy.clearAction}</button>
     </div>
   );
+}
+
+/** 广播那一边（canvas「发现」）：今日话题、飙升榜（和「大家在回听」并成一块）。桌面上左边是全部话题，右边是榜。 */
+function RadioSide(props: DiscoverProps & { wide: boolean; hint: ReactNode }) {
+  const { language, wide, topics, hint } = props;
+  const ready = useReady(topics.day != null || topics.settled, WAIT_MS);
   const day = topics.day;
   const topicsBlock = (
     <Reveal show={ready && day != null}>
@@ -102,7 +133,6 @@ export function Discover(props: DiscoverProps & {
       <div className="search-columns discover">
         <div className="search-main">
           {hint}
-          {recents}
           {topicsBlock}
           {wide ? null : chartBlock}
         </div>
