@@ -46,6 +46,9 @@ data class ProgramEntry(
 data class OnAirSong(
     val title: String,
     val artist: String,
+    /** radiko 没有封面（给的是一张灰图）时为 null，界面自己去 iTunes 找，见 songs/SongCovers.kt。 */
     val imageUrl: String?,
     val stampDate: String,
+    /** 没有封面时，购买链接里的 iTunes 编号：有它就能一次查一批。 */
+    val appleId: String? = null,
 )

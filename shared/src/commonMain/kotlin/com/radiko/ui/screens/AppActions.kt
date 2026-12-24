@@ -25,18 +25,55 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.Immutable
+import com.radiko.library.HeardAt
+import com.radiko.library.LaterItem
+import com.radiko.program.ProgramLink
+import com.radiko.songs.SongRef
+import com.radiko.station.ProgramEntry
+import com.radiko.subtitles.TranslateKind
 import com.radiko.ui.theme.radikoPalette
+import kotlinx.datetime.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** 各个页面里都可能用到、但要由主页来做的事。 */
+/** 要分享的那一刻：哪一档、哪个时刻，那时在放什么 / 聊什么（从节目开头分享时 [about] 为 null）。 */
+@Immutable
+internal data class Moment(val program: ProgramEntry, val at: Instant, val about: MomentAbout? = null)
+
+internal sealed interface MomentAbout {
+    /** 那首歌、那一段从什么时候开始。 */
+    val start: Instant
+
+    data class Song(val song: SongRef, override val start: Instant) : MomentAbout
+    data class Part(val title: String, val who: String, val imageUrl: String?, override val start: Instant) : MomentAbout
+}
+
+/** 读全文的一页：节目详情、某一期的介绍、人物简介。[lines] 是日文原文，一行一段；[kind] 这一类开着自动翻译时，打开就看译文。 */
+@Immutable
+internal data class ReaderText(val kind: TranslateKind, val title: String, val meta: String, val lines: List<String>, val links: List<ProgramLink> = emptyList())
+
+/** 各个页面里都可能用到、但要由主页来做的事：歌、人、分享、长按菜单在时间轴、字幕、播放页里到处要用，不一层层往下传。 */
 internal class AppActions(
     /** 底下冒出一句话，几秒后自己走。 */
     val say: (String) -> Unit = {},
     /** 去设置里填 key。 */
     val openTranslateSettings: () -> Unit = {},
+    val openSong: (SongRef, HeardAt?) -> Unit = { _, _ -> },
+    val toggleSong: (SongRef, HeardAt?) -> Unit = { _, _ -> },
+    val openPerson: (name: String, imageUrl: String?) -> Unit = { _, _ -> },
+    val openMenu: (RowMenuTarget) -> Unit = {},
+    val share: (Moment) -> Unit = {},
+    /** 加到稍后听（已经在里面的移出去），底下出一条可以撤销的提示。 */
+    val toggleLater: (LaterItem) -> Unit = {},
+    /** 节目主页。 */
+    val openProgram: (DetailTarget) -> Unit = {},
+    val openReader: (ReaderText) -> Unit = {},
 )
+
+/** 歌在这一档的这个时刻播过。 */
+internal fun ProgramEntry.heardAt(stamp: String): HeardAt = HeardAt(stationId, title, startAt, endAt, stamp)
 
 internal val LocalAppActions = staticCompositionLocalOf { AppActions() }
 

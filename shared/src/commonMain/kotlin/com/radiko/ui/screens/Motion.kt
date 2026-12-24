@@ -66,6 +66,7 @@ object RadikoMotion {
     fun <T> color(): AnimationSpec<T> = tween(durationMillis = 240, easing = Ease)
     fun <T> scale(): AnimationSpec<T> = tween(durationMillis = 320, easing = Ease)
     fun <T> press(): AnimationSpec<T> = tween(durationMillis = 120, easing = Ease)
+    fun <T> fade(): AnimationSpec<T> = tween(durationMillis = 320, easing = Ease)
     fun <T> slide(): AnimationSpec<T> = tween(durationMillis = 420, easing = EaseSlide)
     fun <T> knob(): AnimationSpec<T> = spring(dampingRatio = 0.7f, stiffness = 620f)
 

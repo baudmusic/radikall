@@ -41,11 +41,9 @@ class ProgramDetailTest {
         assertEquals("20261207220000", airings.reference?.startAt)
         assertEquals(listOf("20261201220000", "20261130220000"), airings.replayable.map { it.startAt })
         assertEquals(ProgramStatus.NotReplayable, airings.statusOf(airings.all.first { it.startAt == "20261202220000" }))
-        // 最近两次将播出（远的在上）、正在播、播完的（新的在上）。
-        assertEquals(
-            listOf("20261208220000", "20261207220000", "20261203220000", "20261202220000", "20261201220000", "20261130220000"),
-            airings.listed.map { it.startAt },
-        )
+        // 「每一期」：正在播、播完的（新的在上）；还没播的是上面一排铃铛（近的在前）。
+        assertEquals(listOf("20261203220000", "20261202220000", "20261201220000", "20261130220000"), airings.episodes.map { it.startAt })
+        assertEquals(listOf("20261207220000", "20261208220000", "20261209220000"), airings.upcoming.map { it.startAt })
     }
 
     @Test

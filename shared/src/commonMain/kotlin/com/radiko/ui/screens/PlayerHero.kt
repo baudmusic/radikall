@@ -74,10 +74,12 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
 import com.radiko.i18n.appStrings
+import com.radiko.i18n.savedStrings
 import com.radiko.program.isSongCoverRef
 import com.radiko.program.songOfCoverRef
 import com.radiko.tour.TipId
 import com.radiko.station.OnAirSong
+import com.radiko.station.ProgramEntry
 import com.radiko.station.Station
 import com.radiko.ui.theme.NipponColors
 import com.radiko.ui.theme.RadikoPalette
@@ -215,6 +217,8 @@ internal fun PlayerTopBar(
     onBackToLive: (() -> Unit)?,
     modifier: Modifier = Modifier,
     wide: Boolean = false,
+    /** 分享这一刻；为 null 时不出现（还没有节目、这个台没有回听）。 */
+    onShare: (() -> Unit)? = null,
 ) {
     val strings = appStrings()
     val stationName = station?.name ?: strings.unknownStationFallback
@@ -251,6 +255,16 @@ internal fun PlayerTopBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
+            )
+        }
+        onShare?.let {
+            HeaderIconButton(
+                icon = PlayerIcons.Share,
+                contentDescription = savedStrings().shareMoment,
+                onClick = it,
+                tint = colors.ink,
+                iconSize = 20.dp,
+                hoverTint = if (colors.onStage) colors.ink else radikoPalette().accent,
             )
         }
         station?.let { FavoriteStationStar(it, colors) }
@@ -437,12 +451,15 @@ internal fun ProgramHeading(model: HeroModel, colors: HeroColors, modifier: Modi
 @Composable
 internal fun RecentSongStrip(
     song: OnAirSong,
+    /** 在哪一档里播的：收藏、打开歌曲卡时记着。 */
+    program: ProgramEntry?,
     colors: HeroColors,
     modifier: Modifier = Modifier,
     wide: Boolean = false,
     subtitle: String? = null,
 ) {
     val strings = appStrings()
+    val app = LocalAppActions.current
     val artworkSize = if (wide) 48.dp else 44.dp
     Row(
         modifier = modifier
@@ -453,7 +470,7 @@ internal fun RecentSongStrip(
                 color = if (colors.onStage) colors.ink.copy(alpha = 0.28f) else radikoPalette().lineStrong,
                 shape = RoundedCornerShape(14.dp),
             )
-            .padding(10.dp),
+            .padding(start = 10.dp, top = 10.dp, bottom = 10.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -465,8 +482,12 @@ internal fun RecentSongStrip(
             modifier = Modifier.weight(1f),
             label = "recent_song",
         ) { shown ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SongArtwork(imageUrl = shown.imageUrl, size = artworkSize, placeholder = colors.panel, corner = if (wide) 7 else 6)
+            Row(
+                modifier = Modifier.quietClick { app.openSong(shown.ref, program?.heardAt(shown.startCompact)) },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                SongArtwork(shown.ref, size = artworkSize, placeholder = colors.panel, corner = if (wide) 7 else 6)
                 Column(modifier = Modifier.weight(1f)) {
                     Text(shown.title, style = playerTextStyle(15, FontWeight.SemiBold), color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
@@ -479,45 +500,7 @@ internal fun RecentSongStrip(
                 }
             }
         }
-        Icon(
-            PlayerIcons.MusicNote,
-            contentDescription = null,
-            tint = colors.ink2,
-            modifier = Modifier.padding(end = 4.dp).size(16.dp),
-        )
-    }
-}
-
-/** 歌曲封面：有图就整张显示，没有就是一块同尺寸的底色。 */
-@Composable
-internal fun SongArtwork(imageUrl: String?, size: Dp, placeholder: Color, corner: Int = 6) {
-    val shape = RoundedCornerShape(corner.dp)
-    if (imageUrl != null && isSongCoverRef(imageUrl)) {
-        LookedUpSongCover(ref = imageUrl, size = size, shape = shape)
-    } else if (imageUrl.isNullOrBlank()) {
-        Box(Modifier.size(size).clip(shape).background(placeholder))
-    } else {
-        AsyncImage(
-            model = imageUrl,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.size(size).clip(shape).background(placeholder),
-        )
-    }
-}
-
-/** 先放这首歌自己的彩色色块，封面找到了再淡入盖住；找不到就一直是色块。 */
-@Composable
-private fun LookedUpSongCover(ref: String, size: Dp, shape: RoundedCornerShape) {
-    val finder = remember { RadikoAppGraph.songCoverFinder }
-    var cover by remember(ref) { mutableStateOf(finder.cached(ref)) }
-    LaunchedEffect(ref) { if (cover == null) cover = finder.find(ref) }
-    Box(Modifier.size(size).clip(shape)) {
-        val (title, artist) = remember(ref) { songOfCoverRef(ref) }
-        ColorBlockArt(title, artist, Modifier.fillMaxSize())
-        cover?.let { url ->
-            AsyncImage(model = url, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        }
+        HeartButton(song.ref, program?.heardAt(song.startCompact), ink = colors.ink)
     }
 }
 
@@ -559,6 +542,9 @@ internal fun HeroBody(
     describe: ((Float) -> ScrubBubble)? = null,
     /** 字幕开着时，歌名在下面那一块里，这里不写第二遍。 */
     showSong: Boolean = true,
+    program: ProgramEntry? = null,
+    /** 点标题：打开节目主页。 */
+    onOpenProgram: (() -> Unit)? = null,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         ProgramCover(imageUrl = model.imageUrl, station = station, panelColor = colors.panel)
@@ -576,7 +562,7 @@ internal fun HeroBody(
             contentAlignment = Alignment.TopStart,
             modifier = Modifier.padding(top = if (wide) 18.dp else 16.dp),
             label = "program_heading",
-        ) { shown -> ProgramHeading(model = shown, colors = colors, wide = wide) }
+        ) { shown -> ProgramHeading(model = shown, colors = colors, wide = wide, modifier = if (onOpenProgram == null) Modifier else Modifier.quietClick(onClick = onOpenProgram)) }
         HeroScrubber(model, colors, onSeek, describe, Modifier.padding(top = 14.dp))
         TransportRow(
             replay = replay,
@@ -603,6 +589,7 @@ internal fun HeroBody(
             lastSong?.let { song ->
                 RecentSongStrip(
                     song = song,
+                    program = program,
                     colors = colors,
                     wide = wide,
                     subtitle = lastSubtitle,

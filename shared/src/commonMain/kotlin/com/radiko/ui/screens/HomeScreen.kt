@@ -117,7 +117,21 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.foundation.border
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import com.radiko.i18n.savedStrings
+import com.radiko.library.HeardAt
+import com.radiko.library.LaterItem
+import com.radiko.library.SavedSong
+import com.radiko.songs.SongRef
 import com.radiko.tour.TipId
+import kotlin.time.Duration
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.datetime.Instant
 import com.radiko.translate.translateStrings
 
 @Composable
@@ -148,7 +162,8 @@ fun HomeScreen(
     val library by libraryRepository.state.collectAsState()
     var reminderDraft by remember { mutableStateOf<ReminderDraft?>(null) }
     // 第六轮：节目详情、长按电台的菜单、「我的」的编辑、取消收藏后的「撤销」。
-    var detailTarget by remember { mutableStateOf<DetailTarget?>(null) }
+    val sheets = remember { SheetStackState() }
+    var rowMenu by remember { mutableStateOf<RowMenuTarget?>(null) }
     var stationMenu by remember { mutableStateOf<StationMenuTarget?>(null) }
     var mineEditing by remember { mutableStateOf(false) }
     var undo by remember { mutableStateOf<UndoOffer?>(null) }
@@ -158,15 +173,10 @@ fun HomeScreen(
     val tourState by tourRepository.state.collectAsState()
     SideEffect {
         HomeBackNavigation.register(
-            enabled = reminderDraft != null || stationMenu != null || detailTarget != null || mineEditing || tab != MainTab.Radio,
+            enabled = mineEditing || tab != MainTab.Radio,
         ) {
-            when {
-                reminderDraft != null -> reminderDraft = null
-                stationMenu != null -> stationMenu = null
-                detailTarget != null -> detailTarget = null
-                mineEditing -> mineEditing = false
-                else -> tab = MainTab.Radio
-            }
+            // 菜单、弹层、提醒卡片各自登记在 BackLayers 里，先退它们。
+            if (mineEditing) mineEditing = false else tab = MainTab.Radio
         }
     }
     val favoriteStationIds = remember(library.favoriteStations) { library.favoriteStations.toSet() }
@@ -192,17 +202,20 @@ fun HomeScreen(
         if (next != tab) leaveSearchField()
         if (next != tab) {
             mineEditing = false
-            detailTarget = null
+            sheets.dismiss()
         }
         tab = next
     }
-    fun openDetail(target: DetailTarget) {
+    /** [inside]：从弹层里点进去的，叠在上面，能退回来。 */
+    fun openSheet(sheet: Sheet, inside: Boolean = false) {
         leaveSearchField()
         stationMenu = null
-        detailTarget = target
+        rowMenu = null
+        sheets.open(sheet, inside)
     }
-    fun offerUndo(label: String, restore: () -> Unit) {
-        undo = UndoOffer(Clock.System.now().toEpochMilliseconds(), label, restore)
+    fun openDetail(target: DetailTarget) = openSheet(Sheet.Program(target))
+    fun offerUndo(label: String, button: String? = null, more: Pair<String, () -> Unit>? = null, restore: () -> Unit) {
+        undo = UndoOffer(Clock.System.now().toEpochMilliseconds(), label, button, more, restore)
     }
     // 搜索框所在的页面还在不在屏幕上：手机上只在「搜索」分区，桌面上顶栏一直在（宽窄在下面量好后写进来）。
     var isWideLayout by remember { mutableStateOf(false) }
@@ -211,15 +224,51 @@ fun HomeScreen(
         PlatformReminderScheduler.requestPermission()
         reminderDraft = ReminderDraft(stationId, title, performer, startAt, endAt, libraryRepository.reminderFor(stationId, startAt), defaultWeekly)
     }
-    fun replay(program: ProgramEntry) {
+    /** 从头回听，或者从 [at] 那一刻开始；弹层都收起来，打开播放页。 */
+    fun replay(program: ProgramEntry, at: Instant? = null) {
         leaveSearchField()
-        playerViewModel.playTimefree(program, autoPlay = true)
+        sheets.dismiss()
+        val start = parseTokyoCompactTimestamp(program.startAt)
+        playerViewModel.playTimefree(program, offset = if (at != null && start != null) at - start else Duration.ZERO, autoPlay = true)
         nowPlayingViewModel.show(program.stationId)
     }
     fun playStation(stationId: String) {
         leaveSearchField()
+        sheets.dismiss()
         playerViewModel.playStation(stationId)
     }
+    val saved = savedStrings()
+    val laterPlayer = remember { RadikoAppGraph.laterPlayer }
+    val upNext by laterPlayer.upNext.collectAsState()
+    LaunchedEffect(saved) { laterPlayer.finished.collect { done -> offerUndo(saved.finished, saved.putBack, restore = done.putBack) } }
+    fun playLater(item: LaterItem) {
+        leaveSearchField()
+        sheets.dismiss()
+        laterPlayer.play(item)
+        nowPlayingViewModel.show(item.stationId)
+    }
+    /** 加到稍后听；已经在里面的移出去。都能撤销。 */
+    fun toggleLater(item: LaterItem) {
+        val index = libraryRepository.removeLater(item.key)
+        if (index >= 0) {
+            offerUndo(saved.removedFromLater) { libraryRepository.restoreLater(item, index) }
+        } else {
+            libraryRepository.addLater(item)
+            offerUndo(saved.addedToLater, more = saved.goSee to { openSheet(Sheet.Later) }) { libraryRepository.removeLater(item.key) }
+        }
+    }
+    fun removeLater(item: LaterItem) {
+        val index = libraryRepository.removeLater(item.key)
+        if (index >= 0) offerUndo(saved.removedFromLater) { libraryRepository.restoreLater(item, index) }
+    }
+    fun removeSong(song: SavedSong) {
+        val index = libraryRepository.removeSong(song)
+        if (index >= 0) offerUndo(strings.removedFavorite(song.title)) { libraryRepository.restoreSong(song, index) }
+    }
+    /** 从「听到过」的那一刻开始放。 */
+    fun playHeard(heard: HeardAt) = replay(ProgramEntry(heard.stationId, heard.programTitle, "", null, heard.startAt, heard.endAt, null, null, null), parseTokyoCompactTimestamp(heard.at))
+    val clipboard = LocalClipboardManager.current
+    val uiScope = rememberCoroutineScope()
     // 搜到的电台：和以前首页的电台搜索一样跨区（台名、台号、地区名）。
     val stationMatches = remember(searchState.query) {
         if (searchState.query.isBlank()) emptyList() else StationCatalog.sections(ALL_AREAS_ID, searchState.query).flatMap { it.stations }
@@ -272,7 +321,7 @@ fun HomeScreen(
             val position = entry.positionAt?.let(::parseTokyoCompactTimestamp)
             if (entry.replay && entry.programStartAt != null && entry.programEndAt != null && start != null) {
                 val program = ProgramEntry(entry.stationId, entry.title, "", entry.performer.ifBlank { null }, entry.programStartAt, entry.programEndAt, null, entry.imageUrl, null)
-                playerViewModel.playTimefree(program, offset = position?.let { it - start } ?: kotlin.time.Duration.ZERO, autoPlay = true)
+                playerViewModel.playTimefree(program, offset = position?.let { it - start } ?: Duration.ZERO, autoPlay = true)
                 nowPlayingViewModel.show(entry.stationId)
             } else {
                 playerViewModel.playStation(entry.stationId)
@@ -313,22 +362,65 @@ fun HomeScreen(
             stationMenu = StationMenuTarget(station, bounds, withArt)
         },
         onToggleEdit = { mineEditing = !mineEditing },
+        onRemoveHistory = { entry ->
+            val index = libraryRepository.removeHistory(entry)
+            if (index >= 0) offerUndo(strings.removedFromHistory) { libraryRepository.restoreHistory(entry, index) }
+        },
+        onPlayLater = ::playLater,
+        onOpenLater = { openDetail(DetailTarget(it.stationId, it.title, it.performer, it.startAt, it.endAt, it.imageUrl)) },
+        onRemoveLater = ::removeLater,
+        onOpenSong = { openSheet(Sheet.Song(it.ref, null)) },
+        onRemoveSong = ::removeSong,
+        onOpenPerson = { openSheet(Sheet.Person(it.name, it.imageUrl)) },
+        onRemovePerson = { person ->
+            val index = libraryRepository.removePerson(person)
+            if (index >= 0) offerUndo(strings.removedFavorite(person.name)) { libraryRepository.restorePerson(person, index) }
+        },
+        onOpenSongs = { openSheet(Sheet.Songs) },
+        onOpenLaterList = { openSheet(Sheet.Later) },
     )
-    val detailActions = DetailActions(
-        onDismiss = { detailTarget = null },
-        onPlayLive = { stationId ->
-            detailTarget = null
-            playStation(stationId)
-        },
-        onReplay = { program ->
-            detailTarget = null
-            replay(program)
-        },
+    val programActions = ProgramHomeActions(
+        onPlayLive = ::playStation,
+        onReplay = ::replay,
         onRemind = { program -> openReminder(program.stationId, program.title, program.performer.orEmpty(), program.startAt, program.endAt) },
+        onRemindEvery = { reminders, on ->
+            if (on) {
+                PlatformReminderScheduler.requestPermission()
+                reminders.forEach(libraryRepository::setReminder)
+            } else {
+                reminders.forEach { libraryRepository.removeReminder(it.id) }
+            }
+        },
         onToggleFavorite = { target ->
             libraryRepository.toggleFavoriteProgram(FavoriteProgram(target.stationId, target.title, target.performer, target.startAt, target.endAt, target.imageUrl))
         },
     )
+
+    val personActions = PersonActions(
+        onToggleSaved = libraryRepository::togglePerson,
+        onGuestAlerts = { person, on ->
+            if (on) PlatformReminderScheduler.requestPermission()
+            libraryRepository.setGuestAlerts(person, on)
+        },
+        onReplay = { hit -> replay(hit.toProgramEntry()) },
+        onPlayLive = ::playStation,
+        onRemind = { hit -> openReminder(hit.stationId, hit.title, hit.performer, hit.startAt, hit.endAt) },
+        onOpenProgram = { target -> openSheet(Sheet.Program(target), inside = true) },
+    )
+    /** 从歌曲卡分享：节目图、出演者要查节目表。最多等 0.4 秒，没到就先用记着的节目名和时间打开，到了再补上。 */
+    fun shareSong(song: SongRef, heard: HeardAt) {
+        val at = parseTokyoCompactTimestamp(heard.at) ?: return
+        val about = MomentAbout.Song(song, at)
+        uiScope.launch {
+            val lookup = async { runCatching { RadikoAppGraph.weeklyProgramCache.get(heard.stationId) }.getOrNull()?.firstOrNull { it.startAt == heard.startAt } }
+            val quick = withTimeoutOrNull(400L) { lookup.await() }
+            val known = quick ?: ProgramEntry(heard.stationId, heard.programTitle, "", null, heard.startAt, heard.endAt, null, null, null)
+            val first = Sheet.Share(Moment(known, at, about))
+            if (sheets.pages.lastOrNull() !is Sheet.Song) return@launch
+            sheets.open(first, inside = true)
+            if (quick == null) lookup.await()?.let { sheets.replace(first, Sheet.Share(Moment(it, at, about))) }
+        }
+    }
 
     // 卡片上的当前节目：按地区批量取、有效期内复用（见 NowOnAirRepository），时钟每 30 秒走一格，整点自动切到下一档。
     val nowOnAirRepository = remember { RadikoAppGraph.nowOnAirRepository }
@@ -425,15 +517,26 @@ fun HomeScreen(
         var rootOffset by remember { mutableStateOf(Offset.Zero) }
         var notice by remember { mutableStateOf<Notice?>(null) }
         val openSettings by rememberUpdatedState(onOpenSettings)
-        val appActions = remember {
-            AppActions(
-                say = { text -> notice = Notice(Clock.System.now().toEpochMilliseconds(), text) },
-                openTranslateSettings = {
-                    SettingsJump.toSubtitles = true
-                    openSettings()
-                },
-            )
-        }
+        val latestToggleLater by rememberUpdatedState<(LaterItem) -> Unit>(::toggleLater)
+        val latestOpenSheet by rememberUpdatedState<(Sheet, Boolean) -> Unit>(::openSheet)
+        fun actionsFor(inside: Boolean) = AppActions(
+            say = { text -> notice = Notice(Clock.System.now().toEpochMilliseconds(), text) },
+            openTranslateSettings = {
+                sheets.dismiss()
+                SettingsJump.toSubtitles = true
+                openSettings()
+            },
+            openSong = { song, heard -> latestOpenSheet(Sheet.Song(song, heard), inside) },
+            toggleSong = libraryRepository::toggleSong,
+            openPerson = { name, imageUrl -> latestOpenSheet(Sheet.Person(name, imageUrl), inside) },
+            openMenu = { rowMenu = it },
+            share = { moment -> latestOpenSheet(Sheet.Share(moment), inside) },
+            toggleLater = { latestToggleLater(it) },
+            openProgram = { target -> latestOpenSheet(Sheet.Program(target), inside) },
+            openReader = { text -> latestOpenSheet(Sheet.Read(text), inside) },
+        )
+        val appActions = remember { actionsFor(inside = false) }
+        val sheetActions = remember { actionsFor(inside = true) }
         // 用户点了翻译、没翻成：说明原因。
         val translateCopy = translateStrings()
         LaunchedEffect(translateCopy) { RadikoAppGraph.textTranslator.problems.collect { appActions.say(translateCopy.failed(it)) } }
@@ -472,14 +575,14 @@ fun HomeScreen(
             val menuBlur by animateDpAsState(
                 when {
                     welcomeCard -> 10.dp
-                    stationMenu != null -> 8.dp
+                    stationMenu != null || (rowMenu != null && !nowPlayingState.isVisible) -> 8.dp
                     else -> 0.dp
                 },
                 tween(200, easing = RadikoMotion.Ease),
                 label = "menu_blur",
             )
             // 主页那一层是不是用户正在看的（小纸条只挂在正在看的那一页上）。
-            val homeInFront = !nowPlayingState.isVisible && detailTarget == null && stationMenu == null && reminderDraft == null && !mineEditing
+            val homeInFront = !nowPlayingState.isVisible && sheets.pages.isEmpty() && stationMenu == null && reminderDraft == null && !mineEditing
             TourScope(active = homeInFront) {
             Column(
                 modifier = Modifier
@@ -727,14 +830,6 @@ fun HomeScreen(
                 )
             }
 
-            ProgramDetailSheet(
-                target = detailTarget,
-                wide = wide,
-                library = library,
-                topInset = 72.dp,
-                actions = detailActions,
-            )
-
             StationMenu(
                 target = stationMenu,
                 nowProgram = stationMenu?.let { nowPrograms[it.station.id].programAt(clockNow) },
@@ -754,7 +849,7 @@ fun HomeScreen(
                 },
             )
 
-            TourScope(active = nowPlayingState.isVisible && !nowPlayingState.isScheduleVisible && detailTarget == null && reminderDraft == null) {
+            TourScope(active = nowPlayingState.isVisible && !nowPlayingState.isScheduleVisible && sheets.pages.isEmpty() && reminderDraft == null) {
             NowPlayingSheet(
                 isVisible = nowPlayingState.isVisible,
                 playerState = playerState,
@@ -809,6 +904,65 @@ fun HomeScreen(
                 )
             }
 
+            // 节目主页、人物、歌曲卡、分享、收藏的歌和稍后听的整张列表：从哪里都能打开，盖在播放页上面。
+            CompositionLocalProvider(LocalAppActions provides sheetActions) {
+                SheetStack(state = sheets, wide = wide, topInset = 72.dp) { sheet ->
+                    when (sheet) {
+                        is Sheet.Program -> ProgramHome(sheet.target, wide, library, programActions)
+                        is Sheet.Person -> PersonPage(sheet.name, sheet.imageUrl, library, stationState.sections.flatMap { it.stations }.map { it.id }.toSet(), personActions)
+                        is Sheet.Song -> SongCard(sheet.song, sheet.heard, wide, library, onShare = { shareSong(sheet.song, it) }, onPlay = ::playHeard)
+                        is Sheet.Share -> SharePage(sheet.moment)
+                        is Sheet.Read -> ReaderPage(sheet.text)
+                        Sheet.Songs -> SongListPage(
+                            library = library,
+                            onOpen = { sheetActions.openSong(it.ref, null) },
+                            onPlay = ::playHeard,
+                            onCopyList = {
+                                clipboard.setText(AnnotatedString(library.songs.joinToString("\n") { "${it.title} - ${it.artist}" }))
+                                sheetActions.say(saved.copied)
+                            },
+                            onRemove = ::removeSong,
+                        )
+                        Sheet.Later -> LaterListPage(
+                            library = library,
+                            onPlay = ::playLater,
+                            onOpen = { sheetActions.openProgram(DetailTarget(it.stationId, it.title, it.performer, it.startAt, it.endAt, it.imageUrl)) },
+                            onRemove = ::removeLater,
+                            onAutoNext = libraryRepository::setLaterAutoNext,
+                        )
+                    }
+                }
+            }
+            RowMenu(rowMenu, onDismiss = { rowMenu = null })
+
+            // 听完了稍后听里的一档：播放页开着时在播放页里倒数，不然浮在播放条上面。
+            AnimatedVisibility(
+                visible = upNext != null && !nowPlayingState.isVisible,
+                enter = fadeIn(tween(240)) + slideInVertically(RadikoMotion.rise()) { it / 3 },
+                exit = fadeOut(tween(200)),
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (wide || drivingModeEnabled) 112.dp else 158.dp, start = 12.dp, end = 12.dp),
+            ) {
+                var shownNext by remember { mutableStateOf(upNext) }
+                if (upNext != null) shownNext = upNext
+                shownNext?.let { next ->
+                    val palette = radikoPalette()
+                    UpNextCard(
+                        next = next,
+                        library = library,
+                        onPlay = { laterPlayer.play(next.item) },
+                        onStay = laterPlayer::stay,
+                        onPutBack = next.putBack,
+                        modifier = Modifier
+                            .widthIn(max = 420.dp)
+                            .shadow(18.dp, RoundedCornerShape(16.dp), ambientColor = palette.shadow, spotColor = palette.shadow)
+                            .background(palette.page, RoundedCornerShape(16.dp))
+                            .border(1.dp, palette.line, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                }
+            }
+
+            BackLayer(reminderDraft != null) { reminderDraft = null }
             ReminderSheet(
                 draft = reminderDraft,
                 onDismiss = { reminderDraft = null },
@@ -830,11 +984,17 @@ fun HomeScreen(
 
             UndoToast(
                 offer = undo,
-                bottom = if (wide || drivingModeEnabled) 112.dp else 164.dp,
+                // 播放页、弹层开着时底下没有播放条和分区栏。
+                bottom = if (nowPlayingState.isVisible || sheets.pages.isNotEmpty()) 28.dp else if (wide || drivingModeEnabled) 112.dp else 164.dp,
                 onUndo = {
                     haptic()
                     undo?.restore?.invoke()
                     undo = null
+                },
+                onMore = { run ->
+                    haptic()
+                    undo = null
+                    run()
                 },
             )
 
@@ -1050,10 +1210,18 @@ private fun LazyGridState.isScrolledToBottom(): Boolean {
 
 
 /** 取消收藏后底部一条「已取消收藏 … 撤销」（4 秒后自己消失）。 */
-internal data class UndoOffer(val id: Long, val label: String, val restore: () -> Unit)
+internal data class UndoOffer(
+    val id: Long,
+    val label: String,
+    /** 按钮上写什么；null 是「撤销」。 */
+    val button: String? = null,
+    /** 再多一个去处：「去看」。 */
+    val more: Pair<String, () -> Unit>? = null,
+    val restore: () -> Unit,
+)
 
 @Composable
-private fun BoxScope.UndoToast(offer: UndoOffer?, bottom: Dp, onUndo: () -> Unit) {
+private fun BoxScope.UndoToast(offer: UndoOffer?, bottom: Dp, onUndo: () -> Unit, onMore: (() -> Unit) -> Unit) {
     val palette = radikoPalette()
     val strings = appStrings()
     var shown by remember { mutableStateOf(offer) }
@@ -1076,8 +1244,16 @@ private fun BoxScope.UndoToast(offer: UndoOffer?, bottom: Dp, onUndo: () -> Unit
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(current.label, style = playerTextStyle(14), color = palette.page, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            current.more?.let { (label, run) ->
+                Text(
+                    label,
+                    style = playerTextStyle(14, FontWeight.Bold),
+                    color = palette.page,
+                    modifier = Modifier.height(36.dp).wrapContentHeight(Alignment.CenterVertically).quietClick { onMore(run) }.padding(horizontal = 12.dp),
+                )
+            }
             Text(
-                strings.undoAction,
+                current.button ?: strings.undoAction,
                 style = playerTextStyle(14, FontWeight.Bold),
                 color = palette.page,
                 modifier = Modifier.height(36.dp).wrapContentHeight(Alignment.CenterVertically).quietClick(onClick = onUndo).padding(horizontal = 12.dp),

@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -73,7 +75,19 @@ import com.radiko.library.FavoriteProgram
 import com.radiko.library.HistoryEntry
 import com.radiko.library.LibraryState
 import com.radiko.library.Reminder
+import com.radiko.i18n.savedStrings
+import com.radiko.library.LaterItem
+import com.radiko.library.SavedPerson
+import com.radiko.library.SavedSong
+import com.radiko.library.isHalfHeard
+import com.radiko.library.laterQueue
 import com.radiko.library.nextStart
+import com.radiko.program.ProgramStatus
+import com.radiko.search.SearchHit
+import com.radiko.ui.viewmodel.RadikoAppGraph
+import kotlinx.coroutines.CancellationException
+import kotlinx.datetime.Instant
+import kotlin.math.floor
 import com.radiko.program.broadcastDayKey
 import com.radiko.station.ProgramEntry
 import kotlinx.coroutines.delay
@@ -102,11 +116,35 @@ internal class MineActions(
     /** 长按 / 右键电台格子（withArt：按住的是带节目图的那种格子）。 */
     val onStationMenu: (Station, Rect, withArt: Boolean) -> Unit,
     val onToggleEdit: () -> Unit,
+    /** 编辑时点 ✕：从「继续收听」里拿掉。 */
+    val onRemoveHistory: (HistoryEntry) -> Unit,
+    val onPlayLater: (LaterItem) -> Unit,
+    val onOpenLater: (LaterItem) -> Unit,
+    val onRemoveLater: (LaterItem) -> Unit,
+    val onOpenSong: (SavedSong) -> Unit,
+    val onRemoveSong: (SavedSong) -> Unit,
+    val onOpenPerson: (SavedPerson) -> Unit,
+    val onRemovePerson: (SavedPerson) -> Unit,
+    /** 「全部 n ›」：打开整张列表。 */
+    val onOpenSongs: () -> Unit,
+    val onOpenLaterList: () -> Unit,
 )
 
+/** 有没有能「编辑」的东西。 */
+private val LibraryState.hasSaved: Boolean
+    get() = favoriteStations.isNotEmpty() || favoritePrograms.isNotEmpty() || songs.isNotEmpty() || people.isNotEmpty() || later.isNotEmpty()
+
+/** 各节先露这么多，其余的点「全部」。 */
+private class Shown(val later: Int, val songs: Int, val resume: Int)
+
+private val NarrowShown = Shown(later = 3, songs = 6, resume = 4)
+private val WideShown = Shown(later = 5, songs = 8, resume = 8)
+
 /**
- * 我的（canvas「第五轮 · 我的」）：继续收听（只有回听：从停下的地方接着听）、最近听过的台（直播，每个台一格）、
- * 收藏的电台（台标格子）、收藏的节目（铃铛 = 开播提醒）、即将提醒。手机一列；桌面三栏。
+ * 我的（canvas「⑤ 合在一起的「我的」」）：先是马上能听的（继续收听、稍后听），再是收藏的歌和人，
+ * 然后是电台（台标格子）、节目（铃铛 = 开播提醒）、即将提醒、最近听过的台（直播，每个台一格）。手机一列；桌面三栏。
+ * 歌、人没有内容时不出现；稍后听一直在，空着时写怎么加。
+ * 继续收听只有回听：从停下的地方接着听。
  * 直播和回听分开放：直播点了是「现在」的节目，不是记录里那一档，混在一起会让人以为能接着听那一档。
  */
 @Composable
@@ -122,19 +160,58 @@ internal fun MineScreen(
     modifier: Modifier = Modifier,
 ) {
     val strings = appStrings()
+    val copy = savedStrings()
     val palette = radikoPalette()
+    val now = rememberNow(30_000L)
     val bottom = PaddingValues(bottom = 140.dp)
-    val replays = remember(library.history) { library.history.filter { it.replay } }
+    val limits = if (wide) WideShown else NarrowShown
+    // 听完了的、过了回听期的不算「继续」。
+    val replays = remember(library.history, now) { library.history.filter { it.isHalfHeard(now) } }
+    val queue = remember(library.later, now) { library.laterQueue(now) }
     // 直播的记录按台算（以前的记录里同一个台可能有好几档，只留最近的那次）。
     val liveStations = remember(library.history) {
         library.history.filter { !it.replay }.map { it.stationId }.distinct().mapNotNull(StationRegistry::getStation)
     }
+    val all: @Composable (Int, () -> Unit) -> Unit = { count, open -> TextLink(copy.all(count), trailing = PlayerIcons.ChevronRight, size = 13, height = 24.dp, onClick = open) }
     val history: LazyListScope.() -> Unit = {
         item { SectionHead(strings.continueListening, Modifier.padding(top = 6.dp)) }
         if (replays.isEmpty()) item { TourEmptyHint(strings.continueListeningEmpty, listOf(PlayerIcons.Clock)) }
-        items(replays.take(if (wide) 8 else 4), key = { "h:" + it.key }) { entry ->
-            HistoryRow(entry, onClick = { actions.onResume(entry) }, modifier = Modifier.animateItem())
+        items(replays.take(limits.resume), key = { "h:" + it.key }) { entry ->
+            HistoryRow(entry, editing = editing, onClick = { actions.onResume(entry) }, onRemove = { actions.onRemoveHistory(entry) }, modifier = Modifier.animateItem())
         }
+    }
+    val later: LazyListScope.() -> Unit = {
+        item(key = "later-head") { SectionHead(copy.laterTitle, Modifier.padding(top = 26.dp)) { if (queue.isNotEmpty()) all(queue.size, actions.onOpenLaterList) } }
+        if (queue.isEmpty()) item(key = "later-empty") { TourEmptyHint(copy.noLaterYet, listOf(PlayerIcons.Later), Modifier.animateItem()) }
+        items(queue.take(limits.later), key = { "l:" + it.key }) { item ->
+            LaterRow(
+                item = item,
+                library = library,
+                now = now,
+                editing = editing,
+                onPlay = { actions.onPlayLater(item) },
+                onOpen = { actions.onOpenLater(item) },
+                onRemove = { actions.onRemoveLater(item) },
+                modifier = Modifier.animateItem(),
+            )
+        }
+    }
+    val songs: LazyListScope.(top: Int) -> Unit = { top ->
+        if (library.songs.isNotEmpty()) item(key = "songs") {
+            SectionHead(copy.songsTitle, Modifier.padding(top = top.dp)) { all(library.songs.size, actions.onOpenSongs) }
+            val shown = library.songs.take(limits.songs)
+            SongTiles(shown.map { it.ref }, columns = if (wide) 4 else 3, modifier = Modifier.padding(top = 14.dp), badge = if (editing) ({ RemoveBadge(Modifier.padding(6.dp)) }) else null) { index ->
+                if (editing) actions.onRemoveSong(shown[index]) else actions.onOpenSong(shown[index])
+            }
+        }
+    }
+    val people: LazyListScope.(top: Int) -> Unit = { top ->
+        if (library.people.isNotEmpty()) item(key = "people") {
+            SectionHead(copy.peopleTitle, Modifier.padding(top = top.dp))
+            PeopleGrid(library.people, editing, now, actions)
+        }
+    }
+    val recent: LazyListScope.() -> Unit = {
         if (liveStations.isNotEmpty()) {
             item(key = "recent") {
                 SectionHead(strings.recentStationsTitle, Modifier.padding(top = 26.dp)) {
@@ -144,9 +221,9 @@ internal fun MineScreen(
             }
         }
     }
-    val stations: LazyListScope.() -> Unit = {
+    val stations: LazyListScope.(top: Int) -> Unit = { top ->
         item {
-            SectionHead(strings.favoriteStationsTitle, Modifier.padding(top = 26.dp)) {
+            SectionHead(strings.favoriteStationsTitle, Modifier.padding(top = top.dp)) {
                 val hint = when {
                     editing -> strings.removeHint
                     library.favoriteStations.isEmpty() -> strings.favoriteStationsHint
@@ -186,7 +263,7 @@ internal fun MineScreen(
         }
     }
     val reminders: LazyListScope.() -> Unit = {
-        item { SectionHead(strings.upcomingRemindersTitle, Modifier.padding(top = if (wide) 6.dp else 26.dp)) }
+        item { SectionHead(strings.upcomingRemindersTitle, Modifier.padding(top = 26.dp)) }
         if (library.reminders.isEmpty()) item { TourEmptyHint(strings.noRemindersYet, listOf(PlayerIcons.Bell)) }
         items(library.reminders, key = { "r:" + it.id }) { reminder ->
             ReminderRow(
@@ -199,13 +276,26 @@ internal fun MineScreen(
     }
     if (wide) {
         Row(modifier = modifier.fillMaxSize().padding(horizontal = 32.dp), horizontalArrangement = Arrangement.spacedBy(56.dp)) {
-            LazyColumn(modifier = Modifier.weight(1.1f).fillMaxHeight(), contentPadding = bottom) { history() }
-            LazyColumn(modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = bottom) {
-                item { Spacer(Modifier.height(0.dp)) }
-                stations()
-                programs()
+            // 歌、人都没有时，中间一栏放电台。
+            val middleEmpty = library.songs.isEmpty() && library.people.isEmpty()
+            LazyColumn(modifier = Modifier.weight(1.1f).fillMaxHeight(), contentPadding = bottom) {
+                history()
+                later()
             }
-            LazyColumn(modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = bottom) { reminders() }
+            LazyColumn(modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = bottom) {
+                if (middleEmpty) {
+                    stations(6)
+                } else {
+                    songs(6)
+                    people(if (library.songs.isEmpty()) 6 else 26)
+                }
+            }
+            LazyColumn(modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = bottom) {
+                if (!middleEmpty) stations(6)
+                programs()
+                reminders()
+                recent()
+            }
         }
     } else {
         Column(modifier = modifier.fillMaxSize()) {
@@ -214,23 +304,27 @@ internal fun MineScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(strings.tabMine, style = playerTextStyle(20, FontWeight.Bold), color = palette.ink, modifier = Modifier.weight(1f))
-                if (library.favoriteStations.isNotEmpty() || library.favoritePrograms.isNotEmpty() || editing) {
+                if (editing || library.hasSaved || replays.isNotEmpty()) {
                     EditTextButton(editing, small = false, onClick = actions.onToggleEdit)
                 }
                 if (!editing) HeaderIconButton(icon = PlayerIcons.Settings, contentDescription = strings.settingsTitle, onClick = actions.onOpenSettings)
             }
             LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp), contentPadding = bottom) {
                 history()
-                stations()
+                later()
+                songs(26)
+                people(26)
+                stations(26)
                 programs()
                 reminders()
+                recent()
             }
         }
     }
 }
 
 @Composable
-private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun HistoryRow(entry: HistoryEntry, editing: Boolean, onClick: () -> Unit, onRemove: () -> Unit, modifier: Modifier = Modifier) {
     val strings = appStrings()
     val palette = radikoPalette()
     val station = StationRegistry.getStation(entry.stationId)
@@ -250,7 +344,7 @@ private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit, modifier: Modif
         strings.listenedFor((entry.listenedMillis / 60_000).coerceAtLeast(1))
     }
     Row(
-        modifier = modifier.fillMaxWidth().clickable(onClick = onClick).bottomHairline(palette.line).padding(vertical = 12.dp),
+        modifier = modifier.fillMaxWidth().then(if (editing) Modifier else Modifier.quietClick(onClick = onClick)).bottomHairline(palette.line).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -277,7 +371,58 @@ private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit, modifier: Modif
                 }
             }
         }
-        CircleActionButton(PlayerIcons.Play, null, onClick = onClick, iconSize = 14.dp)
+        if (editing) CircleActionButton(PlayerIcons.Close, strings.removeAction, onClick = onRemove, tint = palette.ink3, iconSize = 13.dp)
+        else CircleActionButton(PlayerIcons.Play, strings.play, onClick = onClick, iconSize = 14.dp)
+    }
+}
+
+/** 收藏的人：一格一张照片，下面写下一次出演的日子（取到了淡入，没有就空着）。 */
+@Composable
+private fun PeopleGrid(people: List<SavedPerson>, editing: Boolean, now: Instant, actions: MineActions) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        val columns = (maxWidth / 84.dp).toInt().coerceAtLeast(3)
+        val side = (maxWidth - 8.dp * (columns - 1)) / columns
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            people.chunked(columns).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { person ->
+                        key(person.key) {
+                            PersonCell(
+                                name = person.name,
+                                imageUrl = person.imageUrl,
+                                modifier = Modifier.width(side),
+                                note = nextShowOf(person.name, now),
+                                noteHeld = true,
+                                badge = if (editing) ({ RemoveBadge(Modifier.offset(x = (-4).dp, y = (-2).dp)) }) else null,
+                            ) { if (editing) actions.onRemovePerson(person) else actions.onOpenPerson(person) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 这个人下一次出演（正在播的也算）：「今天 25:00」「12/29 周二」；还没取到、没有时为 null。 */
+@Composable
+private fun nextShowOf(name: String, now: Instant): String? {
+    val repository = remember { RadikoAppGraph.peopleRepository }
+    var airings by remember(name) { mutableStateOf(emptyList<SearchHit>()) }
+    LaunchedEffect(name) {
+        airings = runCatching { repository.shows(name) }.onFailure { if (it is CancellationException) throw it }.getOrDefault(emptyList())
+            .flatMap { it.airings }.map { it.hit }.sortedBy { it.startAt }
+    }
+    val next = airings.firstOrNull { it.statusAt(now) == ProgramStatus.Upcoming || it.statusAt(now) == ProgramStatus.OnAir } ?: return null
+    val (day, clock) = dayAndClock(next.startAt)
+    return if (broadcastDayKey(next.startAt) == broadcastDayKey(now)) "${appStrings().todayLabel} $clock" else day
+}
+
+/** 编辑时格子左上角的 ✕。 */
+@Composable
+private fun RemoveBadge(modifier: Modifier = Modifier) {
+    val palette = radikoPalette()
+    Box(modifier = modifier.size(22.dp).background(palette.page, CircleShape).border(1.dp, palette.ink3, CircleShape), contentAlignment = Alignment.Center) {
+        Icon(PlayerIcons.Close, contentDescription = null, tint = palette.ink, modifier = Modifier.size(11.dp))
     }
 }
 
@@ -342,7 +487,8 @@ private fun StationGrid(
     val scope = rememberCoroutineScope()
     BoxWithConstraints(modifier = Modifier.padding(top = 14.dp).fillMaxWidth()) {
         val gap = 10.dp
-        val cellWidth = (maxWidth - gap * 2) / 3
+        // 每格四舍五入到像素后加起来可能多出 1 像素，第三格就被挤到下一行：先往下取整。
+        val cellWidth = with(LocalDensity.current) { floor((maxWidth - gap * 2).toPx() / 3).toDp() }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap)) {
             cells.forEach { station ->
                 key(station.id) {

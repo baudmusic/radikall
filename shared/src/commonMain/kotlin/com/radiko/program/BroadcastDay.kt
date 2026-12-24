@@ -2,7 +2,9 @@ package com.radiko.program
 
 import com.radiko.station.ProgramEntry
 import kotlin.time.Duration.Companion.days
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.datetime.Instant
 
 /*
@@ -62,13 +64,16 @@ enum class ProgramStatus {
     Upcoming,
 }
 
-fun ProgramEntry.statusAt(now: Instant): ProgramStatus {
+fun ProgramEntry.statusAt(now: Instant): ProgramStatus = programStatus(startAt, endAt, now, timefreeAvailable)
+
+/** 只知道起止时刻时（收藏的歌、稍后听、搜索结果）也能算；[timefreeAvailable] 不知道就当可以回听。 */
+fun programStatus(startAt: String, endAt: String, now: Instant, timefreeAvailable: Boolean = true): ProgramStatus {
     val start = parseTokyoCompactTimestamp(startAt)
     val end = parseTokyoCompactTimestamp(endAt)
     return when {
         start != null && now < start -> ProgramStatus.Upcoming
         end != null && now < end -> ProgramStatus.OnAir
-        isReplayableAt(now) -> ProgramStatus.Replayable
+        end != null && timefreeAvailable && broadcastDayKey(startAt) >= oldestReplayableDay(now) -> ProgramStatus.Replayable
         else -> ProgramStatus.NotReplayable
     }
 }
@@ -78,6 +83,27 @@ fun ProgramEntry.isReplayableAt(now: Instant): Boolean {
     val end = parseTokyoCompactTimestamp(endAt) ?: return false
     if (end > now || !timefreeAvailable) return false
     return broadcastDayKey(startAt) >= oldestReplayableDay(now)
+}
+
+/** 离直播点太近（radiko 的音频还没出来）就不能追着听。 */
+private val CHASE_MARGIN = 30.seconds
+
+/** 从节目里的 [at] 那一刻开始听，行不行：播完了还在回听期里，或者正在播、那一刻已经过去了。 */
+fun canListenFrom(startAt: String, endAt: String, at: String, now: Instant): Boolean = when (programStatus(startAt, endAt, now)) {
+    ProgramStatus.Replayable -> true
+    ProgramStatus.OnAir -> parseTokyoCompactTimestamp(at)?.let { it < now - CHASE_MARGIN } == true
+    else -> false
+}
+
+/** 这档节目的回听到什么时候为止：第 8 个播出日的 05:00（和 radiko 给的到期时间一致）。格式不对时为 null。 */
+fun replayExpiresAt(startAt: String): Instant? =
+    parseTokyoCompactTimestamp(broadcastDayKey(startAt) + "050000")?.plus((TIMEFREE_PAST_DAYS + 1).days)
+
+/** 还能听几个播出日（今天算一天）。 */
+fun replayDaysLeft(startAt: String, now: Instant): Int {
+    val expires = replayExpiresAt(startAt) ?: return 0
+    val today = parseTokyoCompactTimestamp(broadcastDayKey(now) + "050000") ?: return 0
+    return ((expires - today).inWholeHours / 24.0).roundToInt().coerceIn(1, TIMEFREE_PAST_DAYS + 1)
 }
 
 /** 一个播出日的节目，按开始时间排好。 */

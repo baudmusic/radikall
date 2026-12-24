@@ -24,8 +24,8 @@ import kotlinx.coroutines.delay
 internal class ChapterText(val title: String, val summary: String)
 
 /** 路况、新闻这几类的标题每次都一样，直接用界面文案，不花钱翻。 */
-private val Chapter.needsTranslation: Boolean get() = kind != ChapterKind.Music && !isBrief
-private val Chapter.source: String get() = "$title｜${summary.ifEmpty { "-" }}"
+internal val Chapter.needsTranslation: Boolean get() = kind != ChapterKind.Music && !isBrief
+internal val Chapter.source: String get() = "$title｜${summary.ifEmpty { "-" }}"
 private val EMPTY_SUMMARY = Regex("^[-－—–]?$")
 
 internal fun chapterText(text: String?): ChapterText? {

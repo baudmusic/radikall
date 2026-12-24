@@ -74,6 +74,8 @@ kotlin {
 
         val androidMain by getting {
             dependencies {
+                // 保存分享图时把文件借给别的 App 看（FileProvider）。
+                implementation(libs.androidx.core)
                 implementation(libs.androidx.media3.exoplayer)
                 implementation(libs.androidx.media3.exoplayer.hls)
                 implementation(libs.androidx.media3.session)

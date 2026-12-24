@@ -39,92 +39,65 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.heightIn
 import com.radiko.i18n.appStrings
+import com.radiko.program.broadcastClock
+import com.radiko.program.broadcastDayKey
+import com.radiko.program.programLinks
+import com.radiko.program.programParagraphs
+import com.radiko.subtitles.TranslateKind
+import com.radiko.translate.translateStrings
 import com.radiko.platform.openUrl
 import com.radiko.station.ProgramEntry
 import com.radiko.ui.theme.radikoPalette
 
 /**
- * 关于本节目：简介默认 3 行，超出时可以展开；有节目网站时右边是「节目网站 ↗」。
- *
- * @param scrollable 桌面宽屏里调用方会限制它的最大高度（中间一栏的一部分）：展开全文后简介在自己里面滚动，
- * 标题和「收起」一直看得到，下面的日志也不会被挤没。
+ * 关于本节目：折叠成三行，开着「译」时是译文。全文另开一页读，不把下面的时间轴往下推；网站、收藏、每一期在节目主页里。
  */
 @Composable
 internal fun AboutProgram(
     program: ProgramEntry?,
     modifier: Modifier = Modifier,
-    wide: Boolean = false,
-    scrollable: Boolean = false,
-    /** 简介还在取（从搜索、「我的」进来的回听，要等节目表）：先空着，不说「暂无节目介绍」。 */
+    /** 简介还在取（从搜索、「我的」进来的回听，要等节目表）：先留着手上的，不说「暂无节目介绍」。 */
     pending: Boolean = false,
-    /** 节目详情里标题用小节标题（SectionHead）、收藏用上面的胶囊：这里都不再画。 */
-    showTitle: Boolean = true,
-    showFavorite: Boolean = true,
 ) {
     val strings = appStrings()
+    val copy = translateStrings()
     val palette = radikoPalette()
-    val about = remember(program) { programAboutText(program) }
-    var expanded by remember(program?.stationId, program?.startAt) { mutableStateOf(false) }
-    var overflows by remember { mutableStateOf(false) }
-    val textScroll = rememberScrollState()
-    val url = program?.url?.takeIf { it.isNotBlank() }
-
+    val app = LocalAppActions.current
+    val translate = rememberTranslate()
+    // 换了一档、完整的简介还在取：先留着上一次的，取到了一次换掉。
+    var held by remember { mutableStateOf<ProgramEntry?>(null) }
+    if (!pending) held = program
+    val shown = held
+    val lines = remember(shown) { programParagraphs(shown?.description, shown?.info) }
     Column(modifier = modifier.fillMaxWidth()) {
-        if (showTitle) Text(strings.aboutProgramTitle, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink)
-        val body = about.ifBlank { if (pending) "" else strings.noProgramDetails }
-        // 简介取到（或者换了一档）时淡过去，高度一起滑。
-        AnimatedContent(
-            targetState = body,
-            transitionSpec = {
-                (fadeIn(tween(durationMillis = 280, delayMillis = 80)) togetherWith fadeOut(tween(durationMillis = 160)))
-                    .using(SizeTransform(clip = true) { _, _ -> tween(durationMillis = 420, easing = RadikoMotion.EaseSlide) })
-            },
-            contentAlignment = Alignment.TopStart,
-            modifier = Modifier
-                .padding(top = if (wide) 8.dp else 10.dp)
-                .then(if (scrollable) Modifier.weight(1f, fill = false) else Modifier),
-            label = "about_program",
-        ) { shown ->
-            Text(
-                text = shown,
-                style = playerTextStyle(14, lineHeight = 1.8f),
-                color = if (about.isBlank()) palette.ink2 else palette.ink,
-                maxLines = if (expanded) Int.MAX_VALUE else 3,
-                overflow = TextOverflow.Ellipsis,
-                onTextLayout = { layout -> if (!expanded && shown == body) overflows = layout.hasVisualOverflow },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    // 展开 / 收起时高度 0.32 秒过渡，不再一下子跳开。
-                    .animateContentSize(animationSpec = tween(durationMillis = 320, easing = RadikoMotion.Ease))
-                    .then(if (scrollable) Modifier.verticalScroll(textScroll) else Modifier),
-            )
+        Row(modifier = Modifier.fillMaxWidth().heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(strings.aboutProgramTitle, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink, modifier = Modifier.weight(1f))
+            if (lines.isNotEmpty()) TranslateButton(translate, TranslateKind.About)
         }
-        if (overflows || expanded || url != null || (showFavorite && program != null)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = if (wide) Arrangement.spacedBy(20.dp) else Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (overflows || expanded) {
-                    TextAction(
-                        text = if (expanded) strings.collapse else strings.readMore,
-                        height = if (wide) 40.dp else 44.dp,
-                        onClick = { expanded = !expanded },
-                    )
-                } else {
-                    Spacer(Modifier)
-                }
-                if (showFavorite) program?.let { FavoriteProgramAction(it, height = if (wide) 40.dp else 44.dp) }
-                url?.let {
-                    TextAction(
-                        text = strings.programWebsite,
-                        icon = PlayerIcons.ExternalLink,
-                        height = if (wide) 40.dp else 44.dp,
-                        onClick = { openUrl(it) },
+        SlideSwap(lines.takeIf { it.isNotEmpty() || !pending }, Modifier.padding(top = 6.dp)) { text ->
+            if (text.isEmpty()) Text(strings.noProgramDetails, style = playerTextStyle(14, lineHeight = 1.8f), color = palette.ink2)
+            else Excerpt(translate, TranslateKind.About, shown?.title.orEmpty(), text, Modifier.fillMaxWidth(), style = playerTextStyle(14, lineHeight = 1.8f))
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            if (lines.isNotEmpty() && shown != null) {
+                val (day, clock) = dayAndClock(shown.startAt)
+                TextLink(copy.readFull, height = 40.dp) {
+                    app.openReader(
+                        ReaderText(
+                            kind = TranslateKind.About,
+                            title = shown.title,
+                            meta = "$day $clock–${broadcastClock(shown.endAt, broadcastDayKey(shown.startAt))}",
+                            lines = lines,
+                            links = programLinks(shown.url, copy.officialSite, copy.contact, shown.description, shown.info),
+                        ),
                     )
                 }
+            } else {
+                Spacer(Modifier)
             }
+            program?.let { TextLink(copy.programHome, trailing = PlayerIcons.ChevronRight, height = 40.dp) { app.openProgram(it.toDetailTarget()) } }
         }
     }
 }
@@ -153,35 +126,5 @@ internal fun TextAction(
     ) {
         Text(text, style = playerTextStyle(textSize, FontWeight.Medium), color = color)
         icon?.let { Icon(it, contentDescription = null, tint = color, modifier = Modifier.size(16.dp)) }
-    }
-}
-
-/** 「☆ 收藏这档节目」：收藏后韓紅花实心星（「我的」→ 收藏的节目，可以设每周开播提醒）。 */
-@Composable
-private fun FavoriteProgramAction(program: ProgramEntry, height: Dp) {
-    val strings = appStrings()
-    val palette = radikoPalette()
-    val library = remember { RadikoAppGraph.libraryRepository }
-    val state by library.state.collectAsState()
-    val favorite = state.favoritePrograms.any { it.stationId == program.stationId && it.title == program.title }
-    val pop by animateFloatAsState(if (favorite) 1f else 0.85f, RadikoMotion.pop(), label = "program_star")
-    val interaction = remember { MutableInteractionSource() }
-    val alpha = animatedHoverAlpha(interaction)
-    Row(
-        modifier = Modifier
-            .height(height)
-            .alpha(alpha)
-            .hoverIfSupported(interaction)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
-                library.toggleFavoriteProgram(
-                    FavoriteProgram(program.stationId, program.title, program.performer.orEmpty(), program.startAt, program.endAt, program.imageUrl),
-                )
-            },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        val color = if (favorite) palette.accent else palette.info
-        Icon(if (favorite) PlayerIcons.StarFilled else PlayerIcons.Star, contentDescription = null, tint = color, modifier = Modifier.size(16.dp).scaled(if (favorite) pop else 1f))
-        Text(if (favorite) strings.favoriteProgramDone else strings.favoriteProgramAction, style = playerTextStyle(14, FontWeight.Medium), color = color)
     }
 }

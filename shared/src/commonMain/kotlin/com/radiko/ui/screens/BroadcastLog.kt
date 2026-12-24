@@ -69,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import com.radiko.content.TimelineItem
 import com.radiko.content.buildTimeline
 import com.radiko.i18n.appStrings
+import com.radiko.i18n.savedStrings
+import com.radiko.ui.viewmodel.RadikoAppGraph
 import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.subtitles.TranslateKind
 import com.radiko.tour.TipId
@@ -497,6 +499,7 @@ private fun MutableList<MotionRow>.addSection(section: LogSection, filter: Timel
                         onToggle = { section.toggled[chapter.id] = !expanded },
                         onPlay = section.onPlayAt?.let { play -> { play(program, Instant.fromEpochMilliseconds(chapter.start)) } },
                         metrics = metrics,
+                        program = program,
                     )
                 }
             }
@@ -777,6 +780,7 @@ private fun ProgramLine(
     }
 }
 
+/** 日志里的一首歌。点封面、歌名打开歌曲卡；爱心收藏；▶ 从这首歌开始放；长按（电脑上右键）还能分享。 */
 @Composable
 private fun SongLine(
     song: OnAirSong,
@@ -788,97 +792,83 @@ private fun SongLine(
 ) {
     val wide = metrics.wide
     val strings = appStrings()
+    val copy = savedStrings()
     val palette = radikoPalette()
     val tour = LocalTour.current
+    val app = LocalAppActions.current
     val time = calendarClock(song.startCompact)
-    RailRow(
-        modifier = modifier,
-        metrics = metrics,
-        timeTop = 15.dp,
-        dashed = false,
-        dot = RailDot(size = 5.dp, top = 21.dp, fill = if (active) palette.replay else palette.ink2),
-        time = { Text(time, style = playerTextStyle(12), color = palette.ink2) },
-    ) {
-        if (metrics.columns) {
-            // 宽栏：封面 + 歌名 | 歌手 | （空，对齐节目的「N 首歌」）| ▶。
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(LogColumnGap),
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    SongArtwork(imageUrl = song.imageUrl, size = 36.dp, placeholder = palette.surfaceSunken, corner = 5)
-                    Text(
-                        text = song.title,
-                        style = playerTextStyle(14, if (active) FontWeight.SemiBold else FontWeight.Medium),
-                        color = if (active) palette.replay else palette.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Text(
-                    text = song.artist,
-                    style = playerTextStyle(13),
-                    color = palette.ink2,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.width(LogPersonColumn),
-                )
-                Spacer(modifier = Modifier.width(LogCountColumn))
-                PlayCircle(
-                    label = strings.playFromSong(time),
-                    onClick = onPlaySong?.let { play -> { tour?.done(TipId.Log); play(program, song) } },
-                    modifier = Modifier.tourAnchor(TipId.Log, enabled = onPlaySong != null),
-                )
-            }
-            return@RailRow
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 10.dp),
-        ) {
-            SongArtwork(imageUrl = song.imageUrl, size = 36.dp, placeholder = palette.surfaceSunken, corner = 5)
-            if (wide) {
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(
-                            SpanStyle(
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (active) palette.replay else Color.Unspecified,
-                            ),
-                        ) { append(song.title) }
-                        withStyle(SpanStyle(color = palette.ink2)) { append(" — ${song.artist}") }
-                    },
-                    style = playerTextStyle(14),
-                    color = palette.ink,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        song.title,
-                        style = playerTextStyle(14, if (active) FontWeight.SemiBold else FontWeight.Medium),
-                        color = if (active) palette.replay else palette.ink,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(song.artist, style = playerTextStyle(12), color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            PlayCircle(
-                label = strings.playFromSong(time),
-                onClick = onPlaySong?.let { play -> { tour?.done(TipId.Log); play(program, song) } },
-                modifier = Modifier.tourAnchor(TipId.Log, enabled = onPlaySong != null),
-            )
+    val ref = remember(song) { song.ref }
+    val heard = remember(program, song) { program.heardAt(song.startCompact) }
+    val menu = {
+        val saved = RadikoAppGraph.libraryRepository.isSavedSong(ref.key)
+        val start = song.startInstant
+        buildList {
+            if (onPlaySong != null) add(RowMenuItem(PlayerIcons.Play, copy.fromThisSong, time) { onPlaySong(program, song) })
+            add(RowMenuItem(if (saved) PlayerIcons.HeartFilled else PlayerIcons.Heart, if (saved) copy.savedLabel else copy.saveLabel, accent = saved) { app.toggleSong(ref, heard) })
+            if (onPlaySong != null && start != null) add(RowMenuItem(PlayerIcons.Share, copy.shareSong) { app.share(Moment(program, start, MomentAbout.Song(ref, start))) })
         }
     }
+    val ink = if (active) palette.replay else palette.ink
+    val weight = if (active) FontWeight.SemiBold else FontWeight.Medium
+    val play: @Composable () -> Unit = {
+        PlayCircle(
+            label = strings.playFromSong(time),
+            onClick = onPlaySong?.let { play -> { tour?.done(TipId.Log); play(program, song) } },
+            modifier = Modifier.tourAnchor(TipId.Log, enabled = onPlaySong != null),
+        )
+    }
+    val line: @Composable (Modifier) -> Unit = { lineModifier ->
+        RailRow(
+            modifier = lineModifier,
+            metrics = metrics,
+            timeTop = 15.dp,
+            dashed = false,
+            dot = RailDot(size = 5.dp, top = 21.dp, fill = if (active) palette.replay else palette.ink2),
+            time = { Text(time, style = playerTextStyle(12), color = palette.ink2) },
+        ) {
+            val open = Modifier.quietClick { app.openSong(ref, heard) }
+            if (metrics.columns) {
+                // 宽栏：封面 + 歌名 | 歌手 | 爱心（对齐节目的「N 首歌」）| ▶。
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(LogColumnGap)) {
+                    Row(modifier = Modifier.weight(1f).then(open), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        SongArtwork(ref, size = 36.dp, placeholder = palette.surfaceSunken, corner = 5)
+                        Text(song.title, style = playerTextStyle(14, weight), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(song.artist, style = playerTextStyle(13), color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(LogPersonColumn))
+                    Box(modifier = Modifier.width(LogCountColumn), contentAlignment = Alignment.CenterEnd) { HeartButton(ref, heard) }
+                    play()
+                }
+                return@RailRow
+            }
+            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.weight(1f).then(open), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (wide) 12.dp else 10.dp)) {
+                    SongArtwork(ref, size = 36.dp, placeholder = palette.surfaceSunken, corner = 5)
+                    if (wide) {
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(fontWeight = weight, color = if (active) palette.replay else Color.Unspecified)) { append(song.title) }
+                                withStyle(SpanStyle(color = palette.ink2)) { append(" — ${song.artist}") }
+                            },
+                            style = playerTextStyle(14),
+                            color = palette.ink,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    } else {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(song.title, style = playerTextStyle(14, weight), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(song.artist, style = playerTextStyle(12), color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                HeartButton(ref, heard)
+                Spacer(Modifier.width(4.dp))
+                play()
+            }
+        }
+    }
+    line(modifier.rowMenu(menu = menu, lift = { line(Modifier) }))
 }
 
 /**

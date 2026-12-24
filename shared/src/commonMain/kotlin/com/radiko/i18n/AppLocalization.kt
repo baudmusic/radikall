@@ -937,6 +937,9 @@ val aboutCreditsUrl: String get() = "https://github.com/jackyzy823/rajiko"
 
     // ───── 第六轮：节目详情、收藏管理（和 webApp/src/libraryCopy.ts 同一套字）─────
     val programDetailTitle: String get() = text("节目详情", "節目詳情", "Program details", "番組の詳細", "프로그램 정보")
+    val backAction: String get() = text("返回", "返回", "Back", "戻る", "뒤로")
+    val removedFromHistory: String get() = text("已从继续收听里拿掉", "已從繼續收聽裡拿掉", "Removed from Continue listening", "「続きから聴く」から外しました", "이어 듣기에서 삭제했습니다")
+    val removeAction: String get() = text("删除", "刪除", "Remove", "削除", "삭제")
     val closeAction: String get() = text("关闭", "關閉", "Close", "閉じる", "닫기")
     val listenLive: String get() = text("收听直播", "收聽直播", "Listen live", "ライブで聴く", "라이브 듣기")
     val weeklyReminderOn: String get() = text("每周提醒", "每週提醒", "Weekly reminder", "毎週お知らせ", "매주 알림")

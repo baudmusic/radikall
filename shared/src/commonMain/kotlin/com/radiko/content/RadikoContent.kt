@@ -145,6 +145,11 @@ class RadikoContentRepository(
         if (id == null || program.startAt == null || instantOf(program.startAt) != parseTokyoCompactTimestamp(startAt)) null else program.toRecord(id)
     }
 
+    /** 已经取到的登记资料，打开节目主页时不用等。 */
+    fun knownRecord(stationId: String, startAt: String): ProgramRecord? = records.peek("$stationId@$startAt")
+    fun knownSeason(id: String): Season? = seasons.peek(id)
+    fun knownHighlights(stationId: String, startAt: String): List<Chapter>? = highlights.peek("$stationId@$startAt")
+
     /** 一档节目的章节；还没生成、或者这个台没有时为 null。网络出错时抛出。 */
     suspend fun chapters(stationId: String, startAt: String): List<Chapter>? = chapters.get("$stationId@$startAt") {
         val start = parseTokyoCompactTimestamp(startAt)?.toEpochMilliseconds()

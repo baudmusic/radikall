@@ -42,6 +42,23 @@ internal class TranslateStrings(private val language: AppLanguage) {
     val original get() = p("原文", "原文", "Original", "原文", "원문")
     val translated get() = p("译文", "譯文", "Translation", "訳文", "번역문")
 
+    val readFull get() = p("读全文", "讀全文", "Read in full", "全文を読む", "전체 읽기")
+    val textLanguage get() = p("译文还是原文", "譯文還是原文", "Translation or original", "訳文と原文", "번역문 또는 원문")
+
+    // ───────────── 节目主页 ─────────────
+
+    val programHome get() = p("节目主页", "節目主頁", "Program page", "番組ページ", "프로그램 페이지")
+    val officialSite get() = p("官网", "官網", "Website", "公式サイト", "공식 사이트")
+    val contact get() = p("投稿", "投稿", "Contact", "投稿フォーム", "사연 보내기")
+    val remindEvery get() = p("每期提醒", "每期提醒", "Remind me", "毎回お知らせ", "매회 알림")
+    val episodes get() = p("每一期", "每一期", "Episodes", "放送回", "회차")
+    val episodesHint get() = p("过去 7 天的能回听", "過去 7 天的能回聽", "Past 7 days can be replayed", "過去7日間はタイムフリーで", "최근 7일은 다시 듣기 가능")
+    val notYet get() = p("还没播", "還沒播", "Coming up", "放送予定", "방송 예정")
+    val recentSongs get() = p("最近放过的歌", "最近放過的歌", "Recently played songs", "最近かかった曲", "최근 나온 노래")
+    fun remindAt(at: String) = p("$at 播出时提醒我", "$at 播出時提醒我", "Remind me on $at", "$at の放送をお知らせ", "$at 방송 알림")
+    fun playFrom(time: String, what: String) = p("从 $time 开始听 $what", "從 $time 開始聽 $what", "Play from $time: $what", "$time から再生：$what", "${time}부터 듣기: $what")
+    val peopleTitle get() = p("人物", "人物", "People", "出演者", "인물")
+
     // ───────────── 设置 ─────────────
 
     val autoTitle get() = p("自动翻译", "自動翻譯", "Translate automatically", "自動翻訳", "자동 번역")

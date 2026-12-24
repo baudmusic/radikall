@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 分享图放在缓存的 share 文件夹里，只把这一个文件夹借给别的 App 看。 -->
+<paths>
+    <cache-path
+        name="share"
+        path="share/" />
+</paths>

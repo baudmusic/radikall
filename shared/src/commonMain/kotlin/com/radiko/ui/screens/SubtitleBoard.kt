@@ -59,6 +59,7 @@ import com.radiko.subtitles.engine.ProblemKind
 import com.radiko.subtitles.engine.SubtitleSnapshot
 import com.radiko.subtitles.engine.ZhState
 import com.radiko.subtitles.subtitleStrings
+import com.radiko.library.HeardAt
 import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.viewmodel.RadikoAppGraph
 import kotlinx.coroutines.delay
@@ -82,6 +83,8 @@ internal class SubtitleSource(
     val songs: SongList,
     /** 这段音乐是哪首歌（播出日志里的），不知道时为 null。 */
     val songFor: (MusicSpan, Long) -> SongAt?,
+    /** 这首歌是在哪一档听到的：收藏、打开歌曲卡时记着。 */
+    val heardAt: (OnAirSong) -> HeardAt? = { null },
     /** 跳到某一刻听；直播时为 null。 */
     val onSeek: ((Long) -> Unit)?,
     val onClose: () -> Unit,
@@ -303,7 +306,7 @@ private fun MusicStage(
                     .then(if (source.live && !palette.isDark && size != BoardSize.Page) Modifier.background(LiveMusicPage) else Modifier),
             )
             if (song != null) {
-                SongRow(copy, song, size, onFromStart = source.onSeek?.let { seek -> { seek(song.startAt) } }, modifier = Modifier.fadeInOnChange(song.song.title))
+                SongRow(copy, song, source.heardAt(song.song), size, onFromStart = source.onSeek?.let { seek -> { seek(song.startAt) } }, modifier = Modifier.fadeInOnChange(song.song.title))
             } else if (source.songs != SongList.None) {
                 // 歌名还没到、没有登记：这一行照样留着，歌名到了方块不用突然缩一截。
                 Box(modifier = Modifier.heightIn(min = if (size == BoardSize.Page) 72.dp else 48.dp), contentAlignment = Alignment.CenterStart) {
@@ -315,7 +318,7 @@ private fun MusicStage(
 }
 
 @Composable
-private fun SongRow(copy: SubtitleStrings, song: SongAt, size: BoardSize, onFromStart: (() -> Unit)?, modifier: Modifier) {
+private fun SongRow(copy: SubtitleStrings, song: SongAt, heard: HeardAt?, size: BoardSize, onFromStart: (() -> Unit)?, modifier: Modifier) {
     val palette = radikoPalette()
     val (art, title, artist) = when (size) {
         BoardSize.Page -> Triple(72, 22, 15)
@@ -327,11 +330,19 @@ private fun SongRow(copy: SubtitleStrings, song: SongAt, size: BoardSize, onFrom
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SongArtwork(imageUrl = song.song.imageUrl, size = art.dp, placeholder = palette.surfaceSunken, corner = 6)
+        val app = LocalAppActions.current
+        Row(
+            modifier = Modifier.weight(1f).quietClick { app.openSong(song.song.ref, heard) },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+        SongArtwork(song.song.ref, size = art.dp, placeholder = palette.surfaceSunken, corner = 6)
         Column(modifier = Modifier.weight(1f)) {
             Text(song.song.title, style = playerTextStyle(title, FontWeight.SemiBold, lineHeight = 1.3f), color = palette.ink, maxLines = if (size == BoardSize.Page) 2 else 1, overflow = TextOverflow.Ellipsis)
             Text(song.song.artist, style = playerTextStyle(artist), color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        }
+        HeartButton(song.song.ref, heard)
         onFromStart?.let { SubtitlePill(copy.fromStart, onClick = it) }
     }
 }

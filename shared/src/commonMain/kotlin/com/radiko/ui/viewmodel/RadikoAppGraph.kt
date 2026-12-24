@@ -1,6 +1,7 @@
 package com.radiko.ui.viewmodel
 
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import com.radiko.SpecialEdition
@@ -90,6 +91,28 @@ object RadikoAppGraph {
     /** radiko 官方的章节、看点、逐字稿。 */
     val contentRepository: com.radiko.content.RadikoContentRepository by lazy { com.radiko.content.RadikoContentRepository(httpClient) }
 
+    /** 稍后听：从哪里接着放、听完了放下一档。 */
+    val laterPlayer: com.radiko.later.LaterPlayer by lazy {
+        com.radiko.later.LaterPlayer(
+            library = libraryRepository,
+            playerState = playerViewModel.state,
+            ended = playerViewModel.timefreeEnded,
+            play = { program, offset -> playerViewModel.playTimefree(program, offset, autoPlay = true) },
+            stop = playerViewModel::stop,
+        )
+    }
+
+    /** 出演的人和他们前后一周上的节目。 */
+    val peopleRepository: com.radiko.people.PeopleRepository by lazy { com.radiko.people.PeopleRepository(contentRepository, programSearchRepository) }
+
+    /** radiko 没给封面的歌到 iTunes 找；歌曲卡里「去听完整版」的去处。 */
+    val songCovers: com.radiko.songs.SongCovers by lazy { com.radiko.songs.SongCovers(httpClient) }
+    val songLinks: com.radiko.songs.SongLinks by lazy { com.radiko.songs.SongLinks(httpClient, songCovers) }
+
+    /** 某段已经播完的时间里播过的歌。 */
+    suspend fun songsBetween(stationId: String, from: kotlinx.datetime.Instant, to: kotlinx.datetime.Instant): List<com.radiko.station.OnAirSong> =
+        programRepository.fetchSongs(stationId, from, to)
+
     /** 页面文字的翻译：排队、限速、记住译过的。字幕永远先走。 */
     val textTranslator: com.radiko.translate.TextTranslator by lazy {
         com.radiko.translate.TextTranslator(
@@ -138,6 +161,9 @@ object RadikoAppGraph {
         backgroundStarted = true
         ListeningRecorder(libraryRepository).start(backgroundScope, playerViewModel.state)
         subtitleController.start()
+        libraryRepository.pruneLater()
+        laterPlayer.start(CoroutineScope(SupervisorJob() + Dispatchers.Main))
+        backgroundScope.launch { com.radiko.library.GuestAlerts(libraryRepository, peopleRepository).run() }
         runCatching { PlatformReminderScheduler.sync(libraryRepository.state.value.reminders) }
     }
 }

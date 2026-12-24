@@ -23,6 +23,7 @@ import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -152,6 +153,7 @@ internal fun parseOnAirSongs(json: String): List<OnAirSong> {
                     ?: image["medium"]?.jsonPrimitive?.contentOrNull
                     ?: image["small"]?.jsonPrimitive?.contentOrNull
             }
+            ?.takeUnless { it.isBlank() || "/jacket_placeholder" in it }
         val stampDate = item["displayed_start_time"]?.jsonPrimitive?.contentOrNull
             ?: return@mapNotNull null
 
@@ -160,9 +162,16 @@ internal fun parseOnAirSongs(json: String): List<OnAirSong> {
             artist = decodeXmlText(artist).narrowAlphanumerics(),
             imageUrl = imageUrl,
             stampDate = stampDate,
+            appleId = if (imageUrl == null) appleIdOf(item["music"]?.jsonObject?.get("shops")?.let { it as? JsonObject }?.get("itunes")?.jsonPrimitive?.contentOrNull) else null,
         )
     }.sortedByDescending { it.sortKey() }
 }
+
+private val SINGLE_ID = Regex("[?&]i=(\\d+)")
+private val ALBUM_ID = Regex("/(\\d+)(?:\\?|$)")
+
+/** 购买链接里的编号：…/album/歌名/专辑号?i=单曲号。 */
+private fun appleIdOf(link: String?): String? = link?.let { SINGLE_ID.find(it) ?: ALBUM_ID.find(it) }?.groupValues?.get(1)
 
 private fun OnAirSong.sortKey(): String = stampDate.filter(Char::isDigit).take(14).padEnd(14, '0')
 

@@ -17,6 +17,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.radiko.platform.AndroidPlatformContext
+import com.radiko.platform.AppForeground
 import com.radiko.ui.app.RadikallAppLifecycle
 import com.radiko.ui.app.RadikallAppRoot
 import com.radiko.ui.app.createDesignSpeedRecomposer
@@ -47,8 +48,14 @@ class MainActivity : ComponentActivity() {
             DisposableEffect(lifecycleOwner) {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
-                        Lifecycle.Event.ON_START -> RadikallAppLifecycle.onAppEnteredForeground()
-                        Lifecycle.Event.ON_STOP -> RadikallAppLifecycle.onAppEnteredBackground()
+                        Lifecycle.Event.ON_START -> {
+                            AppForeground.set(true)
+                            RadikallAppLifecycle.onAppEnteredForeground()
+                        }
+                        Lifecycle.Event.ON_STOP -> {
+                            AppForeground.set(false)
+                            RadikallAppLifecycle.onAppEnteredBackground()
+                        }
                         else -> Unit
                     }
                 }

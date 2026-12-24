@@ -9,3 +9,8 @@ actual fun openUrl(url: String) {
     }
     AndroidPlatformContext.requireContext().startActivity(intent)
 }
+
+actual fun openAppUrl(app: String?, web: String) {
+    if (app != null && runCatching { openUrl(app) }.isSuccess) return
+    openUrl(web)
+}

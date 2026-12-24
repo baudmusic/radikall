@@ -40,6 +40,17 @@
             </intent-filter>
         </service>
 
+        <!-- 保存分享图：把缓存里的那一张借给相册、聊天软件。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share_paths" />
+        </provider>
+
         <receiver
             android:name="com.radiko.platform.PlaybackAlarmReceiver"
             android:exported="false" />

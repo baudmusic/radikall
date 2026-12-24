@@ -277,6 +277,8 @@ private fun LazyListScope.results(
             }
         }
     }
+    // 打一个姓、片假名读音、罗马字，列出名字里带这几个字的人。
+    state.plan?.keys?.takeIf { filter == SearchFilter.All }?.let { keys -> item(key = "people") { PeopleResults(keys) } }
     if (stationMatches.isNotEmpty() && filter == SearchFilter.All) {
         item(key = "stations") { StationMatches(stationMatches, wide, favoriteStationIds, actions.onPlayStation, actions.onStationMenu) }
     }

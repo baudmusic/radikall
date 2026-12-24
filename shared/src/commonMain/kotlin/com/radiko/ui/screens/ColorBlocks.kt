@@ -8,6 +8,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.rotate
 
 /*
@@ -89,25 +90,27 @@ internal fun colorBlocks(title: String, artist: String): ColorBlocks {
 @Composable
 internal fun ColorBlockArt(title: String, artist: String, modifier: Modifier = Modifier) {
     val art = remember(title, artist) { colorBlocks(title, artist) }
-    Canvas(modifier) {
-        val side = size.minDimension
-        rotate(art.turns * 90f) {
-            drawRect(art.colors[0], size = Size(side, side))
-            art.shapes.forEach { shape ->
-                val color = art.colors[shape.color]
-                when (shape) {
-                    is BlockShape.Rect -> drawRect(color, Offset(shape.x, shape.y) * side, Size(shape.width * side, shape.height * side))
-                    is BlockShape.Circle -> drawCircle(color, shape.radius * side, Offset(shape.x, shape.y) * side)
-                    is BlockShape.Triangle -> drawPath(
-                        Path().apply {
-                            moveTo(shape.a.x * side, shape.a.y * side)
-                            lineTo(shape.b.x * side, shape.b.y * side)
-                            lineTo(shape.c.x * side, shape.c.y * side)
-                            close()
-                        },
-                        color,
-                    )
-                }
+    Canvas(modifier) { drawColorBlocks(art, size.minDimension) }
+}
+
+/** 从 (0, 0) 画边长 [side] 的一块；分享图上也用它。 */
+internal fun DrawScope.drawColorBlocks(art: ColorBlocks, side: Float) {
+    rotate(art.turns * 90f, pivot = Offset(side / 2, side / 2)) {
+        drawRect(art.colors[0], size = Size(side, side))
+        art.shapes.forEach { shape ->
+            val color = art.colors[shape.color]
+            when (shape) {
+                is BlockShape.Rect -> drawRect(color, Offset(shape.x, shape.y) * side, Size(shape.width * side, shape.height * side))
+                is BlockShape.Circle -> drawCircle(color, shape.radius * side, Offset(shape.x, shape.y) * side)
+                is BlockShape.Triangle -> drawPath(
+                    Path().apply {
+                        moveTo(shape.a.x * side, shape.a.y * side)
+                        lineTo(shape.b.x * side, shape.b.y * side)
+                        lineTo(shape.c.x * side, shape.c.y * side)
+                        close()
+                    },
+                    color,
+                )
             }
         }
     }

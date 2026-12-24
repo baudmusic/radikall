@@ -69,6 +69,7 @@ import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.viewmodel.NowPlayingState
 import com.radiko.ui.viewmodel.PlaybackMode
 import com.radiko.ui.viewmodel.PlayerState
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.datetime.Instant
 import androidx.compose.animation.core.Animatable
@@ -246,6 +247,7 @@ fun NowPlayingSheet(
                 live = !replay,
                 songs = if (programSongs.isNotEmpty()) SongList.Some else if (songsLoading) SongList.Loading else SongList.None,
                 songFor = { music, at -> songOfMusic(programSongs, content.chapters, music, at) },
+                heardAt = { song -> program?.heardAt(song.startCompact) },
                 onSeek = if (!replay || start == null || end == null) null else { at ->
                     latestActions?.seekTo?.invoke(Instant.fromEpochMilliseconds(at).coerceIn(start, end - 10.seconds))
                 },
@@ -262,13 +264,51 @@ fun NowPlayingSheet(
         LaunchedEffect(subtitlesOn) { if (!subtitlesOn) subtitlePageOpen = false }
         var pickedTab by remember { mutableStateOf<Int?>(null) }
         val subtitlePrompt = canSubtitle && !replay && subtitleSettings.isReady && !liveSubtitles
+        val laterPlayer = remember { RadikoAppGraph.laterPlayer }
+        val upNext by laterPlayer.upNext.collectAsState()
+        val libraryRepository = remember { RadikoAppGraph.libraryRepository }
+        val library by libraryRepository.state.collectAsState()
+        // 又听到了收藏的歌：记下是哪一期（歌曲卡里「在广播里听到过」）。
+        val playingSong = hero.recentSong
+        LaunchedEffect(playerState.isPlaying, playingSong?.startCompact, playingSong?.title, program?.startAt) {
+            if (playerState.isPlaying && playingSong != null && program != null) libraryRepository.noteHeard(playingSong.ref.key, program.heardAt(playingSong.startCompact))
+        }
+        // 节目主页要的资料，等播放页推上来、安静下来以后先取好，点开就是齐的。
+        LaunchedEffect(program?.stationId, program?.startAt) {
+            if (program == null) return@LaunchedEffect
+            delay(2_500L)
+            runCatching {
+                RadikoAppGraph.contentRepository.record(program.stationId, program.startAt)?.seasonId?.let { RadikoAppGraph.contentRepository.season(it) }
+                RadikoAppGraph.peopleRepository.cast(program.stationId, program.startAt, program.performer.orEmpty())
+            }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        }
+        val app = LocalAppActions.current
+        // 直播时分享的是此刻，回听时是播到的那一刻；连同那时在放的歌、在聊的那一段。
+        val onShare: (() -> Unit)? = program?.takeIf { actions != null }?.let { shared ->
+            {
+                val at = timefree?.position ?: now
+                val chapter = content.chapterAt(at.toEpochMilliseconds())
+                val song = hero.recentSong
+                val about = when {
+                    chapter != null && chapter.kind != ChapterKind.Music ->
+                        MomentAbout.Part(chapterTitle(strings, chapter, content.text(chapter)), chapterWho(strings, chapter), chapter.guestImageUrl, Instant.fromEpochMilliseconds(chapter.start))
+                    song != null -> song.startInstant?.takeIf { chapter != null || at - it < SONG_LENGTH_MS.milliseconds }?.let { MomentAbout.Song(song.ref, it) }
+                    else -> null
+                }
+                app.share(Moment(shared, at, about))
+            }
+        }
+        val onOpenProgram: (() -> Unit)? = program?.let { { app.openProgram(it.toDetailTarget()) } }
         val scrollState = rememberScrollState()
         /** 播放页里的那一小块，出现、收起时高度滑过去。第三个参数：字幕放不放在这里；最后一个为 null 时不出现放大。 */
         val subtitles: @Composable (Modifier, Boolean, Boolean, (() -> Unit)?) -> Unit = { subtitlesModifier, wide, panel, onExpand ->
             // 收起的动画放完之前内容还在。
             var last by remember { mutableStateOf(subtitleSource) }
             if (subtitleSource != null) last = subtitleSource
+            var lastNext by remember { mutableStateOf(upNext) }
+            if (upNext != null) lastNext = upNext
             val slot = when {
+                upNext != null -> SubtitleSlot.UpNext
                 subtitleSource != null -> SubtitleSlot.Panel.takeIf { panel }
                 subtitlePrompt -> SubtitleSlot.Prompt
                 else -> null
@@ -276,6 +316,9 @@ fun NowPlayingSheet(
             SlideSwap(slot, Modifier.holdBelow(scrollState)) { kind ->
                 when (kind) {
                     SubtitleSlot.Panel -> last?.let { SubtitlePanel(it, topic, playerState.isPlaying, playerState.isLoading, onExpand, subtitlesModifier, wide) }
+                    SubtitleSlot.UpNext -> lastNext?.let { next ->
+                        UpNextCard(next, library, onPlay = { laterPlayer.play(next.item) }, onStay = laterPlayer::stay, onPutBack = next.putBack, modifier = subtitlesModifier.padding(bottom = 18.dp))
+                    }
                     SubtitleSlot.Prompt -> LiveSubtitlePrompt(subtitlesModifier) { subtitleController.setLive(true) }
                 }
             }
@@ -342,6 +385,8 @@ fun NowPlayingSheet(
                         replay = replay,
                         describe = describe,
                         showSong = !subtitlesOn,
+                        program = program,
+                        onOpenProgram = onOpenProgram,
                         modifier = modifier,
                     )
                 }
@@ -431,6 +476,7 @@ fun NowPlayingSheet(
                             replay = replay,
                             onDismiss = onDismiss,
                             onBackToLive = onBackToLive,
+                            onShare = onShare,
                             wide = true,
                             modifier = Modifier
                                 .statusBarsPadding()
@@ -462,7 +508,7 @@ fun NowPlayingSheet(
                                     ) {
                                         heroCard()
                                         subtitles(Modifier.padding(top = 14.dp), true, !showWide) { pickedTab = 1 }
-                                        AboutProgram(program = program, pending = aboutPending, wide = true, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
+                                        AboutProgram(program = program, pending = aboutPending, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
                                     }
                                     Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                                         log(Modifier.weight(1f).then(measureLog), true, true)
@@ -492,17 +538,10 @@ fun NowPlayingSheet(
                                         }
                                     }
                                     BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                                        // 展开全文后简介最多占这一栏的 45%，在自己里面滚动，日志一直留在下面。
-                                        val aboutMaxHeight = maxHeight * 0.45f
                                         Column(modifier = Modifier.fillMaxSize()) {
                                             // 这里没有地方放那一小块：字幕只在下面的标签里。直播时「打开字幕」照旧放这里。
                                             subtitles(Modifier.padding(bottom = 18.dp), true, false, null)
-                                            AboutProgram(
-                                                program = program,
-                                                wide = true,
-                                                scrollable = true,
-                                                modifier = Modifier.heightIn(max = aboutMaxHeight),
-                                            )
+                                            AboutProgram(program = program, pending = aboutPending)
                                             HorizontalDivider(thickness = 1.dp, color = palette.line, modifier = Modifier.padding(top = 16.dp))
                                             log(Modifier.padding(top = 18.dp, bottom = 8.dp).weight(1f).then(measureLog), true, false)
                                         }
@@ -564,6 +603,7 @@ fun NowPlayingSheet(
                                     replay = replay,
                                     onDismiss = onDismiss,
                                     onBackToLive = onBackToLive,
+                                    onShare = onShare,
                                     modifier = Modifier.padding(start = 8.dp, end = 20.dp, top = 10.dp, bottom = 6.dp),
                                 )
                                 heroBody(Modifier.padding(horizontal = 20.dp))
@@ -610,8 +650,8 @@ fun NowPlayingSheet(
     }
 }
 
-/** 播放页里字幕那个位置放什么：字幕，或者直播时的「打开字幕」。 */
-private enum class SubtitleSlot { Panel, Prompt }
+/** 播放页里字幕那个位置放什么：字幕，直播时的「打开字幕」，或者稍后听的下一档。 */
+private enum class SubtitleSlot { Panel, Prompt, UpNext }
 
 /** 顶栏「台名 · 地区」里的地区：正在浏览的地区在这个台的范围里就写它，否则写认证用的地区，再不行写覆盖范围。 */
 @Composable

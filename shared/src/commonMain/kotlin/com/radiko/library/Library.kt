@@ -1,8 +1,13 @@
 package com.radiko.library
 
+import com.radiko.content.nameKey
+import com.radiko.people.Person
 import com.radiko.platform.PlatformPreferences
+import com.radiko.program.ProgramStatus
 import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.program.tokyoCompactTimestamp
+import com.radiko.songs.SongRef
+import com.radiko.songs.songKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,17 +68,78 @@ data class Reminder(
     fun fireAt(): Instant? = parseTokyoCompactTimestamp(startAt)?.minus(leadMinutes.minutes)
 }
 
+/** 在广播里听到一首歌的那一次：哪个台、哪一期、几点几分。 */
+@Serializable
+data class HeardAt(
+    val stationId: String,
+    val programTitle: String,
+    val startAt: String,
+    val endAt: String,
+    val at: String,
+)
+
+/** 收藏的歌。用歌名 + 歌手认同一首（写法略有不同也算同一首）。 */
+@Serializable
+data class SavedSong(
+    val title: String,
+    val artist: String,
+    /** radiko 给的封面；没给的时候为 null，显示时再去找（songs/SongCovers.kt）。 */
+    val imageUrl: String? = null,
+    val appleId: String? = null,
+    /** 新的在前。 */
+    val heard: List<HeardAt> = emptyList(),
+) {
+    val key: String by lazy { songKey(title, artist) }
+}
+
+/** 收藏的人。radiko 没有编号的（只在主持人一栏里出现过）[id] 为 null，按名字认。 */
+@Serializable
+data class SavedPerson(
+    val id: String? = null,
+    val name: String,
+    val imageUrl: String? = null,
+    /** 做客别的节目时自动设开播提醒。 */
+    val guestAlerts: Boolean = false,
+    /** 已经设过提醒的那几次（[Reminder.id]），取消了也不再设第二遍。 */
+    val alerted: List<String> = emptyList(),
+) {
+    val key: String get() = nameKey(name)
+}
+
+/** 稍后听里只要一档节目中的一段。 */
+@Serializable
+data class LaterPart(val title: String, val from: String, val to: String)
+
+/** 稍后听的一档，或者一档里的一段。 */
+@Serializable
+data class LaterItem(
+    val stationId: String,
+    val title: String,
+    val performer: String = "",
+    val imageUrl: String? = null,
+    val startAt: String,
+    val endAt: String,
+    val part: LaterPart? = null,
+) {
+    val key: String get() = "$stationId@$startAt" + (part?.let { "#${it.from}" } ?: "")
+}
+
 @Serializable
 data class LibraryState(
     val favoriteStations: List<String> = emptyList(),
     val favoritePrograms: List<FavoriteProgram> = emptyList(),
+    val songs: List<SavedSong> = emptyList(),
+    val people: List<SavedPerson> = emptyList(),
+    val later: List<LaterItem> = emptyList(),
+    /** 稍后听：听完一档接着播下一档。 */
+    val laterAutoNext: Boolean = true,
     val history: List<HistoryEntry> = emptyList(),
     val reminders: List<Reminder> = emptyList(),
     val recentSearches: List<String> = emptyList(),
 )
 
 /**
- * 「我的」里的东西：收藏的电台和节目、收听记录、开播提醒、最近搜索。都只存在本机（radiko 官网也是这样）。
+ * 「我的」里的东西：收藏的电台、节目、歌和人，稍后听，收听记录、开播提醒、最近搜索。都只存在本机（radiko 官网也是这样）。
  * Web 端 webApp/src/library.ts 是同一套规则。
  */
 class LibraryRepository(
@@ -92,12 +158,16 @@ class LibraryRepository(
         if (text.isBlank()) LibraryState() else runCatching { json.decodeFromString(LibraryState.serializer(), text) }.getOrDefault(LibraryState())
 
     private fun update(transform: (LibraryState) -> LibraryState) {
-        val before = _state.value
-        val next = transform(before)
-        if (next == before) return
-        _state.value = next
-        save(json.encodeToString(LibraryState.serializer(), next))
-        if (next.reminders != before.reminders) onRemindersChanged(next.reminders)
+        // 界面、收听记录、做客提醒会从不同的线程同时改：没抢到就按最新的再来一次，谁的都不丢。
+        while (true) {
+            val before = _state.value
+            val next = transform(before)
+            if (next == before) return
+            if (!_state.compareAndSet(before, next)) continue
+            save(json.encodeToString(LibraryState.serializer(), _state.value))
+            if (next.reminders != before.reminders) onRemindersChanged(next.reminders)
+            return
+        }
     }
 
     fun toggleFavoriteStation(stationId: String) = update { s ->
@@ -157,6 +227,111 @@ class LibraryRepository(
         s.copy(history = (listOf(merged) + s.history.filterNot { it.key == entry.key }).take(MAX_HISTORY))
     }
 
+    /** 从「继续收听」里拿掉一条，返回它原来的位置；没有时返回 -1。 */
+    fun removeHistory(entry: HistoryEntry): Int {
+        val index = _state.value.history.indexOfFirst { it.key == entry.key }
+        if (index >= 0) update { s -> s.copy(history = s.history.filterNot { it.key == entry.key }) }
+        return index
+    }
+
+    fun restoreHistory(entry: HistoryEntry, index: Int) = update { s ->
+        if (s.history.any { it.key == entry.key }) s else s.copy(history = s.history.inserted(entry, index))
+    }
+
+    // ───────────── 歌 ─────────────
+
+    fun isSavedSong(key: String): Boolean = _state.value.songs.any { it.key == key }
+
+    /** 收藏 / 取消收藏一首歌；[heard] 是在哪一期听到的。 */
+    fun toggleSong(song: SongRef, heard: HeardAt?) = update { s ->
+        if (s.songs.any { it.key == song.key }) {
+            s.copy(songs = s.songs.filterNot { it.key == song.key })
+        } else {
+            s.copy(songs = listOf(SavedSong(song.title, song.artist, song.imageUrl, song.appleId, listOfNotNull(heard))) + s.songs)
+        }
+    }
+
+    /** 又听到了收藏的歌：记下这一次（没收藏的不记）。 */
+    fun noteHeard(songKey: String, heard: HeardAt) {
+        val saved = _state.value.songs.firstOrNull { it.key == songKey } ?: return
+        if (saved.heard.any { it.stationId == heard.stationId && it.at == heard.at }) return
+        update { s ->
+            s.copy(songs = s.songs.map { if (it.key == songKey) it.copy(heard = (listOf(heard) + it.heard).sortedByDescending { time -> time.at }.take(MAX_HEARD)) else it })
+        }
+    }
+
+    /** 移出收藏的歌，返回原来的位置；没收藏时返回 -1。 */
+    fun removeSong(song: SavedSong): Int {
+        val index = _state.value.songs.indexOfFirst { it.key == song.key }
+        if (index >= 0) update { s -> s.copy(songs = s.songs.filterNot { it.key == song.key }) }
+        return index
+    }
+
+    fun restoreSong(song: SavedSong, index: Int) = update { s -> if (s.songs.any { it.key == song.key }) s else s.copy(songs = s.songs.inserted(song, index)) }
+
+    // ───────────── 人 ─────────────
+
+    fun togglePerson(person: Person) = update { s ->
+        val key = nameKey(person.name)
+        if (s.people.any { it.key == key }) {
+            s.copy(people = s.people.filterNot { it.key == key })
+        } else {
+            s.copy(people = listOf(SavedPerson(person.id, person.name, person.imageUrl)) + s.people)
+        }
+    }
+
+    /** 「做客时提醒我」。打开时顺便收藏这个人（不收藏就没有地方记）。 */
+    fun setGuestAlerts(person: Person, on: Boolean) = update { s ->
+        val key = nameKey(person.name)
+        when {
+            s.people.any { it.key == key } -> s.copy(people = s.people.map { if (it.key == key) it.copy(guestAlerts = on) else it })
+            on -> s.copy(people = listOf(SavedPerson(person.id, person.name, person.imageUrl, guestAlerts = true)) + s.people)
+            else -> s
+        }
+    }
+
+    /** 替这个人的一次做客设好提醒（设过一次的不再设）。 */
+    fun alertGuest(name: String, reminder: Reminder) = update { s ->
+        val saved = s.people.firstOrNull { it.key == nameKey(name) }
+        if (saved == null || !saved.guestAlerts || reminder.id in saved.alerted) {
+            s
+        } else {
+            s.copy(
+                people = s.people.map { if (it === saved) it.copy(alerted = (listOf(reminder.id) + it.alerted).take(MAX_ALERTED)) else it },
+                reminders = if (s.reminders.any { it.id == reminder.id }) s.reminders else (s.reminders + reminder).sortedBy { it.startAt },
+            )
+        }
+    }
+
+    fun removePerson(person: SavedPerson): Int {
+        val index = _state.value.people.indexOfFirst { it.key == person.key }
+        if (index >= 0) update { s -> s.copy(people = s.people.filterNot { it.key == person.key }) }
+        return index
+    }
+
+    fun restorePerson(person: SavedPerson, index: Int) = update { s -> if (s.people.any { it.key == person.key }) s else s.copy(people = s.people.inserted(person, index)) }
+
+    // ───────────── 稍后听 ─────────────
+
+    fun addLater(item: LaterItem) = update { s -> if (s.later.any { it.key == item.key }) s else s.copy(later = s.later + item) }
+
+    /** 移出稍后听，返回原来的位置；本来就不在时返回 -1。 */
+    fun removeLater(key: String): Int {
+        val index = _state.value.later.indexOfFirst { it.key == key }
+        if (index >= 0) update { s -> s.copy(later = s.later.filterNot { it.key == key }) }
+        return index
+    }
+
+    fun restoreLater(item: LaterItem, index: Int) = update { s -> if (s.later.any { it.key == item.key }) s else s.copy(later = s.later.inserted(item, index)) }
+
+    /** 过了回听期的自动消失。 */
+    fun pruneLater() {
+        val now = clock.now()
+        update { s -> s.copy(later = s.later.filterNot { it.statusAt(now) == ProgramStatus.NotReplayable }) }
+    }
+
+    fun setLaterAutoNext(on: Boolean) = update { it.copy(laterAutoNext = on) }
+
     fun clearHistory() = update { it.copy(history = emptyList()) }
 
     /** 设一个提醒（同一档已有就替换）。 */
@@ -197,8 +372,12 @@ class LibraryRepository(
         const val KEY = "library.v1"
         const val MAX_HISTORY = 40
         const val MAX_RECENT_SEARCHES = 8
+        const val MAX_HEARD = 6
+        const val MAX_ALERTED = 40
     }
 }
+
+private fun <T> List<T>.inserted(item: T, index: Int): List<T> = toMutableList().apply { add(index.coerceIn(0, size), item) }
 
 /** 每周的提醒：挪到 [now] 之后最近的那一周。 */
 fun Reminder.nextWeek(now: Instant): Reminder {

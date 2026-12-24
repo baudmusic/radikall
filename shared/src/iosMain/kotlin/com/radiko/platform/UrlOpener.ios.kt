@@ -9,3 +9,5 @@ actual fun openUrl(url: String) {
     val nsUrl = NSURL(string = url) ?: return
     UIApplication.sharedApplication.openURL(nsUrl)
 }
+
+actual fun openAppUrl(app: String?, web: String) = openUrl(web)

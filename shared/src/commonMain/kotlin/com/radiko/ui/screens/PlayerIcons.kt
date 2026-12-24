@@ -51,6 +51,8 @@ private fun fillIcon(name: String, vararg paths: String): ImageVector =
         paths.forEach { path -> addPath(pathData = addPathNodes(path), fill = SolidColor(Color.Black)) }
     }.build()
 
+private const val HEART = "M12 20C7.4 16.5 4 13.3 4 9.5A4.3 4.3 0 0 1 8.3 5.1c1.5 0 2.9.8 3.7 2.1.8-1.3 2.2-2.1 3.7-2.1A4.3 4.3 0 0 1 20 9.5c0 3.8-3.4 7-8 10.5z"
+
 @Immutable
 internal object PlayerIcons {
     val ChevronDown = strokeIcon("ChevronDown", "M6 9l6 6 6-6")
@@ -65,6 +67,14 @@ internal object PlayerIcons {
     val BellFilled = fillIcon("BellFilled", "M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14z", "M9.6 20h4.8a2.4 2.4 0 0 1-4.8 0z")
     val Star = strokeIcon("Star", "M12 3.8l2.5 5.2 5.6.7-4.1 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4.1-3.9 5.6-.7z", strokeWidth = 1.6f)
     val StarFilled = fillIcon("StarFilled", "M12 3.8l2.5 5.2 5.6.7-4.1 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4.1-3.9 5.6-.7z")
+    val Heart = strokeIcon("Heart", HEART, strokeWidth = 1.6f)
+    val HeartFilled = fillIcon("HeartFilled", HEART)
+    val Share = strokeIcon("Share", "M12 14.5V4M8.2 7.6L12 3.8l3.8 3.8M7 11H5.6a1 1 0 0 0-1 1v7.4a1 1 0 0 0 1 1h12.8a1 1 0 0 0 1-1V12a1 1 0 0 0-1-1H17", strokeWidth = 1.8f)
+    val Later = strokeIcon("Later", "M4 6.5h16M4 12h9M4 17.5h7M17.5 13v7M14 16.5h7", strokeWidth = 1.9f)
+    val LaterAdded = strokeIcon("LaterAdded", "M4 6.5h16M4 12h9M4 17.5h7M14 17l2.6 2.6L21 14.6", strokeWidth = 1.9f)
+    val Copy = strokeIcon("Copy", "M10 8.5h8a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-8a1.5 1.5 0 0 1-1.5-1.500v-8a1.5 1.5 0 0 1 1.5-1.5z", "M15.5 8.5V5.5a1 1 0 0 0-1-1h-9a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3", strokeWidth = 1.8f)
+    val Link = strokeIcon("Link", "M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1", strokeWidth = 1.9f)
+    val Picture = strokeIcon("Picture", "M5.5 4.5h13a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18V6a1.5 1.5 0 0 1 1.5-1.5z", "M4.5 16.5L9 12l3.5 3.5L15 13l4.5 4.5", strokeWidth = 1.8f)
     val Check = strokeIcon("Check", "M5 12.5l4.5 4.5L19 7.5")
     /** 齿轮：墨色细线（Web 端 App.tsx 的 SettingsIcon 是同一个形状）。 */
     val Settings = strokeIcon("Settings", "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z", "M12 9a3 3 0 1 1 0 6a3 3 0 0 1 0-6z", strokeWidth = 1.6f)

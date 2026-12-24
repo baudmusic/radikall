@@ -164,7 +164,7 @@ private fun OptionRow(label: String, selected: Boolean, onClick: () -> Unit) {
 
 /** 和设置页一样的开关：开着是瑠璃底，圆点用弹簧滑过去。 */
 @Composable
-private fun MiniSwitch(checked: Boolean) {
+internal fun MiniSwitch(checked: Boolean) {
     val palette = radikoPalette()
     val off = palette.ink.copy(alpha = 0.55f)
     val track by animateColorAsState(if (checked) palette.info else Color.Transparent, RadikoMotion.color(), label = "mini_switch_track")

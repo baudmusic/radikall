@@ -49,7 +49,11 @@ import com.radiko.content.Chapter
 import com.radiko.i18n.appStrings
 import com.radiko.program.tokyoCompactTimestamp
 import com.radiko.translate.translateStrings
+import com.radiko.i18n.savedStrings
+import com.radiko.library.LaterPart
+import com.radiko.station.ProgramEntry
 import com.radiko.ui.theme.radikoPalette
+import com.radiko.ui.viewmodel.RadikoAppGraph
 import kotlin.math.roundToInt
 import kotlinx.datetime.Instant
 
@@ -68,10 +72,13 @@ internal fun LogPart(
     onToggle: () -> Unit,
     onPlay: (() -> Unit)?,
     metrics: LogMetrics,
+    /** 哪一档里的：稍后听、分享要用。 */
+    program: ProgramEntry,
     modifier: Modifier = Modifier,
 ) {
     val strings = appStrings()
     val copy = translateStrings()
+    val saved = savedStrings()
     val palette = radikoPalette()
     val actions = LocalAppActions.current
     var original by remember { mutableStateOf(false) }
@@ -126,10 +133,26 @@ internal fun LogPart(
             foot()
         }
     }
+    /** 嘉宾的名字和照片：点了看这个人还上了哪些节目。 */
+    val openGuest = chapter.guest?.let { guest -> Modifier.quietClick { actions.openPerson(guest, chapter.guestImageUrl) } } ?: Modifier
+    val from = Instant.fromEpochMilliseconds(chapter.start)
+    val menu = {
+        if (onPlay == null) {
+            emptyList()
+        } else {
+            val item = program.toLater().copy(part = LaterPart(title, tokyoCompactTimestamp(from), tokyoCompactTimestamp(Instant.fromEpochMilliseconds(chapter.end))))
+            val added = RadikoAppGraph.libraryRepository.state.value.later.any { it.key == item.key }
+            listOf(
+                RowMenuItem(PlayerIcons.Play, saved.playFromHere, time, run = onPlay),
+                RowMenuItem(if (added) PlayerIcons.LaterAdded else PlayerIcons.Later, if (added) saved.laterRemove else saved.laterPart, length) { actions.toggleLater(item) },
+                RowMenuItem(PlayerIcons.Share, saved.sharePart) { actions.share(Moment(program, from, MomentAbout.Part(title, chapterWho(strings, chapter), chapter.guestImageUrl, from))) },
+            )
+        }
+    }
     val play: @Composable (Modifier) -> Unit = { playModifier -> PlayCircle(label = strings.playFromPart(time), onClick = onPlay, modifier = playModifier) }
 
-    RailRow(
-        modifier = modifier,
+    val line: @Composable (Modifier) -> Unit = { lineModifier -> RailRow(
+        modifier = lineModifier,
         metrics = metrics,
         timeTop = 13.dp,
         dashed = false,
@@ -146,7 +169,7 @@ internal fun LogPart(
                 horizontalArrangement = Arrangement.spacedBy(LogColumnGap),
             ) {
                 copyBlock(Modifier.weight(1f)) { Box(Modifier.padding(top = if (open) 4.dp else 0.dp)) { swap() } }
-                Row(modifier = Modifier.width(LogPersonColumn), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(modifier = Modifier.width(LogPersonColumn).then(openGuest), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     chapter.guestImageUrl?.let { FaceCircle(it, 22.dp) }
                     Text(
                         text = chapter.guest ?: if (chapter.isBrief) "" else strings.partKind(chapter.kind),
@@ -165,15 +188,16 @@ internal fun LogPart(
                     if (!chapter.isBrief) {
                         // 「谁在说 · 几分钟」和「原文 / 翻译」同一行，不多占地方。
                         Row(modifier = Modifier.fillMaxWidth().padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            chapter.guestImageUrl?.let { FaceCircle(it, 22.dp) }
-                            Text(
-                                text = "${chapterWho(strings, chapter)} · $length",
-                                style = playerTextStyle(12),
-                                color = palette.ink2,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
+                            Row(modifier = Modifier.weight(1f).then(openGuest), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                chapter.guestImageUrl?.let { FaceCircle(it, 22.dp) }
+                                Text(
+                                    text = "${chapterWho(strings, chapter)} · $length",
+                                    style = playerTextStyle(12),
+                                    color = palette.ink2,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             swap()
                         }
                     }
@@ -181,7 +205,8 @@ internal fun LogPart(
                 play(Modifier.offset(y = (-3).dp))
             }
         }
-    }
+    } }
+    line(modifier.rowMenu(enabled = onPlay != null, menu = menu, lift = { line(Modifier) }))
 }
 
 /** 「原文 / 译文」「翻译」这种小号的瑠璃色文字按钮。按的范围比字大一圈，但不多占地方。 */

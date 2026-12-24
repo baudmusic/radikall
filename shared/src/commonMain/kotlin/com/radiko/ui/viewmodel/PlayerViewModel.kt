@@ -28,7 +28,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -124,6 +127,11 @@ class PlayerViewModel internal constructor(
 
     /** 听直播时正在放的真实播出时刻，大约每秒更新一次；回听、停着、正在换会话时是 null。直播字幕按它对时间。 */
     val livePosition: StateFlow<Instant?> = _livePosition.asStateFlow()
+
+    private val _timefreeEnded = MutableSharedFlow<ProgramEntry>(extraBufferCapacity = 1)
+
+    /** 回听自己播到了节目结尾（不是用户拖过去的）：稍后听接着放下一档。 */
+    val timefreeEnded: SharedFlow<ProgramEntry> = _timefreeEnded.asSharedFlow()
 
     /** 直播要不要晚一点播，见 [setLiveDelayed]。 */
     private var liveDelayed = false
@@ -707,6 +715,7 @@ class PlayerViewModel internal constructor(
                 isLoading = false,
             )
         }
+        (_state.value.mode as? PlaybackMode.Timefree)?.let { _timefreeEnded.tryEmit(it.program) }
     }
 
     /** 播放器手里是当前回听会话时，把它最新报的位置记进状态（暂停、重连、前进后退前用，免得差一秒）。 */
