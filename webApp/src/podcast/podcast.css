@@ -239,6 +239,35 @@
   line-height: 1.7;
 }
 
+.pod-list-box {
+  position: relative;
+}
+
+.pod-near-end {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  pointer-events: none;
+}
+
+.pod-older-wait {
+  min-height: 60px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 40px;
+}
+
+.pod-years {
+  margin: 12px -16px 4px;
+}
+
+.pod-find-aside .pod-years {
+  margin-right: -4px;
+  margin-left: -4px;
+  padding: 0 4px;
+}
+
 .pod-retry {
   margin-left: 12px;
 }

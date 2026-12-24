@@ -21,8 +21,13 @@ export interface PodcastCopy {
   loading: string;
   allParts: (count: number) => string;
   fewerParts: string;
-  /** 官方网页只给最近这么多集。 */
-  olderMissing: (shown: number, total: number) => string;
+  /** 更早的 27 集 */
+  older: (count: number) => string;
+  loadingOlder: (got: number, total: number) => string;
+  olderFailed: string;
+  /** 取完了还差几集。 */
+  notFound: (total: number, missing: number) => string;
+  allYears: string;
   play: (title: string) => string;
   pause: string;
   resume: string;
@@ -107,7 +112,11 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     loading: "加载中",
     allParts: (count) => `全部 ${count} 段`,
     fewerParts: "收起",
-    olderMissing: (shown, total) => `这里是最近 ${shown} 集，一共 ${total} 集。更早的 radiko 只在自己的 App 里给。`,
+    older: (count) => `更早的 ${count} 集`,
+    loadingOlder: (got, total) => `正在取更早的 · ${got} / ${total}`,
+    olderFailed: "更早的没能取到",
+    notFound: (total, missing) => `一共 ${total} 集，有 ${missing} 集没找到，可能已经下架。`,
+    allYears: "全部",
     play: (title) => `播放 ${title}`,
     pause: "暂停",
     resume: "播放",
@@ -186,7 +195,11 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     loading: "載入中",
     allParts: (count) => `全部 ${count} 段`,
     fewerParts: "收起",
-    olderMissing: (shown, total) => `這裡是最近 ${shown} 集，一共 ${total} 集。更早的 radiko 只在自己的 App 裡提供。`,
+    older: (count) => `更早的 ${count} 集`,
+    loadingOlder: (got, total) => `正在取更早的 · ${got} / ${total}`,
+    olderFailed: "更早的無法取得",
+    notFound: (total, missing) => `一共 ${total} 集，有 ${missing} 集沒找到，可能已經下架。`,
+    allYears: "全部",
     play: (title) => `播放 ${title}`,
     pause: "暫停",
     resume: "播放",
@@ -265,7 +278,11 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     loading: "Loading",
     allParts: (count) => `All ${count} parts`,
     fewerParts: "Show less",
-    olderMissing: (shown, total) => `These are the latest ${shown} of ${total} episodes. radiko offers older ones only in its own app.`,
+    older: (count) => `${count} older episodes`,
+    loadingOlder: (got, total) => `Loading older episodes · ${got} / ${total}`,
+    olderFailed: "Couldn’t load older episodes",
+    notFound: (total, missing) => `${missing} of ${total} episodes weren’t found. They may be gone.`,
+    allYears: "All",
     play: (title) => `Play ${title}`,
     pause: "Pause",
     resume: "Play",
@@ -344,7 +361,11 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     loading: "読み込み中",
     allParts: (count) => `全${count}パート`,
     fewerParts: "閉じる",
-    olderMissing: (shown, total) => `全${total}本のうち、新しい${shown}本です。それより前はradikoのアプリでのみ聴けます。`,
+    older: (count) => `以前の${count}本`,
+    loadingOlder: (got, total) => `以前の回を読み込み中 · ${got} / ${total}`,
+    olderFailed: "以前の回を読み込めませんでした",
+    notFound: (total, missing) => `全${total}本のうち${missing}本は見つかりませんでした。配信が終了した可能性があります。`,
+    allYears: "すべて",
     play: (title) => `${title}を再生`,
     pause: "一時停止",
     resume: "再生",
@@ -423,7 +444,11 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     loading: "불러오는 중",
     allParts: (count) => `전체 ${count}개 구간`,
     fewerParts: "접기",
-    olderMissing: (shown, total) => `전체 ${total}개 중 최근 ${shown}개입니다. 이전 에피소드는 radiko 앱에서만 들을 수 있습니다.`,
+    older: (count) => `이전 에피소드 ${count}개`,
+    loadingOlder: (got, total) => `이전 에피소드 불러오는 중 · ${got} / ${total}`,
+    olderFailed: "이전 에피소드를 불러오지 못했습니다",
+    notFound: (total, missing) => `전체 ${total}개 중 ${missing}개를 찾지 못했습니다. 내려갔을 수 있습니다.`,
+    allYears: "전체",
     play: (title) => `${title} 재생`,
     pause: "일시정지",
     resume: "재생",

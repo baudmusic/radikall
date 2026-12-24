@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNearViewport } from "../hooks";
 import { Reveal } from "../Reveal";
 import { broadcastDayKeyAt } from "../broadcastDay";
 import type { Chapter } from "../chapters/radikoContent";
@@ -19,6 +20,7 @@ import { TranslateButton } from "../translate/TranslateButton";
 import { useTranslate, useWantTexts } from "../translate/useTranslate";
 import type { LanguageCode } from "../types";
 import type { Episode } from "./api";
+import { AUTO_LIMIT, useArchive, type Archive } from "./archive";
 import { podcastCopy } from "./copy";
 import { elapsed, episodeName, shortDay, titleSource, wholeMinutes } from "./format";
 import { useChannel, useChapterTexts, useEpisodeChapters, useEpisodeLines, useEpisodes, useHeadlines } from "./hooks";
@@ -30,6 +32,10 @@ import { podcastPlayer, usePodcast } from "./player";
 
 const NO_EPISODES: readonly Episode[] = [];
 const NEW_MS = 7 * 86_400_000;
+/** 一次画这么多集，滑到底再接着画。 */
+const ROWS = 30;
+/** 全部取来以后，集数多、又跨了几年的才给一排年份。 */
+const YEARS_FROM = 40;
 
 /** 从播放页点过来时已经知道的，先画上。 */
 export interface ChannelHint {
@@ -41,6 +47,7 @@ export interface ChannelHint {
 /**
  * 一个播客的主页（canvas「③ 一个播客的主页」）：方图、名字、介绍；每一集一行，线的长短是这一集的长短。
  * 点一集展开三段看点（这时才去取它的章节）；▶ 从上次听到的地方接着放。
+ * 打开时只有最新的 10 集，更早的滑到底、或者点一下再取（archive.ts）。
  */
 export function PodcastHome({ language, channelId, hint, now, onPlay, onShare }: {
   language: LanguageCode;
@@ -99,6 +106,9 @@ function PodcastHomeBody({ language, channelId, title, stationName, imageUrl, to
   const arrived = useArrived(episodes !== undefined);
   const [oldest, setOldest] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const archive = useArchive({ id: channelId, title, episodeCount: total });
+  const [year, setYear] = useState<string | null>(null);
+  const [limit, setLimit] = useState(ROWS);
   const { heard, saved: savedPodcasts } = usePodcastMemory();
   const saved = savedPodcasts.find((podcast) => podcast.id === channelId);
   const keep = usePodcastKeep();
@@ -107,11 +117,23 @@ function PodcastHomeBody({ language, channelId, title, stationName, imageUrl, to
   const isPlaying = usePodcast((playback) => playback.playing || playback.loading);
   const lines = useMemo(() => programParagraphs({ description, info: null }), [description]);
   const list = episodes ?? NO_EPISODES;
-  const shown = oldest ? [...list].reverse() : list;
+  /** 更早的还没取。 */
+  const more = list.length > 0 && total > list.length && archive.state !== "done";
+  const years = useMemo(() => (archive.state === "done" && list.length > YEARS_FROM ? [...new Set(list.map((episode) => episode.day.slice(0, 4)))] : []), [archive.state, list]);
+  const picked = year == null ? list : list.filter((episode) => episode.day.startsWith(year));
+  const ordered = oldest ? [...picked].reverse() : picked;
+  // 全都在手上了也一段一段画，标题也只翻画出来的。
+  const shown = ordered.slice(0, limit);
+  // 从旧到新要全部取来才排得对。
+  const { load, state: archiveState } = archive;
+  useEffect(() => {
+    if (oldest && more && archiveState === "idle") load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [oldest, more, archiveState]);
   const allGuests = list.length > 0 && list.every((episode) => episode.title.guest != null);
   const headlineRef = useHeadlines(list);
   const auto = translate.auto("episode");
-  useWantTexts(translate, auto, "text", title, list.map(titleSource).filter((source): source is string => source != null));
+  useWantTexts(translate, auto, "text", title, shown.map(titleSource).filter((source): source is string => source != null));
   const today = broadcastDayKeyAt(now);
 
   return (
@@ -162,7 +184,7 @@ function PodcastHomeBody({ language, channelId, title, stationName, imageUrl, to
       <section className="detail-section">
         <SectionHead title={copy.everyEpisode}>
           {list.length > 1 ? (
-            <button type="button" className="section-sub pod-sort" onClick={() => { haptic(); setOldest((value) => !value); }}>
+            <button type="button" className="section-sub pod-sort" onClick={() => { haptic(); setLimit(ROWS); setOldest((value) => !value); }}>
               <SortIcon />
               {oldest ? copy.oldestFirst : copy.newestFirst}
             </button>
@@ -175,7 +197,17 @@ function PodcastHomeBody({ language, channelId, title, stationName, imageUrl, to
             <button type="button" className="text-link pod-retry" onClick={onRetry}>{copy.retry}</button>
           </p>
         ) : (
-          <ol className="pod-list appear">
+          <div className="pod-list-box appear">
+          {years.length > 1 ? (
+            <div className="pod-cats pod-years" role="group" aria-label={copy.everyEpisode}>
+              {[null, ...years].map((value) => (
+                <button key={value ?? "all"} type="button" className="pill tnum" data-press="pill" aria-pressed={value === year} onClick={() => { haptic(); setLimit(ROWS); setYear(value); }}>
+                  {value ?? copy.allYears}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          {oldest && more ? null : <ol key={`${year}|${oldest}`} className="pod-list">
             {shown.map((episode) => (
               <EpisodeRow
                 key={episode.id}
@@ -194,11 +226,54 @@ function PodcastHomeBody({ language, channelId, title, stationName, imageUrl, to
                 onPlay={(at) => onPlay(episode, list, at)}
               />
             ))}
-          </ol>
+          </ol>}
+          {shown.length < ordered.length && !(oldest && more) ? <NearEnd key={`${year}|${limit}`} reach={600} onNear={() => setLimit((value) => value + ROWS)} />
+            : more ? <Older language={language} archive={archive} total={total} left={total - list.length} />
+              : archive.missing > 0 && year == null ? <p className="pod-older">{copy.notFound(total, archive.missing)}</p> : null}
+          </div>
         )}
-        {arrived && list.length > 0 && total > list.length ? <p className="pod-older">{copy.olderMissing(list.length, total)}</p> : null}
       </section>
     </div>
+  );
+}
+
+/** 列表快到底了就叫一声。[reach]：离底边还有这么远就算。 */
+function NearEnd({ reach, onNear }: { reach: number; onNear: () => void }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const near = useNearViewport(ref, "0px");
+  const call = useRef(onNear);
+  call.current = onNear;
+  useEffect(() => {
+    if (near) call.current();
+  }, [near]);
+  return <span ref={ref} className="pod-near-end" style={{ height: reach }} aria-hidden="true" />;
+}
+
+/** 更早的单集：不多的滑到底自动取，很多的点一下才取；取的途中写着取到了多少。 */
+function Older({ language, archive, total, left }: { language: LanguageCode; archive: Archive; total: number; left: number }) {
+  const copy = podcastCopy(language);
+  if (archive.state === "failed") {
+    return (
+      <p className="empty-line appear">
+        {copy.olderFailed}
+        <button type="button" className="text-link pod-retry" onClick={archive.load}>{copy.retry}</button>
+      </p>
+    );
+  }
+  if (archive.state === "running") {
+    return (
+      <div className="pod-older-wait" role="status">
+        <span className="search-line run" aria-hidden="true"><i /></span>
+        <span className="tnum">{copy.loadingOlder(archive.got, total)}</span>
+      </div>
+    );
+  }
+  if (total <= AUTO_LIMIT) return <NearEnd reach={160} onNear={archive.load} />;
+  return (
+    <button type="button" className="see-all" data-press="row" onClick={() => { haptic(); archive.load(); }}>
+      {copy.older(left)}
+      <ChevronRightIcon size={14} />
+    </button>
   );
 }
 

@@ -36,7 +36,8 @@ import {
 import { libraryCopy } from "./libraryCopy";
 import { heardIn, MomentsContext, type Moment, type Moments, type ReaderText, type SongRef } from "./moments";
 import { useMediaSession } from "./mediaSession";
-import { fetchEpisode, fetchEpisodes, fetchLatestEpisode, type Channel, type Episode } from "./podcast/api";
+import { fetchEpisode, fetchLatestEpisode, type Channel, type Episode } from "./podcast/api";
+import { queueFor } from "./podcast/archive";
 import { podcastCopy } from "./podcast/copy";
 import { entryKey, isReady, laterEntries, type LaterEntry } from "./podcast/later";
 import { halfHeard, podcastMemory, usePodcastMemory } from "./podcast/memory";
@@ -2348,7 +2349,7 @@ export default function App() {
     setSubtitlePage(false);
     podcastPlayer.play(episode, list ?? [episode], at, play);
     if (list == null) {
-      void fetchEpisodes(episode.channelId).catch(() => null).then((found) => {
+      void queueFor(episode).catch(() => null).then((found) => {
         if (found != null) podcastPlayer.setQueue(found);
       });
     }

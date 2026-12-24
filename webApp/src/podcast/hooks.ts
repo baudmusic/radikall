@@ -53,7 +53,27 @@ function useRemembered<T>(id: string | null, peek: (id: string) => T | undefined
 }
 
 export const useChannel = (id: string | null): Channel | null | undefined => useRemembered(id, peekChannel, fetchChannel);
-export const useEpisodes = (channelId: string | null): readonly Episode[] | null | undefined => useRemembered(channelId, peekEpisodes, fetchEpisodes);
+
+/** 手上有的单集（先是最新的 10 集，取过全部的就是全部）：有的直接用，隔久了顺便看看有没有新的。 */
+export function useEpisodes(channelId: string | null): readonly Episode[] | null | undefined {
+  const [, redraw] = useState(0);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    if (channelId == null) return;
+    let cancelled = false;
+    const before = peekEpisodes(channelId);
+    fetchEpisodes(channelId).catch(() => null).then(async (list) => {
+      await slideDone();
+      if (cancelled) return;
+      if (list == null) setFailed(channelId);
+      else if (list !== before) redraw((count) => count + 1);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [channelId]);
+  return channelId == null ? null : peekEpisodes(channelId) ?? (failed === channelId ? null : undefined);
+}
 /** 只在打开了、正在听的那一集上用：一集一个请求。 */
 export const useEpisodeChapters = (episode: Episode | null): readonly Chapter[] | null | undefined =>
   useRemembered(episode?.hasChapters ? episode.id : null, peekEpisodeChapters, fetchEpisodeChapters);
@@ -109,21 +129,40 @@ export function useEpisodeLines(episode: Episode, wanted = true): readonly strin
   return useMemo(() => programParagraphs({ description, info: null }), [description]);
 }
 
-/** 没有标题的那几集，滚到眼前时取一次章节，用看点当标题。返回给每一行用的 ref；取到了重新渲染。 */
+/** 滑动停下这么久，才算停在眼前。 */
+const SETTLE_MS = 350;
+
+/** 没有标题的那几集，停在眼前时取一次章节，用看点当标题；飞快滑过去的不取。返回给每一行用的 ref；取到了重新渲染。 */
 export function useHeadlines(episodes: readonly Episode[]): (episode: Episode) => ((element: HTMLElement | null) => void) | undefined {
   const [, arrived] = useState(0);
   const wanted = useRef(new Set<string>());
   const observer = useRef<IntersectionObserver | null>(null);
-  useEffect(() => () => observer.current?.disconnect(), []);
+  const visible = useRef(new Map<string, Element>());
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => {
+    window.clearTimeout(timer.current);
+    observer.current?.disconnect();
+  }, []);
   return useMemo(() => {
     const watch = () => {
       observer.current ??= new IntersectionObserver((entries) => {
-        const ids = entries.filter((entry) => entry.isIntersecting).map((entry) => (entry.target as HTMLElement).dataset.episode ?? "").filter((id) => id !== "" && !wanted.current.has(id));
-        for (const entry of entries) if (entry.isIntersecting) observer.current?.unobserve(entry.target);
-        if (ids.length === 0) return;
-        for (const id of ids) wanted.current.add(id);
-        // 同时看到的几集一起取、一起换上，标题也合成一次去翻。
-        void Promise.all(ids.map((id) => fetchEpisodeChapters(id).catch(() => null))).then(() => arrived((count) => count + 1));
+        for (const entry of entries) {
+          const id = (entry.target as HTMLElement).dataset.episode ?? "";
+          if (entry.isIntersecting && !wanted.current.has(id)) visible.current.set(id, entry.target);
+          else visible.current.delete(id);
+        }
+        window.clearTimeout(timer.current);
+        // 刚打开时看得到的马上取；之后等滑动停下来。
+        timer.current = window.setTimeout(() => {
+          const ids = [...visible.current.keys()];
+          for (const [id, element] of visible.current) {
+            wanted.current.add(id);
+            observer.current?.unobserve(element);
+          }
+          visible.current.clear();
+          // 同时看到的几集一起取、一起换上，标题也合成一次去翻。
+          if (ids.length > 0) void Promise.all(ids.map((id) => fetchEpisodeChapters(id).catch(() => null))).then(() => arrived((count) => count + 1));
+        }, wanted.current.size === 0 ? 0 : SETTLE_MS);
       });
       return observer.current;
     };

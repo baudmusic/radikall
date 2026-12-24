@@ -1,6 +1,6 @@
 /**
  * radiko 播客的接口（12-24 量过）：不用登录、允许跨域、浏览器直接问，不占 Worker 的额度。
- * 只有「一个频道有哪些集」没有公开接口，由 Worker 从 radiko 的网页里取（worker/src/podcast.ts）。
+ * 「一个频道有哪些集」只公开最新的 10 集，更早的用单集搜索翻出来（archive.ts）。
  * 取过的放在内存里；逐字稿不存盘。
  */
 import { tokyoCompactTimestamp } from "../broadcastDay";
@@ -127,13 +127,13 @@ function parseChannel(raw: RawChannel | undefined): Channel | null {
 }
 
 /** 记住取过的；没取到、出错的不记，下次再试。 */
-function remembered<T>(load: (id: string) => Promise<T | null>, stale: ReadonlySet<string> = new Set()): { get: (id: string) => Promise<T | null>; peek: (id: string) => T | undefined; put: (id: string, value: T) => void; forget: (id: string) => void } {
+function remembered<T>(load: (id: string) => Promise<T | null>): { get: (id: string) => Promise<T | null>; peek: (id: string) => T | undefined; put: (id: string, value: T) => void; forget: (id: string) => void } {
   const requests = new Map<string, Promise<T | null>>();
   const known = new Map<string, T>();
   return {
     get: (id) => {
       const value = known.get(id);
-      if (value !== undefined && !stale.has(id)) return Promise.resolve(value);
+      if (value !== undefined) return Promise.resolve(value);
       const running = requests.get(id);
       if (running != null) return running;
       const request = load(id).then((loaded) => {
@@ -163,27 +163,72 @@ const episodes = remembered<Episode>(async (id) => {
   return raw == null ? null : parseEpisode(raw);
 });
 
-/** Worker 那边没取到、只拿到最新一集的频道：先用着，下次打开再取。 */
-const partial = new Set<string>();
+/** 「最新」接口一次最多给这么多。 */
+const NEWEST = 10;
+/** 过了这么久再打开，重新看一眼有没有新的。 */
+const NEWEST_FRESH_MS = 10 * 60_000;
 
-/** 新的在前面。 */
-const lists = remembered<readonly Episode[]>(async (channelId) => {
-  const parse = (raw: readonly RawEpisode[]) => raw.map(parseEpisode).filter((it): it is Episode => it != null).sort((a, b) => b.publishedAt - a.publishedAt);
-  let found: Episode[] = [];
-  try {
-    const response = await fetch(`/api/podcast/${encodeURIComponent(channelId)}/episodes`);
-    if (response.ok) found = parse(((await response.json()) as { episodes?: RawEpisode[] }).episodes ?? []);
-  } catch {
-    // Worker 取不到时，下面至少还有最新的一集。
-  }
-  if (found.length > 0) partial.delete(channelId);
-  else {
-    partial.add(channelId);
-    found = parse((await getJson<{ episodes?: RawEpisode[] }>(`${BASE}/channels/${encodeURIComponent(channelId)}/latest_episodes`))?.episodes ?? []);
-  }
+/** 每个频道手上有的单集，新的在前面：先是最新的 10 集，取过全部的（archive.ts）就是全部。 */
+const shelves = new Map<string, readonly Episode[]>();
+const askedAt = new Map<string, number>();
+const asking = new Map<string, Promise<readonly Episode[] | null>>();
+
+/** 并进手上的列表。返回并好的。 */
+export function addEpisodes(channelId: string, found: readonly Episode[]): readonly Episode[] {
+  const byId = new Map((shelves.get(channelId) ?? []).map((episode) => [episode.id, episode]));
+  // 已经有、还带着介绍的，不拿没带介绍的盖掉。
+  for (const episode of found) if (!byId.has(episode.id) || episode.description != null) byId.set(episode.id, episode);
+  const merged = [...byId.values()].sort((a, b) => b.publishedAt - a.publishedAt);
+  shelves.set(channelId, merged);
   for (const episode of found) if (episodes.peek(episode.id) == null) episodes.put(episode.id, episode);
-  return found.length > 0 ? found : null;
-}, partial);
+  return merged;
+}
+
+export const peekEpisodes = (channelId: string): readonly Episode[] | undefined => shelves.get(channelId);
+
+/** 最新的几集（取过全部的给全部），直接问 radiko；没有的为 null。 */
+export function fetchEpisodes(channelId: string): Promise<readonly Episode[] | null> {
+  const known = shelves.get(channelId);
+  if (known != null && Date.now() - (askedAt.get(channelId) ?? 0) < NEWEST_FRESH_MS) return Promise.resolve(known);
+  const running = asking.get(channelId);
+  if (running != null) return running;
+  const request = getJson<{ episodes?: RawEpisode[] }>(`${BASE}/channels/${encodeURIComponent(channelId)}/latest_episodes?limit=${NEWEST}`)
+    .then((body) => {
+      const found = (body?.episodes ?? []).map(parseEpisode).filter((it): it is Episode => it != null);
+      if (found.length === 0) return known ?? null;
+      askedAt.set(channelId, Date.now());
+      return addEpisodes(channelId, found);
+    })
+    // 只是想看看有没有新的，没看成：先用手上的。
+    .catch((error: Error) => {
+      if (known != null) return known;
+      throw error;
+    })
+    .finally(() => asking.delete(channelId));
+  asking.set(channelId, request);
+  return request;
+}
+
+interface EpisodeSearch {
+  episodes?: RawEpisode[];
+  lastScore?: number;
+  lastLetterType?: number;
+  lastTitle?: string;
+  lastEpisodeId?: string;
+}
+
+/** 单集搜索的一页，夹着别的频道。[cursor] 是上一页给的，第一页是空的；[next] 为 null 时没有了。介绍很长、多半用不到，不留。 */
+export async function fetchEpisodePage(keywords: string, cursor: string, limit: number): Promise<{ episodes: Episode[]; next: string | null } | null> {
+  const body = await getJson<EpisodeSearch>(`${BASE}/episodes/search_with_keywords?keywords=${encodeURIComponent(keywords)}&uid=&limit=${limit}${cursor}`);
+  if (body == null) return null;
+  const raw = body.episodes ?? [];
+  return {
+    episodes: raw.map(parseEpisode).filter((it): it is Episode => it != null).map((episode) => ({ ...episode, description: null })),
+    next: raw.length < limit || body.lastEpisodeId == null
+      ? null
+      : `&lastScore=${body.lastScore ?? 0}&lastLetterType=${body.lastLetterType ?? 0}&lastTitle=${encodeURIComponent(body.lastTitle ?? "")}&lastEpisodeId=${encodeURIComponent(body.lastEpisodeId)}`,
+  };
+}
 
 const chapterLists = remembered<readonly Chapter[]>(async (episodeId) => {
   const raw = (await getJson<{ chapters?: RawChapter[] }>(`${BASE}/episodes/${encodeURIComponent(episodeId)}/chapters`))?.chapters ?? [];
@@ -334,8 +379,6 @@ export const fetchEpisode = async (id: string, fresh = false): Promise<Episode |
   if (episode != null) episodes.put(id, episode);
   return episode;
 };
-export const fetchEpisodes = lists.get;
-export const peekEpisodes = (channelId: string): readonly Episode[] | undefined => (partial.has(channelId) ? undefined : lists.peek(channelId));
 /** 章节的时刻是从这一集开头算的毫秒。 */
 export const fetchEpisodeChapters = chapterLists.get;
 export const peekEpisodeChapters = chapterLists.peek;
