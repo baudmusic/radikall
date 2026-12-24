@@ -1,13 +1,13 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { haptic } from "../touchMotion";
 import type { LibraryCopy } from "../libraryCopy";
-import { RadioIcon, PersonIcon, SearchTabIcon } from "./icons";
+import { RadioIcon, PersonIcon, SearchTabIcon, TableTabIcon } from "./icons";
 
-/** 主页的三个分区（canvas「第五轮 · 分区导航」）。手机底部三格；桌面在顶栏里；「发现」（search）是搜索框加今日话题、飙升榜。 */
-export type MainTab = "radio" | "search" | "mine";
+/** 主页的四个分区（canvas「第五轮 · 分区导航」「Radikall 节目表」）。手机在底部；桌面在顶栏里；「发现」（search）是搜索框加今日话题、飙升榜。 */
+export type MainTab = "radio" | "table" | "search" | "mine";
 
-const TABS: MainTab[] = ["radio", "search", "mine"];
+const TABS: MainTab[] = ["radio", "table", "search", "mine"];
 
 /**
  * 手机底部的分区导航：页面底色，顶上一根细线；当前一格墨色加粗，下面一个韓紅花小点 320ms 滑过去。
@@ -15,11 +15,11 @@ const TABS: MainTab[] = ["radio", "search", "mine"];
  */
 export function TabBar({ tab, copy, onSelect }: { tab: MainTab; copy: LibraryCopy; onSelect: (tab: MainTab) => void }) {
   const index = TABS.indexOf(tab);
-  const labels: Record<MainTab, string> = { radio: copy.tabRadio, search: copy.tabSearch, mine: copy.tabMine };
-  const icons: Record<MainTab, ReactNode> = { radio: <RadioIcon />, search: <SearchTabIcon />, mine: <PersonIcon /> };
+  const labels: Record<MainTab, string> = { radio: copy.tabRadio, table: copy.tabTable, search: copy.tabSearch, mine: copy.tabMine };
+  const icons: Record<MainTab, ReactNode> = { radio: <RadioIcon />, table: <TableTabIcon />, search: <SearchTabIcon />, mine: <PersonIcon /> };
   return (
     <nav className="tab-bar" aria-label={copy.mainTabsLabel}>
-      <div className="tab-bar-row">
+      <div className="tab-bar-row" style={{ "--tabs": TABS.length } as CSSProperties}>
         {TABS.map((item) => (
           <button
             key={item}
@@ -46,6 +46,7 @@ export function TabBar({ tab, copy, onSelect }: { tab: MainTab; copy: LibraryCop
 export function HeaderNav({ tab, copy, onSelect }: { tab: MainTab; copy: LibraryCopy; onSelect: (tab: MainTab) => void }) {
   const items: Array<[MainTab, string]> = [
     ["radio", copy.tabRadio],
+    ["table", copy.tabTable],
     ["search", copy.tabSearch],
     ["mine", copy.tabMine],
   ];
@@ -60,7 +61,7 @@ export function HeaderNav({ tab, copy, onSelect }: { tab: MainTab; copy: Library
     } else {
       setDotX(null);
     }
-  }, [tab, copy.tabRadio, copy.tabSearch, copy.tabMine]);
+  }, [tab, copy.tabRadio, copy.tabTable, copy.tabSearch, copy.tabMine]);
   return (
     <nav className="header-nav" aria-label={copy.mainTabsLabel}>
       {items.map(([item, label]) => (

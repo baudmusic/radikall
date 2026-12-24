@@ -6,6 +6,7 @@ import { keepLinkThroughUpdate } from "./linkParams";
 import "./styles.css";
 import "./discover/discover.css";
 import "./podcast/podcast.css";
+import "./timetable/timetable.css";
 
 keepLinkThroughUpdate();
 registerSW({ immediate: true });

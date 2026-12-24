@@ -20,6 +20,15 @@ export function RadioIcon() {
   );
 }
 
+/** 节目表：一行一个台，长短不一的几段。 */
+export function TableTabIcon() {
+  return (
+    <svg width="24" height="24" viewBox="0 0 24 24" {...line(1.9)} aria-hidden="true">
+      <path d="M4 6.5h7.5M15 6.500h5M4 12h3.500M11 12h9M4 17.500h9.500M17 17.500h3" />
+    </svg>
+  );
+}
+
 export function SearchTabIcon({ size = 24 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" {...line(1.8)}>

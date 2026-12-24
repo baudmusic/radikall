@@ -5414,7 +5414,7 @@ img[data-still] {
   position: absolute;
   left: 0;
   top: 43px;
-  width: calc(100% / 3);
+  width: calc(100% / var(--tabs, 3));
   height: 4px;
   pointer-events: none;
   transition: transform 320ms var(--ease-slide);

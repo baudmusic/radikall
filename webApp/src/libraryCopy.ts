@@ -15,6 +15,7 @@ export function libraryCopy(language: LanguageCode) {
     tabRadio: p(["电台", "電台", "Stations", "放送局", "방송국"]),
     /** 网页版第三步起叫「发现」：搜索框下面多了今日话题和飙升榜。原生端还只有搜索，暂时仍叫「搜索」。 */
     tabSearch: p(["发现", "發現", "Discover", "見つける", "둘러보기"]),
+    tabTable: p(["节目表", "節目表", "Timetable", "番組表", "편성표"]),
     tabMine: p(["我的", "我的", "Library", "マイ", "보관함"]),
     mainTabsLabel: p(["分区", "分區", "Sections", "セクション", "섹션"]),
     searchPlaceholder: p(["搜索节目、播客、主持人", "搜尋節目、Podcast、主持人", "Search programs, podcasts, hosts", "番組・ポッドキャスト・出演者を検索", "프로그램, 팟캐스트, 진행자 검색"]),

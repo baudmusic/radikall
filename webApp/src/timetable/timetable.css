@@ -1,0 +1,1168 @@
+/*
+ * 全部电台的节目表（canvas「Radikall 节目表」）。在 styles.css、discover.css 之后载入。
+ * 表格的尺寸（一分钟多宽、行高、左边一列）由 TimetableGrid.tsx 的 PHONE_SIZE / WIDE_SIZE 决定，这里的行高、列宽和它是同一组数。
+ */
+
+/* 这一页自己不滚，只有表格滚：整页正好占满屏幕（手机减去底部菜单）。 */
+.app-shell[data-tab="table"] {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.app-shell[data-tab="table"] .home-layer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+.app-shell.has-tabs[data-tab="table"] .home-layer {
+  height: calc(100% - 57px - env(safe-area-inset-bottom));
+}
+
+.app-shell[data-tab="table"] :is(.home-header, .status-banner) {
+  flex: none;
+}
+
+.tt-page {
+  flex: 1;
+  min-height: 0;
+}
+
+.timetable {
+  --tt-side: 64px;
+  --tt-row: 72px;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-top: env(safe-area-inset-top);
+}
+
+.timetable.wide {
+  --tt-side: 176px;
+  width: min(1800px, 100%);
+  margin: 0 auto;
+  padding-top: 0;
+}
+
+.tt-head {
+  position: relative;
+  /* 地区菜单要压在表格上面。 */
+  z-index: 6;
+  flex: none;
+  padding: 6px 16px 0;
+}
+
+.wide > .tt-head {
+  padding: 0 32px;
+}
+
+.tt-bar,
+.tt-tools {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tt-bar {
+  height: 48px;
+}
+
+.tt-tools {
+  gap: 12px;
+}
+
+.tt-gap {
+  flex: 1;
+}
+
+.tt-bar .area-picker {
+  position: static;
+}
+
+.tt-bar .area-pill {
+  height: 44px;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.tt-bar .area-menu-panel {
+  left: 0;
+  right: 0;
+  width: auto;
+  transform-origin: top center;
+}
+
+.tt-area-name {
+  flex: none;
+  margin-right: 8px;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.tt-star {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin-right: -12px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--icon);
+  transition: color 240ms var(--ease);
+}
+
+.tt-star[aria-pressed="true"] {
+  color: var(--accent);
+}
+
+.tt-back,
+.tt-only {
+  flex: none;
+  height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 17px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 240ms var(--ease),
+    border-color 240ms var(--ease);
+}
+
+.tt-back {
+  color: var(--info);
+}
+
+.tt-only[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ───── 日期 ───── */
+.tt-dates {
+  position: relative;
+  display: flex;
+  margin: 0 -16px;
+  padding: 0 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tt-dates::-webkit-scrollbar {
+  display: none;
+}
+
+.wide .tt-dates {
+  min-width: 0;
+  margin: 0 0 0 -14px;
+  padding: 0;
+}
+
+.tt-dates button {
+  flex: none;
+  width: 46px;
+  height: 50px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  text-align: center;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.wide .tt-dates button {
+  width: 52px;
+}
+
+.tt-dates span {
+  display: block;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.tt-dates strong {
+  display: block;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 26px;
+}
+
+.tt-dates [aria-selected="true"] {
+  color: var(--ink);
+}
+
+.tt-dates [aria-selected="true"] strong {
+  font-weight: 700;
+}
+
+/* 手机横过来很矮：地区、日期、星星挤成一行，多露一行电台。 */
+@media (max-height: 480px) {
+  .timetable:not(.wide) .tt-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: 8px;
+    padding-top: 0;
+  }
+
+  .timetable:not(.wide) .tt-bar {
+    display: contents;
+  }
+
+  .timetable:not(.wide) .tt-bar .tt-gap {
+    display: none;
+  }
+
+  .timetable:not(.wide) .tt-dates {
+    order: 1;
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .timetable:not(.wide) :is(.tt-back, .tt-star) {
+    order: 2;
+  }
+
+  .timetable:not(.wide) .tt-day {
+    order: 3;
+    flex: 0 0 100%;
+    margin-top: -8px;
+  }
+}
+
+/* ───── 一整天的那根线：和小节标题下面那根是同一种，红的一小段是现在看到的范围 ───── */
+.tt-day {
+  position: relative;
+  height: 40px;
+  padding-top: 21px;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tt-day:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 2px;
+}
+
+.tt-day[data-hold] {
+  cursor: grabbing;
+}
+
+.tt-day::before {
+  transform-origin: left;
+  animation: tt-draw 560ms var(--ease) backwards;
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 17px;
+  height: 1px;
+  background: var(--ink);
+}
+
+.tt-day-tick {
+  position: absolute;
+  left: 0;
+  top: 16px;
+  width: 28px;
+  height: 3px;
+  background: var(--accent);
+  transform-origin: center;
+  transition: height 240ms var(--ease), margin-top 240ms var(--ease);
+}
+
+.tt-day[data-hold] .tt-day-tick {
+  height: 5px;
+  margin-top: -1px;
+}
+
+.tt-day-now {
+  position: absolute;
+  top: 14px;
+  width: 2px;
+  height: 7px;
+  margin-left: -1px;
+  background: var(--info);
+}
+
+.tt-day-mark {
+  position: absolute;
+  top: 9px;
+  width: 5px;
+  height: 5px;
+  margin-left: -2px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+/* ───── 表格 ───── */
+.tt-main {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.wide > .tt-main {
+  padding: 0 32px;
+}
+
+.tt-scroll {
+  position: relative;
+  z-index: 0;
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-left: var(--tt-side);
+  scrollbar-width: none;
+  isolation: isolate;
+}
+
+.tt-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.wide .tt-scroll {
+  cursor: grab;
+}
+
+.tt-scroll[data-drag] {
+  cursor: grabbing;
+  user-select: none;
+}
+
+/* 松手后停在半点上，左边不会露出半个字。拖那根线、用鼠标拖的时候不吸附。 */
+@media (hover: none) {
+  .tt-scroll {
+    scroll-snap-type: x proximity;
+  }
+
+  .tt-line {
+    scroll-snap-align: start;
+  }
+
+  .timetable[data-hold] .tt-scroll {
+    scroll-snap-type: none;
+  }
+}
+
+.tt-sheet {
+  position: relative;
+  padding-bottom: 96px;
+}
+
+.wide .tt-sheet {
+  padding-bottom: 116px;
+}
+
+.tt-ruler {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  height: 26px;
+  background: var(--page);
+  box-shadow: 0 1px 0 var(--line);
+}
+
+.tt-corner {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  display: block;
+  width: var(--tt-side);
+  height: 26px;
+  background: var(--page);
+}
+
+.tt-hour {
+  position: absolute;
+  top: 0;
+  padding-left: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 26px;
+}
+
+.tt-now-pill {
+  position: absolute;
+  top: 3px;
+  z-index: 1;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 10px;
+  background: var(--stage);
+  color: var(--on-stage);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  transform: translateX(-50%);
+}
+
+.tt-line {
+  position: absolute;
+  top: 26px;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+
+.tt-line.half {
+  background: none;
+}
+
+.tt-now {
+  position: absolute;
+  top: 26px;
+  bottom: 0;
+  width: 1.5px;
+  background: var(--info);
+  opacity: 0.6;
+  transform-origin: top;
+}
+
+.tt-row {
+  position: relative;
+  height: var(--tt-row);
+}
+
+.tt-station {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: var(--tt-side);
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: var(--page);
+  box-shadow: 1px 0 0 var(--line);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.wide .tt-station {
+  justify-content: flex-start;
+}
+
+.tt-logo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 54px;
+  height: 32px;
+}
+
+:root[data-theme="dark"] .tt-logo {
+  border-radius: 6px;
+  background: var(--plate);
+}
+
+.tt-station-name {
+  display: none;
+  min-width: 0;
+}
+
+.wide .tt-station-name {
+  display: block;
+}
+
+/* 一档节目。平时不是粘住的：只有左边快要露不全的几档（data-pin）才让字停在左边。 */
+.tt-cell {
+  position: absolute;
+  top: 0;
+  z-index: 1;
+  display: block;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  overflow: clip;
+  cursor: pointer;
+}
+
+.tt-in {
+  display: block;
+  width: fit-content;
+  max-width: min(100%, var(--see, 9999px), var(--tt-view, 9999px));
+  height: var(--tt-row);
+  padding: 10px 8px 0 6px;
+}
+
+.tt-cell[data-pin] .tt-in {
+  position: sticky;
+  left: var(--tt-side);
+}
+
+.tt-cell[data-gone] .tt-in {
+  visibility: hidden;
+}
+
+.tt-meta {
+  display: block;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 11px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tt-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+  /* 最后一行不要只剩一个字。 */
+  text-wrap: pretty;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.tt-cell[data-text="title"] .tt-in {
+  padding-right: 2px;
+}
+
+.tt-cell[data-text="title"] .tt-title {
+  font-size: 12px;
+  line-height: 17px;
+  -webkit-line-clamp: 3;
+}
+
+.tt-bell {
+  display: inline-block;
+  margin-right: 3px;
+  color: var(--accent);
+  vertical-align: -2px;
+}
+
+/* 下面的线：细线是整档，粗的是已经播了的（能回听的整根是红的）。 */
+.tt-staff {
+  transform-origin: left;
+  position: absolute;
+  left: 0;
+  right: 3px;
+  bottom: 0;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 1px;
+  box-shadow: inset 0 -1px 0 var(--line-strong);
+}
+
+.tt-staff i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.tt-cell.replayable .tt-staff {
+  height: 2px;
+}
+
+.tt-cell.on-air .tt-title {
+  font-weight: 700;
+}
+
+.tt-cell.on-air .tt-staff i {
+  background: var(--info);
+}
+
+.tt-cell.not-replayable .tt-title,
+.tt-cell.off .tt-title {
+  color: var(--ink-2);
+}
+
+.tt-cell.not-replayable .tt-staff {
+  border-bottom: 1px dashed var(--line-hover);
+  box-shadow: none;
+}
+
+.tt-cell.off {
+  cursor: default;
+}
+
+.tt-cell.off .tt-title {
+  font-weight: 400;
+}
+
+/*
+ * 正在听的那一档：整张表里只有它是实心的。颜色从底下那根线往上涨满，停下来再落回线里，字的颜色跟着变。
+ * 长节目只填节目名这一块，后面用同色的线接着，不拉成一整条色带。每一档都备着这块颜色（平时收在线里），来去才都有过渡。
+ */
+.tt-cell {
+  --tone: var(--stage);
+}
+
+.tt-cell[data-tone="replay"] {
+  --tone: var(--replay);
+}
+
+.tt-in::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  top: 0;
+  bottom: 3px;
+  left: 0;
+  width: min(calc(var(--w) - 3px), var(--see, 9999px), max(100%, 260px));
+  background: var(--tone);
+  clip-path: inset(100% 0 0 0 round 8px 8px 0 0);
+  transition: clip-path 580ms var(--ease-slide);
+}
+
+.tt-cell.playing .tt-in::before {
+  clip-path: inset(0 0 0 0 round 8px 8px 0 0);
+}
+
+.tt-cell[data-text="none"] {
+  transition: background-color 320ms var(--ease);
+}
+
+.tt-cell.playing[data-text="none"] {
+  background: var(--tone);
+}
+
+.tt-meta,
+.tt-title,
+.tt-bell {
+  transition:
+    color 420ms var(--ease),
+    opacity 420ms var(--ease);
+}
+
+.tt-cell.playing {
+  color: var(--on-stage);
+}
+
+.tt-cell.playing :is(.tt-meta, .tt-title, .tt-bell) {
+  color: inherit;
+}
+
+.tt-cell.playing .tt-meta {
+  opacity: 0.84;
+}
+
+.tt-staff {
+  transition:
+    height 320ms var(--ease),
+    background-color 320ms var(--ease);
+}
+
+.tt-staff i {
+  transition:
+    width 480ms var(--ease-slide),
+    background-color 320ms var(--ease);
+}
+
+.tt-cell.playing .tt-staff {
+  height: 3px;
+  background: color-mix(in srgb, var(--tone) 34%, transparent);
+  box-shadow: none;
+}
+
+.tt-cell.playing .tt-staff i {
+  background: var(--tone);
+}
+
+/* 选中框：淡入淡出，同时从外面收拢一点。 */
+.tt-cell::after {
+  content: "";
+  position: absolute;
+  inset: 2px 3px 0 0;
+  border: 1.5px solid var(--info);
+  border-radius: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(1.02, 1.06);
+  transition:
+    opacity 200ms var(--ease),
+    transform 320ms var(--ease);
+}
+
+.tt-cell.selected::after {
+  opacity: 1;
+  transform: none;
+}
+
+/* 按下去轻轻一缩，松手弹回来。 */
+.tt-logo,
+.tt-in {
+  transition: transform 480ms var(--spring-press);
+}
+
+.tt-in {
+  transform-origin: 0 50%;
+}
+
+.tt-station[data-pressed] .tt-logo {
+  transform: scale(0.86);
+  transition: transform 100ms var(--ease);
+}
+
+.tt-cell[data-pressed] .tt-in {
+  transform: scale(0.965);
+  transition: transform 100ms var(--ease);
+}
+
+.tt-cell:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: -2px;
+}
+
+.tt-picture {
+  display: block;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity 320ms var(--ease);
+  animation: img-fallback-show 0s 6s forwards;
+}
+
+.tt-picture[data-loaded] {
+  opacity: 1;
+}
+
+.tt-cell[data-picture]:not([data-slim]) .tt-in {
+  padding-left: 88px;
+}
+
+.tt-in .tt-picture {
+  position: absolute;
+  left: 6px;
+  top: 14px;
+  width: 74px;
+  height: 42px;
+  border-radius: 6px;
+}
+
+.tt-cell[data-slim] .tt-picture {
+  display: none;
+}
+
+.tt-in {
+  position: relative;
+  z-index: 0;
+}
+
+/* 数据还没到的那几行：只有一根细线轻轻明暗，到了以后线从左往右画出来。 */
+.tt-wait {
+  position: absolute;
+  left: var(--tt-side);
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--line-strong);
+  animation: tt-wait 900ms ease-in-out infinite alternate;
+}
+
+@keyframes tt-draw {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.tt-bar,
+.tt-tools,
+.tt-dates {
+  animation: tt-rise 360ms var(--ease) backwards;
+}
+
+.timetable:not(.wide) .tt-dates {
+  animation-delay: 40ms;
+}
+
+@keyframes tt-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes tt-wait {
+  from {
+    opacity: 0.4;
+  }
+}
+
+.tt-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 72px 32px;
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 22px;
+  text-align: center;
+}
+
+.tt-empty p {
+  margin: 0;
+}
+
+/* ───── 点开的那一档 ───── */
+.tt-card {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(68px + env(safe-area-inset-bottom));
+  z-index: 21;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 14px 14px 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: var(--page);
+  box-shadow: var(--shadow-float);
+  color: var(--ink);
+  animation: tt-card-in 440ms var(--spring-up) both;
+}
+
+/* 收起：落下去，比出来快。 */
+.tt-card.closing {
+  pointer-events: none;
+  animation: tt-card-out 240ms var(--ease-slide) forwards;
+}
+
+@keyframes tt-card-out {
+  to {
+    opacity: 0;
+    transform: translateY(72px);
+  }
+}
+
+@keyframes tt-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(56px);
+  }
+}
+
+/* 卡片开着时播放条让到下面去。 */
+.app-shell.has-tabs .player-dock {
+  transition:
+    transform 360ms var(--ease-slide),
+    opacity 240ms var(--ease);
+}
+
+.app-shell.has-tabs[data-picked] .player-dock {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(84px);
+}
+
+.app-shell.has-tabs[data-picked] .player-dock * {
+  pointer-events: none;
+}
+
+.app-shell.has-tabs[data-picked] .undo-toast {
+  bottom: calc(346px + env(safe-area-inset-bottom));
+}
+
+.tt-close {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+}
+
+.tt-card-top {
+  display: flex;
+  gap: 12px;
+  padding-right: 28px;
+}
+
+.tt-art {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 128px;
+  height: 80px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--plate);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.tt-art .tt-picture {
+  width: 100%;
+  height: 100%;
+}
+
+.tt-card-when {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.tt-card-when strong {
+  margin: 1px 0;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+}
+
+.tt-card-title {
+  display: -webkit-box;
+  margin: 10px 0 0;
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 23px;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.tt-card-performer {
+  margin: 2px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 19px;
+}
+
+.tt-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 14px;
+}
+
+.tt-main-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin-right: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tt-round {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 46px;
+  height: 46px;
+  border-radius: 23px;
+  background: var(--stage);
+  color: var(--on-stage);
+}
+
+.tt-main-action.replay .tt-round {
+  background: var(--replay);
+  color: var(--on-replay);
+}
+
+.tt-main-action.bell .tt-round {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-hover);
+  color: var(--ink);
+  transition: color 240ms var(--ease), box-shadow 240ms var(--ease);
+}
+
+.tt-main-action.bell[aria-pressed="true"] .tt-round {
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  color: var(--accent);
+}
+
+.tt-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: none;
+  height: 36px;
+  padding: 0 13px;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    color 240ms var(--ease),
+    border-color 240ms var(--ease);
+}
+
+.tt-pill.replay {
+  border-color: var(--replay);
+}
+
+.tt-near {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.tt-near button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 46px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.tt-near button:last-child {
+  justify-content: flex-end;
+}
+
+.tt-near button:disabled {
+  visibility: hidden;
+}
+
+.tt-near svg {
+  flex: none;
+}
+
+.tt-pane.closing {
+  pointer-events: none;
+  animation: tt-pane-out 200ms var(--ease) forwards;
+}
+
+@keyframes tt-pane-out {
+  to {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+
+/* 桌面右边一栏：简介长的自己滚，按钮一直在底下。 */
+.tt-pane {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-self: flex-start;
+  width: 320px;
+  max-height: calc(100% - 116px);
+  margin: 10px 0 0 20px;
+  padding: 14px 16px 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 18px;
+}
+
+.tt-pane-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.tt-pane .tt-actions,
+.tt-pane .tt-near {
+  flex: none;
+}
+
+@media (hover: hover) {
+  .tt-star:hover,
+  .tt-back:hover,
+  .tt-only:hover,
+  .tt-pill:hover,
+  .tt-near button:hover,
+  .tt-close:hover,
+  .tt-dates button:hover {
+    color: var(--accent);
+  }
+
+  .tt-back:hover,
+  .tt-only:hover,
+  .tt-pill:hover {
+    border-color: var(--accent);
+  }
+
+  .tt-cell:not(.playing, .off):hover .tt-title {
+    color: var(--accent);
+  }
+
+  .tt-main-action .tt-round {
+    transition: transform 320ms var(--ease);
+  }
+
+  .tt-main-action:hover .tt-round {
+    transform: scale(1.06);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tt-in,
+  .tt-logo,
+  .tt-in::before,
+  .tt-cell::after,
+  .tt-staff,
+  .tt-staff i {
+    transition-duration: 0ms;
+  }
+
+  .tt-card,
+  .tt-wait,
+  .tt-bar,
+  .tt-tools,
+  .tt-dates,
+  .tt-day::before {
+    animation: none;
+  }
+
+  .app-shell.has-tabs .player-dock {
+    transition-duration: 0ms;
+  }
+}

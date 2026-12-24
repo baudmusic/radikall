@@ -70,6 +70,8 @@ import { hitToProgram, ProgramSearchField, SearchView, type SearchActions } from
 import { usePopular, useProgramSearch, type SearchFilter } from "./search/useProgramSearch";
 import type { PopularProgram, SearchHit } from "./search/understand";
 import { HeaderNav, TabBar, type MainTab } from "./sections/MainTabs";
+import type { DayProgram } from "./radiko/areaDay";
+import { Timetable } from "./timetable/Timetable";
 import { MineView, type MineActions } from "./sections/MineView";
 import { ReminderSheet, type ReminderDraft } from "./sections/ReminderSheet";
 import { ProgramHome, type ProgramHomeActions } from "./program/ProgramHome";
@@ -301,6 +303,9 @@ export default function App() {
   const [selectedAreaId, setSelectedAreaId] = useState("JP13");
   // 第五轮：分区（电台 / 搜索 / 我的）、节目搜索、开播提醒（canvas「第五轮」）。
   const [tab, setTab] = useState<MainTab>("radio");
+  /** 节目表里点开的那一档，和「只看收藏的电台」。 */
+  const [pickedProgram, setPickedProgram] = useState<DayProgram | null>(null);
+  const [tableFavorites, setTableFavorites] = useState(false);
   const [programQuery, setProgramQuery] = useState("");
   const [searchFilter, setSearchFilter] = useState<SearchFilter>("all");
   const [reminderDraft, setReminderDraft] = useState<ReminderDraft | null>(null);
@@ -1706,6 +1711,7 @@ export default function App() {
     setTab("radio");
     window.scrollTo({ top: 0 });
   });
+  useBackLayer(tab === "table" && pickedProgram != null, () => setPickedProgram(null));
   useBackLayer(minePage != null, () => {
     setMinePage(null);
     setMineEditing(false);
@@ -1745,12 +1751,14 @@ export default function App() {
       return;
     }
     if (next === tab) {
+      setPickedProgram(null);
       window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
     dismissKeyboard();
     openQuietly();
     setTab(next);
+    setPickedProgram(null);
     setMineEditing(false);
     setMinePage(null);
     setDiscoverPage(null);
@@ -1854,6 +1862,23 @@ export default function App() {
     chainFailuresRef.current = 0;
     playChainAt({ topic, dayKey, items, index, part: 0 }, index, openPage);
   }
+
+  // ───── 全部电台的节目表（canvas「Radikall 节目表」） ─────
+  /** 表里总要有一个具体的地区：浏览的是「全国」时，用播放认证的那个。 */
+  const tableAreaId = selectedAreaId !== ALL_AREAS_ID ? selectedAreaId : playback.resolvedAreaId !== ALL_AREAS_ID && playback.resolvedAreaId !== "" ? playback.resolvedAreaId : "JP13";
+  const tableStations = useMemo(
+    () => withEvents((stationCatalog?.sections(tableAreaId, "") ?? []).flatMap((section) => section.stations), (station) => eventIds.split("|").includes(station.id)),
+    [eventIds, stationCatalog, tableAreaId],
+  );
+  const tableAreaIds = useMemo(() => [tableAreaId], [tableAreaId]);
+  const favoriteTableStations = useMemo(() => favoriteStationList.filter((station) => !station.liveOnly), [favoriteStationList]);
+  const favoriteTableAreaIds = useMemo(
+    () => (stationCatalog == null ? [] : stationCatalog.coveringAreas([...favoriteTableStations], [tableAreaId])),
+    [favoriteTableStations, stationCatalog, tableAreaId],
+  );
+  const laterOf = (program: DayProgram): LaterItem => ({
+    stationId: program.stationId, title: program.title, performer: program.performer ?? "", imageUrl: program.imageUrl, startAt: program.startAt, endAt: program.endAt, part: null,
+  });
 
   const openTopic = (topic: Topic, dayKey: string, areaId: string, inside = false) => {
     dismissKeyboard();
@@ -2823,6 +2848,8 @@ export default function App() {
     <div
       ref={appShellRef}
       className={`app-shell ${settings?.drivingModeEnabled ? "driving" : ""} ${wideLayout ? "" : "has-tabs"}`}
+      data-tab={tab}
+      data-picked={tab === "table" && pickedProgram != null ? "" : undefined}
       data-sheet={sheetState}
       data-detail={wideLayout && detailOpen ? "open" : undefined}
     >
@@ -3003,6 +3030,63 @@ export default function App() {
         ))}
       </main>
       </div>
+      ) : tab === "table" ? (
+        <div key="table" className="tab-view tt-page">
+          {bootstrap == null ? null : (
+            <Timetable
+              key={wideLayout ? "wide" : "phone"}
+              language={language}
+              wide={wideLayout}
+              now={clockNow.getTime()}
+              areaPicker={(
+                <AreaPicker
+                  bootstrap={bootstrap}
+                  currentLabel={areaLabel(bootstrap, tableAreaId, language)}
+                  language={language}
+                  value={tableAreaId}
+                  onSelect={(areaId) => {
+                    setPickedProgram(null);
+                    changeArea(areaId);
+                  }}
+                />
+              )}
+              areaName={selectedAreaId === ALL_AREAS_ID ? areaLabel(bootstrap, tableAreaId, language) : null}
+              stations={tableStations}
+              areaIds={tableAreaIds}
+              favorites={favoriteTableStations}
+              favoriteAreaIds={favoriteTableAreaIds}
+              onlyFavorites={tableFavorites}
+              onOnlyFavorites={setTableFavorites}
+              playing={podcast != null || playback.currentStation == null || !(playback.isPlaying || playback.isLoading) ? null : {
+                stationId: playback.currentStation.id,
+                startAt: playback.replay?.program.startAt ?? null,
+                progress: playback.replay == null ? 0 : barProgress ?? 0,
+              }}
+              reminders={libraryState.reminders}
+              picked={pickedProgram}
+              onPick={setPickedProgram}
+              onStation={(station) => {
+                setPickedProgram(null);
+                playStationNow(station);
+              }}
+              actions={{
+                onLive: (station) => {
+                  if (!wideLayout) setPickedProgram(null);
+                  if (playback.currentStation?.id === station.id && playback.replay == null && playback.isPlaying) showNowPlaying();
+                  else playStationNow(station);
+                },
+                onReplay: (program) => {
+                  if (!wideLayout) setPickedProgram(null);
+                  replayProgram(program, undefined, false);
+                },
+                onLater: (program) => toggleLater(laterOf(program)),
+                isLater: (program) => laterKeys.has(laterKey(laterOf(program))),
+                onRemind: (program) => openReminder({ ...program, performer: program.performer ?? "" }),
+                onDetail: (program) => openProgramDetail({ ...program, performer: program.performer ?? "" }),
+              }}
+            />
+          )}
+        </div>
       ) : tab === "search" && discoverPage != null && !wideLayout ? (
         <div key={`search-${discoverPage}`} className="tab-view section-stage"><DiscoverFull {...discoverProps} page={discoverPage} /></div>
       ) : tab === "search" ? (
