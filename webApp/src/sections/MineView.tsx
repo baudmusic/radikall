@@ -2,12 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, RefObject } from "react";
 import { broadcastDayKey, broadcastDayKeyAt, parseTokyoCompactTimestamp, tokyoCompactTimestamp } from "../broadcastDay";
 import {
-  favoriteKey, historyKey, laterKey, laterQueue, isHalfHeard, nextStart, personKey, reminderId, songKey,
-  type FavoriteProgram, type HeardAt, type HistoryEntry, type LaterItem, type LibraryState, type Reminder, type SavedPerson, type SavedSong,
+  favoriteKey, historyKey, isHalfHeard, nextStart, personKey, reminderId, songKey,
+  type FavoriteProgram, type HeardAt, type HistoryEntry, type LibraryState, type Reminder, type SavedPerson, type SavedSong,
 } from "../library";
 import type { LibraryCopy } from "../libraryCopy";
 import { monthDay, weekdayOf } from "../nowPlaying/time";
-import { LaterRow } from "../later/LaterList";
+import { entryKey, laterEntries, type LaterEntry } from "../podcast/later";
+import { halfHeard, usePodcastMemory } from "../podcast/memory";
+import { HeardRow, LaterEntryRow, PodcastUpdates, SavedPodcasts, type PodcastMineActions } from "../podcast/Mine";
 import { SongArt } from "../nowPlaying/RecentSongStrip";
 import { Face } from "../people/Face";
 import { useNextShow } from "../people/useNextShow";
@@ -24,6 +26,8 @@ import { useLongPress } from "./StationMenu";
 
 export interface MineActions {
   onResume: (entry: HistoryEntry) => void;
+  /** 编辑时点 ✕：从「继续收听」里拿掉。 */
+  onRemoveHistory: (entry: HistoryEntry) => void;
   onPlayStation: (station: StationSummary) => void;
   /** 收藏的节目旁的铃铛：打开开播提醒卡片（默认每周）。 */
   onBell: (program: FavoriteProgram) => void;
@@ -37,9 +41,9 @@ export interface MineActions {
   /** 长按 / 右键电台格子（withArt：按住的是带节目图的那种格子）。 */
   onStationMenu: (station: StationSummary, element: HTMLElement, withArt: boolean) => void;
   onToggleEdit: () => void;
-  onPlayLater: (item: LaterItem) => void;
-  onOpenLater: (item: LaterItem) => void;
-  onRemoveLater: (item: LaterItem) => void;
+  onPlayLater: (entry: LaterEntry) => void;
+  onOpenLater: (entry: LaterEntry) => void;
+  onRemoveLater: (entry: LaterEntry) => void;
   onAutoNext: (on: boolean) => void;
   onOpenSong: (song: SavedSong) => void;
   onPlayHeard: (heard: HeardAt) => void;
@@ -49,15 +53,20 @@ export interface MineActions {
   onRemovePerson: (person: SavedPerson) => void;
   /** 「全部 n ›」：打开整张列表。 */
   onOpenList: (list: "songs" | "later") => void;
+  podcasts: PodcastMineActions;
 }
 
 /** 「我的」里各节先露这么多，其余的点「全部」。 */
 const LATER_ROWS = { narrow: 3, wide: 5 };
 const SONG_TILES = { narrow: 6, wide: 8 };
+const RESUME_ROWS = { narrow: 4, wide: 8 };
+const UPDATE_ROWS = { narrow: 3, wide: 4 };
+const PODCAST_TILES = { narrow: 4, wide: 8 };
 
 /**
- * 「我的」（canvas「⑤ 合在一起的「我的」」）：先是马上能听的（继续收听、稍后听），再是歌和人，然后是电台、节目、提醒、最近听过的台。
- * 歌、人没有内容时不出现；稍后听一直在，空着时写怎么加。桌面三栏。
+ * 「我的」（canvas「⑤ 合在一起的「我的」」）：先是马上能听的（继续收听、播客更新、稍后听），再是收藏的播客、歌和人，然后是电台、节目、提醒、最近听过的台。
+ * 播客不单分一个区：没听完的、稍后听都和广播排在一起，靠图的形状分（方的是播客）。
+ * 歌、人、播客没有内容时不出现；稍后听一直在，空着时写怎么加。桌面三栏。
  * 继续收听只有回听：从停下的地方接着听；直播点了是「现在」的节目，不是记录里那一档，所以分开放在「最近听过的台」。
  */
 export function MineView({
@@ -105,26 +114,27 @@ export function MineView({
       <ChevronRightIcon size={14} />
     </button>
   );
-  const queue = laterQueue(library, now);
+  const podcasts = usePodcastMemory();
+  const queue = laterEntries(library, podcasts, now);
   const later = (
     <section className="mine-section">
       <SectionHead title={scopy.laterTitle}>{queue.length > 0 ? all(queue.length, "later") : null}</SectionHead>
       <RemovableList
         items={queue.slice(0, wide ? LATER_ROWS.wide : LATER_ROWS.narrow)}
-        idOf={laterKey}
+        idOf={entryKey}
         empty={<EmptyHint icons={[<LaterIcon key="l" on={false} size={17} />]} text={scopy.noLaterYet} appear />}
         onRemove={actions.onRemoveLater}
-        render={(item, leave) => (
-          <LaterRow
+        render={(entry, leave) => (
+          <LaterEntryRow
             language={language}
             copy={scopy}
             lcopy={copy}
-            item={item}
-            stationName={stationName(item.stationId)}
+            entry={entry}
+            stationName={stationName}
             now={now}
             editing={editing}
-            onPlay={() => actions.onPlayLater(item)}
-            onOpen={() => actions.onOpenLater(item)}
+            onPlay={() => actions.onPlayLater(entry)}
+            onOpen={() => actions.onOpenLater(entry)}
             onRemove={leave}
           />
         )}
@@ -179,13 +189,21 @@ export function MineView({
       </div>
     </section>
   );
+  // 没听完的回听和播客排在一起，刚听过的在前。
+  const resumable = [
+    ...replays.map((entry) => ({
+      at: entry.listenedAtMillis,
+      row: <HistoryRow key={historyKey(entry)} language={language} copy={copy} entry={entry} station={stationsById.get(entry.stationId) ?? null} editing={editing} onResume={() => actions.onResume(entry)} onRemove={() => actions.onRemoveHistory(entry)} />,
+    })),
+    ...halfHeard(podcasts, now).map((item) => ({ at: item.heardAt, row: <HeardRow key={item.id} language={language} item={item} editing={editing} actions={actions.podcasts} /> })),
+  ].sort((a, b) => b.at - a.at);
+  const updates = <PodcastUpdates language={language} now={now} limit={wide ? UPDATE_ROWS.wide : UPDATE_ROWS.narrow} editing={editing} actions={actions.podcasts} />;
+  const savedPodcasts = <SavedPodcasts language={language} limit={wide ? PODCAST_TILES.wide : PODCAST_TILES.narrow} editing={editing} actions={actions.podcasts} />;
   const history = (
     <section className="mine-section">
       <SectionHead title={copy.continueListening} />
-      {replays.length === 0 ? <EmptyHint icons={[<ClockIcon key="c" size={17} />]} text={copy.continueListeningEmpty} /> : null}
-      {replays.slice(0, wide ? 8 : 4).map((entry) => (
-        <HistoryRow key={historyKey(entry)} language={language} copy={copy} entry={entry} station={stationsById.get(entry.stationId) ?? null} onResume={() => actions.onResume(entry)} />
-      ))}
+      {resumable.length === 0 ? <EmptyHint icons={[<ClockIcon key="c" size={17} />]} text={copy.continueListeningEmpty} /> : null}
+      {resumable.slice(0, wide ? RESUME_ROWS.wide : RESUME_ROWS.narrow).map(({ row }) => row)}
     </section>
   );
   const recent = liveStations.length === 0 ? null : (
@@ -274,19 +292,23 @@ export function MineView({
     </section>
   );
 
+  // 播客、歌、人都没有时，中间一栏放电台。
+  const middleEmpty = songs == null && people == null && podcasts.saved.length === 0;
   return wide ? (
     <div className="mine-view wide">
       <div className="mine-col">
         {history}
+        {updates}
         {later}
       </div>
       <div className="mine-col">
+        {savedPodcasts}
         {songs}
         {people}
-        {songs == null && people == null ? stations : null}
+        {middleEmpty ? stations : null}
       </div>
       <div className="mine-col">
-        {songs == null && people == null ? null : stations}
+        {middleEmpty ? null : stations}
         {programs}
         {reminders}
         {recent}
@@ -295,7 +317,9 @@ export function MineView({
   ) : (
     <div className="mine-view">
       {history}
+      {updates}
       {later}
+      {savedPodcasts}
       {songs}
       {people}
       {stations}
@@ -336,13 +360,17 @@ function HistoryRow({
   copy,
   entry,
   station,
+  editing,
   onResume,
+  onRemove,
 }: {
   language: LanguageCode;
   copy: LibraryCopy;
   entry: HistoryEntry;
   station: StationSummary | null;
+  editing: boolean;
   onResume: () => void;
+  onRemove: () => void;
 }) {
   const start = entry.programStartAt ? parseTokyoCompactTimestamp(entry.programStartAt) : null;
   const end = entry.programEndAt ? parseTokyoCompactTimestamp(entry.programEndAt) : null;
@@ -356,7 +384,7 @@ function HistoryRow({
     : copy.listenedFor(Math.max(1, Math.round(entry.listenedMillis / 60_000)));
   return (
     <div className="history-row appear">
-      <button type="button" className="history-main" onClick={onResume}>
+      <button type="button" className="history-main" disabled={editing} onClick={onResume}>
         <span className="history-art">
           {entry.imageUrl ? (
             <img src={entry.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
@@ -376,9 +404,15 @@ function HistoryRow({
           ) : null}
         </span>
       </button>
-      <RoundButton label={copy.playAction} onClick={onResume}>
-        <SmallPlayIcon />
-      </RoundButton>
+      {editing ? (
+        <RoundButton className="quiet" label={`${copy.removeAction} ${entry.title}`} onClick={onRemove}>
+          <XIcon size={13} />
+        </RoundButton>
+      ) : (
+        <RoundButton label={copy.playAction} onClick={onResume}>
+          <SmallPlayIcon />
+        </RoundButton>
+      )}
     </div>
   );
 }

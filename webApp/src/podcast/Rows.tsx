@@ -12,6 +12,7 @@ import type { LanguageCode } from "../types";
 import { peekEpisodeParts, type Channel, type Episode } from "./api";
 import { podcastCopy } from "./copy";
 import { channelFacts, elapsed, episodeName, relativeDay, wholeMinutes } from "./format";
+import { LaterToggle, useChannelMenu, useEpisodeMenu } from "./menus";
 import { Cover } from "./Parts";
 import { podcastPlayer, usePodcast } from "./player";
 
@@ -36,14 +37,13 @@ export function EpisodePlay({ language, episode, name, onPlay }: { language: Lan
   );
 }
 
-function ChannelPlay({ language, channel, onPlayLatest }: { language: LanguageCode; channel: Channel; onPlayLatest: PodcastActions["onPlayLatest"] }) {
-  const copy = podcastCopy(language);
+/** 点了要先问一次才能放的：等的时候按钮上转一圈。 */
+export function AskingPlay({ current, label, pauseLabel, ask }: { /** 正在放（或者停着）的就是它。 */ current: boolean; label: string; pauseLabel: string; ask: () => Promise<void> }) {
   const [asking, setAsking] = useState(false);
-  const current = usePodcast((playback) => playback.episode?.channelId === channel.id);
   const busy = usePodcast((playback) => playback.playing || playback.loading) && current;
   return (
     <RoundButton
-      label={busy ? copy.pause : copy.playLatest(channel.title)}
+      label={busy ? pauseLabel : label}
       onClick={() => {
         if (current) {
           podcastPlayer.toggle();
@@ -52,7 +52,7 @@ function ChannelPlay({ language, channel, onPlayLatest }: { language: LanguageCo
         if (asking) return;
         podcastPlayer.prime();
         setAsking(true);
-        void onPlayLatest(channel).finally(() => setAsking(false));
+        void ask().finally(() => setAsking(false));
       }}
     >
       {asking ? <span className="pod-asking" aria-hidden="true" /> : busy ? <PauseIcon size={16} /> : <SmallPlayIcon />}
@@ -72,8 +72,10 @@ export function ChannelRow({ language, channel, rank = null, index, now, selecte
   actions: PodcastActions;
 }) {
   const copy = podcastCopy(language);
+  const current = usePodcast((playback) => playback.episode?.channelId === channel.id);
+  const press = useChannelMenu(language, channel);
   return (
-    <li className={`chart-row stagger ${selected ? "selected" : ""}`.trim()} style={{ "--i": Math.min(index, 8) } as CSSProperties}>
+    <li className={`chart-row stagger ${selected ? "selected" : ""}`.trim()} style={{ "--i": Math.min(index, 8) } as CSSProperties} {...press}>
       <div className={`chart-line pod-chart ${rank == null ? "plain" : ""}`.trim()}>
         {rank != null ? <Rank rank={rank} /> : null}
         <button type="button" className="chart-open pod-chart-open" data-press="row" aria-current={selected || undefined} onClick={() => actions.onOpenChannel(channel)}>
@@ -86,7 +88,7 @@ export function ChannelRow({ language, channel, rank = null, index, now, selecte
             </span>
           </span>
         </button>
-        <ChannelPlay language={language} channel={channel} onPlayLatest={actions.onPlayLatest} />
+        <AskingPlay current={current} label={copy.playLatest(channel.title)} pauseLabel={copy.pause} ask={() => actions.onPlayLatest(channel)} />
       </div>
     </li>
   );
@@ -113,8 +115,9 @@ export function EpisodeResultRow({ language, translate, episode, rank = null, in
   const name = episodeName(copy, language, episode, translate, false, "discover");
   const parts = (peekEpisodeParts(episode.id) ?? []).slice(0, 3);
   useWantTexts(translate, auto && open, "part", episode.channelTitle, parts.filter(needsTranslation).map(chapterSource));
+  const press = useEpisodeMenu(language, episode, name.text, true);
   return (
-    <li className="chart-row stagger" style={{ "--i": Math.min(index, 8) } as CSSProperties}>
+    <li className="chart-row stagger" style={{ "--i": Math.min(index, 8) } as CSSProperties} {...press}>
       <div className={`chart-line pod-chart ${rank == null ? "plain" : ""}`.trim()}>
         {rank != null ? <Rank rank={rank} /> : null}
         <button type="button" className="chart-open pod-chart-open" data-press="row" aria-expanded={onToggle == null ? undefined : open} onClick={() => (onToggle ?? onPlay)()}>
@@ -140,6 +143,7 @@ export function EpisodeResultRow({ language, translate, episode, rank = null, in
               </PartButton>
             );
           })}
+          <LaterToggle language={language} episode={episode} />
         </div>
       </Reveal>
     </li>

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import type { LaterItem } from "../library";
 import type { LibraryCopy } from "../libraryCopy";
 import type { SavedCopy } from "../savedCopy";
 import { SectionHead } from "../sections/MainTabs";
 import { SmallPlayIcon } from "../sections/icons";
 import type { LanguageCode } from "../types";
-import { LaterRow } from "./LaterList";
+import type { LaterEntry } from "../podcast/later";
+import { LaterEntryRow } from "../podcast/Mine";
 
 const COUNTDOWN_MS = 8_000;
 
@@ -17,7 +17,7 @@ export function UpNext({
   language,
   copy,
   lcopy,
-  item,
+  entry,
   remaining,
   stationName,
   now,
@@ -28,9 +28,9 @@ export function UpNext({
   language: LanguageCode;
   copy: SavedCopy;
   lcopy: LibraryCopy;
-  item: LaterItem;
+  entry: LaterEntry;
   remaining: number;
-  stationName: string;
+  stationName: (stationId: string) => string;
   now: number;
   onPlay: () => void;
   onStay: () => void;
@@ -66,7 +66,7 @@ export function UpNext({
       <SectionHead title={copy.upNext}>
         <span className="section-sub tnum">{copy.laterRemaining(remaining)}</span>
       </SectionHead>
-      <LaterRow language={language} copy={copy} lcopy={lcopy} item={item} stationName={stationName} now={now} editing={false} onPlay={onPlay} onOpen={onPlay} onRemove={onStay} />
+      <LaterEntryRow language={language} copy={copy} lcopy={lcopy} entry={entry} stationName={stationName} now={now} editing={false} onPlay={onPlay} onOpen={onPlay} onRemove={onStay} />
       <div className="up-next-bar" aria-hidden="true"><i style={{ transform: `scaleX(${(1 - left / COUNTDOWN_MS).toFixed(3)})` }} /></div>
       <div className="up-next-actions">
         <span className="tnum" aria-live="off">{copy.startsIn(Math.ceil(left / 1000))}</span>

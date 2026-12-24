@@ -12,7 +12,8 @@ import { ProgressScrubber } from "../nowPlaying/ProgressScrubber";
 import { programLinks } from "../nowPlaying/programLinks";
 import { dayLabel } from "../nowPlaying/time";
 import { RoundButton } from "../search/SearchView";
-import { ChevronRightIcon, ShareIcon, SmallPlayIcon } from "../sections/icons";
+import { savedCopy } from "../savedCopy";
+import { ChevronRightIcon, LaterIcon, ShareIcon, SmallPlayIcon } from "../sections/icons";
 import { SectionHead } from "../sections/MainTabs";
 import { subtitleCopy } from "../subtitles/copy";
 import { SubtitlePage, SubtitlePanel, SubtitleWide, type SubtitleTopic } from "../subtitles/SubtitlePanel";
@@ -29,6 +30,7 @@ import { podcastCopy } from "./copy";
 import { elapsed, episodeName, wholeMinutes } from "./format";
 import { useChapterTexts, useEpisodeChapters, useEpisodeLines, type PodcastSubtitles } from "./hooks";
 import { heardFraction, podcastMemory, usePodcastMemory } from "./memory";
+import { usePodcastKeep } from "./menus";
 import { Cover, LengthLine } from "./Parts";
 import { podcastPlayer, usePodcastPlayback } from "./player";
 
@@ -45,7 +47,7 @@ const PARTS_SHOWN = 5;
  * 播客的播放页（canvas「听播客」）：墨色的舞台，方图放左边，省下的高度留给字幕；进度条按章节断开，写的是第几分钟。
  * 中间是后退 15 秒、前进 30 秒，两头是速度和下一集。下面是字幕、这一集的时间轴、听完接着放什么。
  */
-export function PodcastPage({ language, episode, subtitles, subtitlesOn, subtitlePageOpen, setSubtitlePageOpen, onOpenSettings, onCloseSubtitles, onOpenChannel, onShare, onClose }: {
+export function PodcastPage({ language, episode, subtitles, subtitlesOn, subtitlePageOpen, setSubtitlePageOpen, onOpenSettings, onCloseSubtitles, onOpenChannel, onShare, onClose, upNext = null }: {
   language: LanguageCode;
   episode: Episode;
   subtitles: PodcastSubtitles;
@@ -57,12 +59,17 @@ export function PodcastPage({ language, episode, subtitles, subtitlesOn, subtitl
   onOpenChannel: () => void;
   onShare: (seconds: number) => void;
   onClose: () => void;
+  /** 听完了稍后听里的这一集：下面接着放什么（占字幕的位置）。 */
+  upNext?: ReactNode;
 }) {
   const copy = podcastCopy(language);
   const pcopy = playerCopy(language);
   const translate = useTranslate(language);
   const playback = usePodcastPlayback();
-  const { speed } = usePodcastMemory();
+  const { speed, later } = usePodcastMemory();
+  const keep = usePodcastKeep();
+  const scopy = savedCopy(language);
+  const inLater = later.some((item) => item.id === episode.id);
   const { position, duration, playing, loading, error, queue } = playback;
   const desktop = useMediaQuery(DESKTOP_LAYOUT);
   const threeColumns = useMediaQuery(THREE_COLUMN_LAYOUT);
@@ -97,7 +104,7 @@ export function PodcastPage({ language, episode, subtitles, subtitlesOn, subtitl
       ticks={[]}
       breaks={breaks}
       leftLabel={elapsed(position)}
-      rightLabel={copy.left(wholeMinutes(left))}
+      rightLabel={left < 1 ? copy.finished : copy.left(wholeMinutes(left))}
       label={copy.progress}
       valueText={elapsed(position)}
       onSeek={(fraction) => podcastPlayer.seek(fraction * duration)}
@@ -176,6 +183,11 @@ export function PodcastPage({ language, episode, subtitles, subtitlesOn, subtitl
           <ChevronIcon direction="down" />
         </button>
         <div className="player-topbar-title clip1"><strong>{copy.podcast}</strong></div>
+        {keep != null ? (
+          <button type="button" className="player-star" data-press="round" aria-pressed={inLater} aria-label={inLater ? scopy.laterRemove : copy.laterEpisode} title={inLater ? scopy.laterRemove : copy.laterEpisode} onClick={() => keep.toggleLater(episode)}>
+            <LaterIcon on={inLater} size={22} />
+          </button>
+        ) : null}
         <button type="button" className="player-star" data-press="round" aria-label={copy.share} title={copy.share} onClick={() => onShare(podcastPlayer.position())}>
           <ShareIcon />
         </button>
@@ -214,15 +226,15 @@ export function PodcastPage({ language, episode, subtitles, subtitlesOn, subtitl
           <Reveal show={error != null}><p className="pod-error" role="alert">{error === "gone" ? copy.goneError : copy.networkError}</p></Reveal>
         </section>
 
-        <div className={`player-main pod-main ${source == null ? "single" : ""}`.trim()}>
-          {source == null ? null : threeColumns ? (
+        <div className={`player-main pod-main ${source == null && upNext == null ? "single" : ""}`.trim()}>
+          {upNext != null ? upNext : source == null ? null : threeColumns ? (
             <SubtitleWide source={source} compact={false} foot={null} head={<h2 className="section-title">{subtitleCopy(language).panelTitle}</h2>} />
           ) : <SubtitlePanel source={source} topic={topic} onExpand={desktop ? null : () => setSubtitlePageOpen(true)} />}
           <div className="pod-side">
           <Reveal show={chapters != null && chapters.length > 0}>
             <Timeline language={language} chapters={chapters ?? []} parts={parts} translate={translate} at={at} episodeId={episode.id} full={threeColumns} />
           </Reveal>
-          {next != null ? <UpNext language={language} episode={next} translate={translate} /> : null}
+          {next != null && upNext == null ? <UpNext language={language} episode={next} translate={translate} /> : null}
           <About language={language} episode={episode} title={name.text} translate={translate} />
           </div>
         </div>

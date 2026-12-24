@@ -39,6 +39,8 @@ let tickedAt = 0;
 /** 每次换集加一：等的时候又换了的，旧的那次不算。 */
 let attempt = 0;
 let titleOf: (episode: Episode) => string = (episode) => episode.rawTitle;
+/** 一集放完了先问它：回答 true 是接下来放什么它来管（稍后听的下一档），不再自动接同一个播客的下一集。 */
+let onFinished: (episode: Episode) => boolean = () => false;
 
 function set(next: Partial<PodcastPlayback>): void {
   state = { ...state, ...next };
@@ -103,7 +105,7 @@ function audio(): HTMLAudioElement {
     if (!live()) return;
     remember(true);
     const next = neighbour(1);
-    if (podcastMemory.state.autoNext && next != null) {
+    if (!onFinished(state.episode!) && podcastMemory.state.autoNext && next != null) {
       start(next, state.queue, 0);
       return;
     }
@@ -187,6 +189,9 @@ export const podcastPlayer = {
   /** 记下来的标题按界面语言整理过的写。 */
   setTitles(next: (episode: Episode) => string): void {
     titleOf = next;
+  },
+  setFinished(next: (episode: Episode) => boolean): void {
+    onFinished = next;
   },
   /** 放这一集。[at] 不写时从上次听到的地方接着；同一集正放着就只是跳过去。 */
   play(episode: Episode, list: readonly Episode[], at?: number, play = true): void {

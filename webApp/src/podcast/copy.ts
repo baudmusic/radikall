@@ -42,6 +42,25 @@ export interface PodcastCopy {
   goneError: string;
   linkBroken: string;
   collapse: string;
+  alerts: string;
+  alertsNote: string;
+  updates: string;
+  savedTitle: string;
+  hasNew: string;
+  neverExpires: string;
+  dismissNew: string;
+  dismissed: string;
+  forget: string;
+  forgotten: string;
+  latestEpisode: string;
+  podcastHome: string;
+  laterEpisode: string;
+  fewer: string;
+  on: string;
+  unsave: string;
+  /** 3 集没听 */
+  unheard: (count: number) => string;
+  newEpisode: (title: string) => string;
   radio: string;
   today: string;
   yesterday: string;
@@ -108,6 +127,24 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     goneError: "这一集已经下架了",
     linkBroken: "这个链接打不开，那一集可能已经下架",
     collapse: "收起",
+    on: "开着",
+    unsave: "移出收藏",
+    alerts: "新的一集提醒",
+    alertsNote: "有新的一集时告诉你。网页开着的时候才会查",
+    updates: "播客更新",
+    savedTitle: "收藏的播客",
+    hasNew: "有新的一集",
+    neverExpires: "不会过期",
+    dismissNew: "不听这一集",
+    dismissed: "已从更新里拿掉",
+    forget: "从继续收听里拿掉",
+    forgotten: "已从继续收听里拿掉",
+    latestEpisode: "播放最新一集",
+    podcastHome: "播客主页",
+    laterEpisode: "这一集稍后听",
+    fewer: "收起",
+    unheard: (count) => `${count} 集没听`,
+    newEpisode: (title) => `有新的一集：${title}`,
     radio: "广播",
     today: "今天",
     yesterday: "昨天",
@@ -169,6 +206,24 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     goneError: "這一集已經下架了",
     linkBroken: "這個連結打不開，那一集可能已經下架",
     collapse: "收起",
+    on: "開著",
+    unsave: "移出收藏",
+    alerts: "新一集提醒",
+    alertsNote: "有新的一集時告訴你。網頁開著的時候才會查",
+    updates: "Podcast 更新",
+    savedTitle: "收藏的 Podcast",
+    hasNew: "有新的一集",
+    neverExpires: "不會過期",
+    dismissNew: "不聽這一集",
+    dismissed: "已從更新裡拿掉",
+    forget: "從繼續收聽裡拿掉",
+    forgotten: "已從繼續收聽裡拿掉",
+    latestEpisode: "播放最新一集",
+    podcastHome: "Podcast 主頁",
+    laterEpisode: "這一集稍後聽",
+    fewer: "收起",
+    unheard: (count) => `${count} 集沒聽`,
+    newEpisode: (title) => `有新的一集：${title}`,
     radio: "廣播",
     today: "今天",
     yesterday: "昨天",
@@ -230,6 +285,24 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     goneError: "This episode is no longer available",
     linkBroken: "This link doesn’t work. The episode may be gone",
     collapse: "Close",
+    on: "On",
+    unsave: "Remove from favorites",
+    alerts: "New episode alerts",
+    alertsNote: "You’ll be told about new episodes while this page is open",
+    updates: "New podcast episodes",
+    savedTitle: "Favorite podcasts",
+    hasNew: "New episode",
+    neverExpires: "No time limit",
+    dismissNew: "Skip this episode",
+    dismissed: "Removed from new episodes",
+    forget: "Remove from Continue listening",
+    forgotten: "Removed from Continue listening",
+    latestEpisode: "Play the latest episode",
+    podcastHome: "Podcast page",
+    laterEpisode: "Listen to this episode later",
+    fewer: "Show less",
+    unheard: (count) => `${count} unplayed`,
+    newEpisode: (title) => `New episode: ${title}`,
     radio: "Radio",
     today: "today",
     yesterday: "yesterday",
@@ -291,6 +364,24 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     goneError: "この回は配信が終了しています",
     linkBroken: "このリンクは開けません。配信が終了した可能性があります",
     collapse: "閉じる",
+    on: "オン",
+    unsave: "お気に入りから外す",
+    alerts: "新しい回を通知",
+    alertsNote: "新しい回をお知らせします（ページを開いている間のみ）",
+    updates: "ポッドキャストの新着",
+    savedTitle: "お気に入りのポッドキャスト",
+    hasNew: "新しい回あり",
+    neverExpires: "期限なし",
+    dismissNew: "この回は聴かない",
+    dismissed: "新着から外しました",
+    forget: "「続きから聴く」から外す",
+    forgotten: "「続きから聴く」から外しました",
+    latestEpisode: "最新回を再生",
+    podcastHome: "ポッドキャストのページ",
+    laterEpisode: "この回をあとで聴く",
+    fewer: "閉じる",
+    unheard: (count) => `未再生${count}本`,
+    newEpisode: (title) => `新しい回：${title}`,
     radio: "ラジオ",
     today: "今日",
     yesterday: "昨日",
@@ -352,6 +443,24 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     goneError: "이 에피소드는 더 이상 제공되지 않습니다",
     linkBroken: "이 링크를 열 수 없습니다. 에피소드가 내려갔을 수 있습니다",
     collapse: "접기",
+    on: "켜짐",
+    unsave: "즐겨찾기에서 삭제",
+    alerts: "새 에피소드 알림",
+    alertsNote: "새 에피소드를 알려 드립니다. 페이지가 열려 있을 때만 확인합니다",
+    updates: "팟캐스트 새 소식",
+    savedTitle: "즐겨찾는 팟캐스트",
+    hasNew: "새 에피소드 있음",
+    neverExpires: "기한 없음",
+    dismissNew: "이 에피소드 건너뛰기",
+    dismissed: "새 소식에서 뺐습니다",
+    forget: "이어 듣기에서 삭제",
+    forgotten: "이어 듣기에서 삭제했습니다",
+    latestEpisode: "최신 에피소드 재생",
+    podcastHome: "팟캐스트 페이지",
+    laterEpisode: "이 에피소드 나중에 듣기",
+    fewer: "접기",
+    unheard: (count) => `안 들은 에피소드 ${count}개`,
+    newEpisode: (title) => `새 에피소드: ${title}`,
     radio: "라디오",
     today: "오늘",
     yesterday: "어제",

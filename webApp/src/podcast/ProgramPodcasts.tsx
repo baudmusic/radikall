@@ -15,6 +15,7 @@ import { channelFacts, episodeName, shortDay, titleSource, wholeMinutes } from "
 import { useEpisodeChapters, useEpisodes, useHeadlines } from "./hooks";
 import { segmentTitle } from "./match";
 import { heardFraction, usePodcastMemory } from "./memory";
+import { useEpisodeMenu } from "./menus";
 import { Cover, LengthLine } from "./Parts";
 import { EpisodeParts } from "./PodcastHome";
 import { usePodcast } from "./player";
@@ -105,8 +106,9 @@ function EarlierEpisode({ language, translate, episode, now, open, rowRef, onTog
   const total = episode.durationSec;
   // 隔了大半年的写上年份，占星期的位置。
   const [year] = shortDay(episode.day, now).split("/").length === 3 ? [episode.day.slice(0, 4)] : [null];
+  const press = useEpisodeMenu(language, episode, name.text, false);
   return (
-    <div ref={rowRef} data-episode={episode.id} className={`episode pod-earlier-row ${current ? "current" : ""}`.trim()} data-open={open || undefined}>
+    <div ref={rowRef} data-episode={episode.id} className={`episode pod-earlier-row ${current ? "current" : ""}`.trim()} data-open={open || undefined} {...press}>
       <div className="episode-day tnum">
         {monthDay(episode.day)}
         <span>{year ?? weekdayOf(episode.day, language)}</span>

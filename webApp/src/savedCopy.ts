@@ -113,7 +113,7 @@ export function savedCopy(language: LanguageCode) {
 
     // ───── 稍后听 ─────
     laterTitle: p(["稍后听", "稍後聽", "Listen later", "あとで聴く", "나중에 듣기"]),
-    noLaterYet: p(["在节目主页的「每一期」里点「稍后听」，或长按时间轴里的一段", "在節目主頁的「每一期」裡點「稍後聽」，或長按時間軸裡的一段", "Tap Later on an episode, or hold a part of the timeline", "番組ページの各回で「あとで聴く」、またはタイムラインを長押し", "프로그램 회차에서 「나중에」를 누르거나 타임라인을 길게 누르세요"]),
+    noLaterYet: p(["在节目主页、播客主页里展开一期，点「稍后听」；也可以长按时间轴里的一段", "在節目主頁、Podcast 主頁裡展開一期，點「稍後聽」；也可以長按時間軸裡的一段", "Open an episode on a program or podcast page and tap Later, or hold a part of the timeline", "番組やポッドキャストのページで各回を開いて「あとで聴く」、またはタイムラインを長押し", "프로그램이나 팟캐스트 페이지에서 회차를 펼쳐 「나중에」를 누르거나 타임라인을 길게 누르세요"]),
     goSee: p(["去看", "去看", "View", "見る", "보기"]),
     laterAdd: p(["稍后听", "稍後聽", "Later", "あとで聴く", "나중에"]),
     laterAdded: p(["已加入", "已加入", "Added", "追加済み", "추가됨"]),
@@ -128,11 +128,11 @@ export function savedCopy(language: LanguageCode) {
     notAiredYet: p(["还没播", "還沒播", "Not aired yet", "放送前", "방송 전"]),
     readyWhen: (when: string) => p([`${when} 播完就能听`, `${when} 播完就能聽`, `Ready after ${when}`, `${when} の放送後に聴けます`, `${when} 방송 후 재생 가능`]),
     laterFoot: p([
-      "方块是还能回听几天。听完的自动移走，到期的自动消失。",
-      "方塊是還能回聽幾天。聽完的自動移走，到期的自動消失。",
-      "Squares show the days left. Finished and expired items disappear on their own.",
-      "四角は残り日数です。聴き終えたものと期限切れは自動で消えます。",
-      "네모는 남은 날수입니다. 다 들은 것과 만료된 것은 자동으로 사라집니다.",
+      "方块是还能回听几天，播客不会过期。听完的自动移走，到期的自动消失。",
+      "方塊是還能回聽幾天，Podcast 不會過期。聽完的自動移走，到期的自動消失。",
+      "Squares show the days left; podcasts have no time limit. Finished and expired items disappear on their own.",
+      "四角は残り日数です。ポッドキャストに期限はありません。聴き終えたものと期限切れは自動で消えます。",
+      "네모는 남은 날수입니다. 팟캐스트는 기한이 없습니다. 다 들은 것과 만료된 것은 자동으로 사라집니다.",
     ]),
     daysLeft: (days: number) => p([`还有 ${days} 天`, `還有 ${days} 天`, `${days} days left`, `あと${days}日`, `${days}일 남음`]),
     expiresTomorrow: p(["明早 5 点到期", "明早 5 點到期", "Expires tomorrow 5 a.m.", "明朝5時まで", "내일 오전 5시까지"]),

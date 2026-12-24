@@ -1,7 +1,11 @@
 import { broadcastClock, broadcastDayKey, broadcastDayKeyAt, parseTokyoCompactTimestamp, programStatusAt, replayExpiresAt } from "../broadcastDay";
-import { laterKey, laterResumeAt, useLibrary, type LaterItem } from "../library";
+import { laterResumeAt, useLibrary, type LaterItem } from "../library";
 import type { LibraryCopy } from "../libraryCopy";
 import { dayLabel, monthDay } from "../nowPlaying/time";
+import { wholeMinutes } from "../podcast/format";
+import { entryKey, isReady, type LaterEntry } from "../podcast/later";
+import { usePodcastMemory } from "../podcast/memory";
+import { LaterEntryRow } from "../podcast/Mine";
 import type { SavedCopy } from "../savedCopy";
 import { RoundButton } from "../search/SearchView";
 import { SmallPlayIcon, XIcon } from "../sections/icons";
@@ -127,38 +131,40 @@ export function LaterList({
   language: LanguageCode;
   copy: SavedCopy;
   lcopy: LibraryCopy;
-  /** 已经排好的（library.laterQueue）。 */
-  items: LaterItem[];
+  /** 已经排好的（podcast/later.ts 的 laterEntries）。 */
+  items: readonly LaterEntry[];
   autoNext: boolean;
   stationName: (stationId: string) => string;
   now: number;
   editing: boolean;
-  onPlay: (item: LaterItem) => void;
-  onOpen: (item: LaterItem) => void;
-  onRemove: (item: LaterItem) => void;
+  onPlay: (entry: LaterEntry) => void;
+  onOpen: (entry: LaterEntry) => void;
+  onRemove: (entry: LaterEntry) => void;
   onAutoNext: (on: boolean) => void;
 }) {
   const library = useLibrary();
-  const ready = items.filter((item) => programStatusAt(item, now) === "replayable");
-  const waiting = items.filter((item) => programStatusAt(item, now) !== "replayable");
-  const row = (item: LaterItem, leave: () => void) => (
-    <LaterRow
+  const { heard } = usePodcastMemory();
+  const ready = items.filter((entry) => isReady(entry, now));
+  const waiting = items.filter((entry) => !isReady(entry, now));
+  const minutes = (entry: LaterEntry) => (entry.kind === "radio" ? minutesToGo(library, entry.item, now) : wholeMinutes(entry.episode.durationSec - (heard[entry.episode.id]?.at ?? 0)));
+  const row = (entry: LaterEntry, leave: () => void) => (
+    <LaterEntryRow
       language={language}
       copy={copy}
       lcopy={lcopy}
-      item={item}
-      stationName={stationName(item.stationId)}
+      entry={entry}
+      stationName={stationName}
       now={now}
       editing={editing}
-      onPlay={() => onPlay(item)}
-      onOpen={() => onOpen(item)}
+      onPlay={() => onPlay(entry)}
+      onOpen={() => onOpen(entry)}
       onRemove={leave}
     />
   );
   return (
     <div className="saved-list">
       <div className="saved-list-head">
-        <span className="tnum">{copy.laterSummary(items.length, copy.hoursMinutes(items.reduce((sum, item) => sum + minutesToGo(library, item, now), 0)))}</span>
+        <span className="tnum">{copy.laterSummary(items.length, copy.hoursMinutes(items.reduce((sum, entry) => sum + minutes(entry), 0)))}</span>
         <label className="later-auto">
           <span>{copy.autoNext}</span>
           <button
@@ -176,9 +182,9 @@ export function LaterList({
           </button>
         </label>
       </div>
-      <RemovableList items={ready} idOf={laterKey} empty={null} render={row} onRemove={onRemove} />
+      <RemovableList items={ready} idOf={entryKey} empty={null} render={row} onRemove={onRemove} />
       {waiting.length > 0 ? <h3 className="later-group">{copy.notAiredYet}</h3> : null}
-      <RemovableList items={waiting} idOf={laterKey} empty={null} render={row} onRemove={onRemove} />
+      <RemovableList items={waiting} idOf={entryKey} empty={null} render={row} onRemove={onRemove} />
       <p className="mine-note">{copy.laterFoot}</p>
     </div>
   );

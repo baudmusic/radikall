@@ -8,7 +8,8 @@ import { programLinks } from "../nowPlaying/programLinks";
 import { programParagraphs } from "../nowPlaying/programText";
 import { useMoments } from "../moments";
 import { RoundButton } from "../search/SearchView";
-import { ChevronRightIcon, ShareIcon, SmallPlayIcon } from "../sections/icons";
+import { libraryCopy } from "../libraryCopy";
+import { BellIcon, ChevronRightIcon, ShareIcon, SmallPlayIcon, StarIcon } from "../sections/icons";
 import { SectionHead } from "../sections/MainTabs";
 import { useArrived } from "../sections/sheetMotion";
 import { haptic } from "../touchMotion";
@@ -22,6 +23,7 @@ import { podcastCopy } from "./copy";
 import { elapsed, episodeName, shortDay, titleSource, wholeMinutes } from "./format";
 import { useChannel, useChapterTexts, useEpisodeChapters, useEpisodeLines, useEpisodes, useHeadlines } from "./hooks";
 import { heardFraction, usePodcastMemory } from "./memory";
+import { LaterToggle, useEpisodeMenu, usePodcastKeep } from "./menus";
 import { Cover, LengthLine } from "./Parts";
 import { PauseIcon } from "../nowPlaying/icons";
 import { podcastPlayer, usePodcast } from "./player";
@@ -97,7 +99,10 @@ function PodcastHomeBody({ language, channelId, title, stationName, imageUrl, to
   const arrived = useArrived(episodes !== undefined);
   const [oldest, setOldest] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  const { heard } = usePodcastMemory();
+  const { heard, saved: savedPodcasts } = usePodcastMemory();
+  const saved = savedPodcasts.find((podcast) => podcast.id === channelId);
+  const keep = usePodcastKeep();
+  const lcopy = libraryCopy(language);
   const playingId = usePodcast((playback) => playback.episode?.id ?? null);
   const isPlaying = usePodcast((playback) => playback.playing || playback.loading);
   const lines = useMemo(() => programParagraphs({ description, info: null }), [description]);
@@ -136,6 +141,18 @@ function PodcastHomeBody({ language, channelId, title, stationName, imageUrl, to
       </Reveal>
 
       <div className="detail-actions">
+        {keep != null && title !== "" ? (
+          <>
+            <button type="button" className={`pill fav ${saved != null ? "on" : ""}`.trim()} data-press="pill" aria-pressed={saved != null} onClick={() => keep.toggleSaved({ id: channelId, title, stationName, imageUrl })}>
+              <StarIcon on={saved != null} size={16} />
+              {saved != null ? lcopy.favoritedLabel : lcopy.favoriteAction}
+            </button>
+            <button type="button" className={`pill bell ${saved?.alerts ? "on" : ""}`.trim()} data-press="pill" aria-pressed={saved?.alerts === true} onClick={() => keep.setAlerts({ id: channelId, title, stationName, imageUrl }, saved?.alerts !== true)}>
+              <BellIcon on={saved?.alerts === true} size={15} />
+              {copy.alerts}
+            </button>
+          </>
+        ) : null}
         <button type="button" className="pill" data-press="pill" onClick={onShare}>
           <ShareIcon size={15} />
           {copy.share}
@@ -206,8 +223,9 @@ function EpisodeRow({ language, translate, episode, plain, date, fresh, heard, p
   const chapters = useEpisodeChapters(open ? episode : null);
   const total = episode.durationSec;
   const status = heard >= 1 ? copy.finished : heard > 0 ? copy.left(wholeMinutes(total * (1 - heard))) : copy.minutes(wholeMinutes(total));
+  const press = useEpisodeMenu(language, episode, name.text, false);
   return (
-    <li ref={rowRef} data-episode={episode.id} className={`pod-row ${current ? "current" : ""}`.trim()}>
+    <li ref={rowRef} data-episode={episode.id} className={`pod-row ${current ? "current" : ""}`.trim()} {...press}>
       <div className="pod-row-main">
         <button type="button" className="pod-row-open" aria-expanded={open} onClick={onToggle}>
           <Cover url={episode.thumbUrl} size={64} />
@@ -250,7 +268,12 @@ export function EpisodeParts({ language, translate, episode, chapters, onPlay }:
   const { texts } = useChapterTexts(translate, episode.channelTitle, shown);
   const lines = useEpisodeLines(episode, chapters.length === 0);
   if (chapters.length === 0) {
-    return lines.length === 0 ? null : <div className="pod-parts"><Excerpt translate={translate} kind="episode" context={episode.channelTitle} lines={lines} /></div>;
+    return (
+      <div className="pod-parts">
+        {lines.length === 0 ? null : <Excerpt translate={translate} kind="episode" context={episode.channelTitle} lines={lines} />}
+        <LaterToggle language={language} episode={episode} />
+      </div>
+    );
   }
   return (
     <div className="pod-parts">
@@ -264,12 +287,15 @@ export function EpisodeParts({ language, translate, episode, chapters, onPlay }:
           </button>
         );
       })}
-      {chapters.length > shown.length || all ? (
-        <button type="button" className="see-all" onClick={() => setAll((value) => !value)}>
-          {all ? copy.fewerParts : copy.allParts(chapters.length)}
-          {all ? null : <ChevronRightIcon size={14} />}
-        </button>
-      ) : null}
+      <div className="pod-parts-foot">
+        {chapters.length > shown.length || all ? (
+          <button type="button" className="see-all" onClick={() => setAll((value) => !value)}>
+            {all ? copy.fewerParts : copy.allParts(chapters.length)}
+            {all ? null : <ChevronRightIcon size={14} />}
+          </button>
+        ) : null}
+        <LaterToggle language={language} episode={episode} />
+      </div>
     </div>
   );
 }

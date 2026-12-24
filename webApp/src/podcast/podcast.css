@@ -538,6 +538,84 @@
   color: var(--ink-2);
 }
 
+.pod-parts-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 20px;
+}
+
+.pod-later {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  font-size: 13px;
+}
+
+/* ───── 「我的」里的播客 ───── */
+.history-main .pod-line,
+.later-main .pod-line {
+  margin-top: 7px;
+}
+
+.pod-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 10px;
+  margin-top: 14px;
+}
+
+.pod-tile {
+  display: block;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pod-tile-box {
+  position: relative;
+  display: block;
+  aspect-ratio: 1;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.pod-tile-box img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
+.pod-tile-t {
+  margin-top: 7px;
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  transition: color 240ms var(--ease);
+}
+
+.pod-tile:hover .pod-tile-t {
+  color: var(--accent);
+}
+
+.pod-tile-t i {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 5px 2px 0;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
 /* ───── 播放页 ───── */
 .pod-hero {
   box-shadow: inset 0 -1px 0 var(--podcast-edge);

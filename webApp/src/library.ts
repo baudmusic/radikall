@@ -220,6 +220,19 @@ export const library = {
     });
   },
 
+  /** 从「继续收听」里拿掉一条，返回它原来的位置；没有时返回 -1。 */
+  removeHistory(entry: HistoryEntry): number {
+    const key = historyKey(entry);
+    const index = state.history.findIndex((it) => historyKey(it) === key);
+    if (index >= 0) update((s) => ({ ...s, history: s.history.filter((it) => historyKey(it) !== key) }));
+    return index;
+  },
+
+  restoreHistory(entry: HistoryEntry, index: number): void {
+    const key = historyKey(entry);
+    update((s) => (s.history.some((it) => historyKey(it) === key) ? s : { ...s, history: insertAt(s.history, entry, index) }));
+  },
+
   /** 移出收藏的节目，返回它原来的位置；没收藏时返回 -1。 */
   removeFavoriteProgram(program: { stationId: string; title: string }): number {
     const key = favoriteKey(program);

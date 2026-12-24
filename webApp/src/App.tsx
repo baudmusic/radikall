@@ -29,7 +29,7 @@ import { useTrend } from "./discover/trend";
 import { LaterList } from "./later/LaterList";
 import { UpNext } from "./later/UpNext";
 import {
-  favoriteKey, laterKey, laterQueue, laterResumeAt, library, nextStart, nextWeek, reminderId, songKey, useLibrary,
+  favoriteKey, isHalfHeard, laterKey, laterResumeAt, library, nextStart, nextWeek, reminderId, songKey, useLibrary,
   type FavoriteProgram, type HeardAt, type HistoryEntry, type LaterItem, type Reminder,
 } from "./library";
 import { libraryCopy } from "./libraryCopy";
@@ -37,6 +37,11 @@ import { heardIn, MomentsContext, type Moment, type Moments, type ReaderText, ty
 import { useMediaSession } from "./mediaSession";
 import { fetchEpisode, fetchEpisodes, fetchLatestEpisode, type Channel, type Episode } from "./podcast/api";
 import { podcastCopy } from "./podcast/copy";
+import { entryKey, isReady, laterEntries, type LaterEntry } from "./podcast/later";
+import { halfHeard, podcastMemory, usePodcastMemory } from "./podcast/memory";
+import { PodcastKeepContext, type PodcastKeep } from "./podcast/menus";
+import { showEpisodeNotification, usePodcastNotificationClicks } from "./podcast/notify";
+import { usePodcastUpdates } from "./podcast/updates";
 import { episodeName, isUntitled } from "./podcast/format";
 import { useEpisodeChapters, usePodcastSubtitles } from "./podcast/hooks";
 import { channelLink, episodeLink, takePodcastLink } from "./podcast/link";
@@ -304,7 +309,7 @@ export default function App() {
   /** 连着听时建好的会话：下一档的提前备好，退回上一档也不用重新认证。 */
   const chainSessionsRef = useRef(new Map<string, Promise<TimefreeSessionResponse | null>>());
   /** 听完了稍后听里的一档，接着要播的。 */
-  const [upNext, setUpNext] = useState<{ item: LaterItem; putBack: () => void } | null>(null);
+  const [upNext, setUpNext] = useState<{ entry: LaterEntry; putBack: () => void } | null>(null);
   /** 正在听的是稍后听里的一段（不是整档）：到这一段结尾就算听完。 */
   const activePartRef = useRef<LaterItem | null>(null);
   /** 从分享链接进来、还没开始放。 */
@@ -1592,6 +1597,7 @@ export default function App() {
   const reminderIds = useMemo(() => new Set(libraryState.reminders.map(reminderId)), [libraryState.reminders]);
   const favoriteKeys = useMemo(() => new Set(libraryState.favoritePrograms.map(favoriteKey)), [libraryState.favoritePrograms]);
   const laterKeys = useMemo(() => new Set(libraryState.later.map(laterKey)), [libraryState.later]);
+  const podcastState = usePodcastMemory();
   useGuestAlerts(libraryState.people, preferredStations);
   // 过了回听期的稍后听自动消失。
   useEffect(() => library.pruneLater(clockNow.getTime()), [clockNow, libraryState.later]);
@@ -2012,12 +2018,20 @@ export default function App() {
       haptic();
       setMineEditing((value) => !value);
     },
-    onPlayLater: (item) => playLater(item),
-    onOpenLater: (item) => openSheet({ kind: "program", target: { ...item } }),
-    onRemoveLater: (item) => {
+    onPlayLater: (entry) => playLaterEntry(entry),
+    onOpenLater: (entry) => {
+      if (entry.kind === "radio") openSheet({ kind: "program", target: { ...entry.item } });
+      else openPodcast(entry.episode.channelId, { title: entry.episode.channelTitle, stationName: entry.episode.stationName, imageUrl: null });
+    },
+    onRemoveLater: (entry) => {
       haptic();
-      const index = library.removeLater(laterKey(item));
-      if (index >= 0) offerUndo(kcopy.removedFromLater, () => library.restoreLater(item, index));
+      if (entry.kind === "radio") {
+        const index = library.removeLater(laterKey(entry.item));
+        if (index >= 0) offerUndo(kcopy.removedFromLater, () => library.restoreLater(entry.item, index));
+      } else {
+        const index = podcastMemory.removeLater(entry.episode.id);
+        if (index >= 0) offerUndo(kcopy.removedFromLater, () => podcastMemory.restoreLater(entry.episode, index));
+      }
     },
     onAutoNext: (on) => library.setLaterAutoNext(on),
     onOpenSong: (song) => openSheet({ kind: "song", song: songRef(song), heard: null }),
@@ -2033,6 +2047,36 @@ export default function App() {
       haptic();
       const index = library.removeSong(song);
       if (index >= 0) offerUndo(lcopy.removedFavorite(song.title), () => library.restoreSong(song, index));
+    },
+    onRemoveHistory: (entry) => {
+      haptic();
+      const index = library.removeHistory(entry);
+      if (index >= 0) offerUndo(pocopy.forgotten, () => library.restoreHistory(entry, index));
+    },
+    podcasts: {
+      onResume: async (item) => {
+        const asked = ++podcastAsk.current;
+        const episode = await fetchEpisode(item.id).catch(() => undefined);
+        if (asked !== podcastAsk.current) return;
+        if (episode != null) playPodcast(episode, null);
+        else say(episode === null ? pocopy.goneError : pocopy.loadFailed);
+      },
+      onForget: (item) => {
+        haptic();
+        const gone = podcastMemory.forget(item.id);
+        if (gone != null) offerUndo(pocopy.forgotten, () => podcastMemory.restoreHeard(gone));
+      },
+      onPlay: (episode) => playPodcast(episode, null),
+      onDismiss: (saved, episode) => {
+        const before = saved.newSince;
+        podcastMemory.setNewSince(saved.id, episode.publishedAt);
+        offerUndo(pocopy.dismissed, () => podcastMemory.setNewSince(saved.id, before));
+      },
+      onOpenChannel: (channel) => openPodcast(channel.id, channel),
+      onRemoveSaved: (saved) => {
+        haptic();
+        unsavePodcast(saved);
+      },
     },
     onOpenPerson: (person) => openSheet({ kind: "person", name: person.name, imageUrl: person.imageUrl }),
     onRemovePerson: (person) => {
@@ -2132,6 +2176,8 @@ export default function App() {
   }
 
   function playLater(item: LaterItem, openPage = true): void {
+    // 后面可能接着放播客：趁现在是用户点的，先让那个播放器能出声。
+    if (podcastMemory.state.later.length > 0) podcastPlayer.prime();
     setUpNext(null);
     setSheets([]);
     // 听到一半的从那里接着放。
@@ -2145,15 +2191,36 @@ export default function App() {
     if (item == null) return;
     const index = library.removeLater(key);
     const putBack = () => library.restoreLater(item, index);
-    const now = Date.now();
-    const next = laterQueue(library.state, now).find((it) => programStatusAt(it, now) === "replayable");
-    if (library.state.laterAutoNext && next != null) {
-      setUpNext({ item: next, putBack });
-    } else {
-      offerUndo(kcopy.finished, putBack, kcopy.putBack);
-    }
+    if (!queueNextLater(putBack)) offerUndo(kcopy.finished, putBack, kcopy.putBack);
   }
   finishLaterRef.current = finishLater;
+
+  /** 稍后听里听完了一项：开着「接着播」、后面还有能听的，就排上。广播和播客接在一起放。 */
+  function queueNextLater(putBack: () => void): boolean {
+    const now = Date.now();
+    const next = laterEntries(library.state, podcastMemory.state, now).find((entry) => isReady(entry, now));
+    if (!library.state.laterAutoNext || next == null) return false;
+    setUpNext({ entry: next, putBack });
+    return true;
+  }
+
+  // 一集播客放完了：在稍后听里的移走，接着放稍后听的下一档；不在里面的照旧接这个播客的下一集。
+  podcastPlayer.setFinished((episode) => {
+    const index = podcastMemory.removeLater(episode.id);
+    if (index < 0) return false;
+    const putBack = () => podcastMemory.restoreLater(episode, index);
+    if (queueNextLater(putBack)) return true;
+    offerUndo(kcopy.finished, putBack, kcopy.putBack);
+    return false;
+  });
+
+  function playLaterEntry(entry: LaterEntry, openPage = true): void {
+    if (entry.kind === "radio") {
+      playLater(entry.item, openPage);
+      return;
+    }
+    playPodcast(entry.episode, null, undefined, { openPage });
+  }
 
   function toggleLater(item: LaterItem): void {
     haptic();
@@ -2286,6 +2353,15 @@ export default function App() {
       openPlayerPage();
     }
   }
+  async function playLatestEpisode(channelId: string): Promise<void> {
+    const asked = ++podcastAsk.current;
+    const episode = await fetchLatestEpisode(channelId).catch(() => null);
+    // 等的时候又点了别的：以后点的为准。
+    if (asked !== podcastAsk.current) return;
+    // 最新的一集后面没有别的了，不用再取列表。
+    if (episode != null) playPodcast(episode, [episode]);
+    else say(pocopy.loadFailed);
+  }
   /** 榜单、搜索结果、节目主页里点播客。[inside]：在弹层里点的，播客主页叠在上面，能退回来。 */
   function podcastActions(inside: boolean): PodcastActions {
     return {
@@ -2293,15 +2369,7 @@ export default function App() {
         dismissKeyboard();
         openPodcast(channel.id, channel, inside);
       },
-      onPlayLatest: async (channel) => {
-        const asked = ++podcastAsk.current;
-        const episode = await fetchLatestEpisode(channel.id).catch(() => null);
-        // 等的时候又点了别的：以后点的为准。
-        if (asked !== podcastAsk.current) return;
-        // 最新的一集后面没有别的了，不用再取列表。
-        if (episode != null) playPodcast(episode, [episode]);
-        else say(pocopy.loadFailed);
-      },
+      onPlayLatest: (channel) => playLatestEpisode(channel.id),
       onPlayEpisode: (episode, list, at) => {
         podcastAsk.current += 1;
         dismissKeyboard();
@@ -2324,6 +2392,54 @@ export default function App() {
     haptic();
     void copyText(link).then((ok) => say(ok ? pocopy.linkCopied : pocopy.copyFailed));
   };
+
+  /** 收藏、提醒、稍后听、分享播客：在榜单、播客主页、播放页里都是同一套。 */
+  const podcastKeep: PodcastKeep = {
+    toggleSaved: (channel) => {
+      haptic();
+      if (!unsavePodcast(channel)) podcastMemory.save(channel);
+    },
+    setAlerts: (channel, on) => {
+      haptic();
+      if (on) {
+        requestNotificationPermission();
+        podcastMemory.save(channel);
+        say(pocopy.alertsNote);
+      }
+      podcastMemory.setAlerts(channel.id, on);
+    },
+    toggleLater: (episode) => {
+      haptic();
+      const index = podcastMemory.removeLater(episode.id);
+      if (index >= 0) {
+        offerUndo(kcopy.removedFromLater, () => podcastMemory.restoreLater(episode, index));
+        return;
+      }
+      podcastPlayer.prime();
+      podcastMemory.addLater(episode);
+      offerUndo(kcopy.addedToLater, () => podcastMemory.removeLater(episode.id), undefined, { label: kcopy.goSee, run: openLaterList });
+    },
+    shareChannel: (id) => copyPodcastLink(channelLink(id)),
+    shareEpisode: (id) => copyPodcastLink(episodeLink(id, 0)),
+    openChannel: (channel) => openPodcast(channel.id, channel, sheets.length > 0),
+    playLatest: (channel) => playLatestEpisode(channel.id),
+    play: (episode, at) => playPodcast(episode, null, at),
+  };
+  /** 取消收藏，底部可以撤销；本来就没收藏时返回 false。 */
+  function unsavePodcast(channel: { id: string; title: string }): boolean {
+    const removed = podcastMemory.unsave(channel.id);
+    if (removed == null) return false;
+    offerUndo(lcopy.removedFavorite(channel.title), () => podcastMemory.restoreSaved(removed.item, removed.index));
+    return true;
+  }
+  // 打开「我的」时看收藏的播客有没有更新；开了提醒的，平时也看。
+  usePodcastUpdates(tab === "mine" && bootstrap != null, (saved, episode) => {
+    const name = episodeName(pocopy, language, episode, podcastTranslate, true).text;
+    showEpisodeNotification(saved.title, pocopy.newEpisode(name), saved.id, episode.id);
+    setUndo({ id: Date.now(), label: pocopy.newEpisode(name), restore: null, go: { label: kcopy.goSee, run: () => { setUndo(null); openPodcast(saved.id, saved); } } });
+  });
+
+  usePodcastNotificationClicks((channelId) => openPodcast(channelId, podcastMemory.savedOf(channelId) ?? null));
 
   const podcastOpened = useRef(false);
   useEffect(() => {
@@ -2399,7 +2515,7 @@ export default function App() {
       language={language}
       copy={kcopy}
       lcopy={lcopy}
-      items={laterQueue(libraryState, clockNow.getTime())}
+      items={laterEntries(libraryState, podcastState, clockNow.getTime())}
       autoNext={libraryState.laterAutoNext}
       stationName={stationNameOf}
       now={clockNow.getTime()}
@@ -2644,15 +2760,15 @@ export default function App() {
   };
   const upNextCard = upNext == null ? null : (
     <UpNext
-      key={laterKey(upNext.item)}
+      key={entryKey(upNext.entry)}
       language={language}
       copy={kcopy}
       lcopy={lcopy}
-      item={upNext.item}
-      remaining={laterQueue(libraryState, clockNow.getTime()).length}
-      stationName={stationNameOf(upNext.item.stationId)}
+      entry={upNext.entry}
+      remaining={laterEntries(libraryState, podcastState, clockNow.getTime()).length}
+      stationName={stationNameOf}
       now={clockNow.getTime()}
-      onPlay={() => playLater(upNext.item, overlay === "now-playing")}
+      onPlay={() => playLaterEntry(upNext.entry, overlay === "now-playing")}
       onStay={() => setUpNext(null)}
       onPutBack={upNext.putBack}
     />
@@ -2665,6 +2781,7 @@ export default function App() {
 
   return (
     <MomentsContext.Provider value={momentsFor(false)}>
+    <PodcastKeepContext.Provider value={podcastKeep}>
     <div
       ref={appShellRef}
       className={`app-shell ${settings?.drivingModeEnabled ? "driving" : ""} ${wideLayout ? "" : "has-tabs"}`}
@@ -2730,7 +2847,7 @@ export default function App() {
             ) : null}
             <h1 className="mine-title">{minePage == null ? lcopy.tabMine : minePage === "songs" ? kcopy.songsTitle : kcopy.laterTitle}</h1>
             <div className="home-bar-spacer" />
-            {(minePage === "songs" ? libraryState.songs.length : minePage === "later" ? libraryState.later.length : libraryState.favoriteStations.length + libraryState.favoritePrograms.length + libraryState.songs.length + libraryState.people.length + libraryState.later.length) > 0 || mineEditing ? (
+            {(minePage === "songs" ? libraryState.songs.length : minePage === "later" ? libraryState.later.length + podcastState.later.length : libraryState.favoriteStations.length + libraryState.favoritePrograms.length + libraryState.songs.length + libraryState.people.length + libraryState.later.length + podcastState.saved.length + podcastState.later.length + halfHeard(podcastState, clockNow.getTime()).length + libraryState.history.filter((entry) => isHalfHeard(entry, clockNow.getTime())).length) > 0 || mineEditing ? (
               <button type="button" className={`text-button mine-edit ${mineEditing ? "done" : ""}`} onClick={mineActions.onToggleEdit}>
                 {mineEditing ? lcopy.doneAction : lcopy.editAction}
               </button>
@@ -3215,6 +3332,7 @@ export default function App() {
                 onCloseSubtitles={() => updateSubtitleSettings({ enabled: false })}
                 onOpenChannel={() => openPodcast(podcast.channelId, { title: podcast.channelTitle, stationName: podcast.stationName, imageUrl: podcast.imageUrl })}
                 onShare={(seconds) => copyPodcastLink(episodeLink(podcast.id, seconds))}
+                upNext={upNextCard}
                 onClose={() => hideOverlay()}
               />
             ) : (
@@ -3382,6 +3500,7 @@ export default function App() {
         }}
       />
     </div>
+    </PodcastKeepContext.Provider>
     </MomentsContext.Provider>
   );
 }
