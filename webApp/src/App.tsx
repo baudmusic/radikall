@@ -18,6 +18,7 @@ import { REPLAY_UI_ENABLED } from "./features";
 import { APP_VERSION } from "./version";
 import { chainPoint, chainStep, chainTimeline, playableTalks, plays, talkProgram, type Chain } from "./discover/chain";
 import { discoverCopy } from "./discover/copy";
+import { hasEventToday, sectionsWithEvents, withEvents } from "./eventStation";
 import { Discover, DiscoverAside, DiscoverFull, discoverPageTitle, RecentSearches, type DiscoverPage, type DiscoverProps, type DiscoverSide } from "./discover/Discover";
 import type { ChartTab } from "./discover/ProgramChart";
 import type { ChainNow } from "./discover/TopicList";
@@ -371,7 +372,7 @@ export default function App() {
   const scheduleLayer = useAnimatedPresence(scheduleOpen, OVERLAY_ANIMATION_MS);
   // 电台目录随 bootstrap 一次下发，分组和搜索都在本地算，打字时不发请求。
   const stationCatalog = useMemo(() => (bootstrap == null ? null : createStationCatalog(bootstrap)), [bootstrap]);
-  const stationSections = useMemo(
+  const allSections = useMemo(
     () => stationCatalog?.sections(selectedAreaId, "") ?? [],
     [selectedAreaId, stationCatalog],
   );
@@ -388,6 +389,9 @@ export default function App() {
   const nowOnAirStore = useMemo(() => (stationCatalog == null ? null : new NowOnAirStore(stationCatalog)), [stationCatalog]);
   const nowOnAir = useNowOnAirPrograms(nowOnAirStore);
   const clockNow = useClock(30_000);
+  // 活动频道平时不列，有活动的那天才出现。
+  const eventIds = (bootstrap?.stations ?? []).filter((station) => station.eventOnly && hasEventToday(nowOnAir.programs.get(station.id), clockNow.getTime())).map((station) => station.id).join("|");
+  const stationSections = useMemo(() => sectionsWithEvents(allSections, (station) => eventIds.split("|").includes(station.id)), [allSections, eventIds]);
   const nowTimestamp = tokyoCompactTimestamp(clockNow);
   const preferredAreaIds = useMemo(
     () => [selectedAreaId, playback.resolvedAreaId].filter((areaId) => areaId !== ALL_AREAS_ID),
@@ -1592,8 +1596,8 @@ export default function App() {
     if (stationCatalog == null || normalizeForSearch(programQuery) === "") {
       return [];
     }
-    return stationCatalog.sections(ALL_AREAS_ID, programQuery).flatMap((section) => section.stations);
-  }, [programQuery, stationCatalog]);
+    return withEvents(stationCatalog.sections(ALL_AREAS_ID, programQuery).flatMap((section) => section.stations), (station) => eventIds.split("|").includes(station.id));
+  }, [eventIds, programQuery, stationCatalog]);
   const reminderIds = useMemo(() => new Set(libraryState.reminders.map(reminderId)), [libraryState.reminders]);
   const favoriteKeys = useMemo(() => new Set(libraryState.favoritePrograms.map(favoriteKey)), [libraryState.favoritePrograms]);
   const laterKeys = useMemo(() => new Set(libraryState.later.map(laterKey)), [libraryState.later]);

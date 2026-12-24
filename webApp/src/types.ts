@@ -40,6 +40,8 @@ export interface StationSummary {
   logoUrl: string;
   /** 不经 radiko 的台：只有直播，没有回听（特供版的湘南ビーチFM）。 */
   liveOnly?: boolean;
+  /** 只在有活动的那天才有节目的频道，平时不列出来（见 eventStation.ts）。 */
+  eventOnly?: boolean;
 }
 
 export interface ProgramEntry {
