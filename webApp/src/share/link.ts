@@ -1,4 +1,5 @@
 import { tokyoCompactTimestamp } from "../broadcastDay";
+import { dropLinkParams } from "../linkParams";
 
 export interface SharedLink {
   stationId: string;
@@ -22,10 +23,7 @@ export function takeSharedLink(): SharedLink | null {
   const stationId = params.get("s") ?? "";
   const at = params.get("t") ?? "";
   if (!/^[\w-]{1,20}$/u.test(stationId) || !/^20\d{12}$/u.test(at)) return null;
-  params.delete("s");
-  params.delete("t");
-  const rest = params.toString();
-  window.history.replaceState(window.history.state, "", `${window.location.pathname}${rest === "" ? "" : `?${rest}`}${window.location.hash}`);
+  dropLinkParams("s", "t");
   return { stationId, at };
 }
 

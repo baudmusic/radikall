@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { parseTokyoCompactTimestamp } from "../broadcastDay";
 import { library, reminderFireAt, reminderId, type Reminder } from "../library";
+import { dropLinkParams } from "../linkParams";
 
 /** 打开页面时已经过了提醒时刻、但节目开始还不到这么久：照样提醒一次。 */
 const LATE_GRACE_MS = 10 * 60_000;
@@ -78,19 +79,19 @@ function showSystemNotification(title: string, body: string, reminder: Reminder)
   }
 }
 
+/** 从通知打开页面时带的台。一加载就读：晚了的话，返回键那边对齐历史记录时可能已经退到没有参数的那一条。 */
+let fromNotification = new URLSearchParams(window.location.search).get("play");
+if (fromNotification) dropLinkParams("play");
+
 /** 点了通知要播放的台：Service Worker 发来的消息、桌面通知的点击、或者从通知打开页面时带的 ?play=。 */
 export function usePlayStationRequests(onPlay: (stationId: string) => void, ready: boolean): void {
   const playRef = useRef(onPlay);
   playRef.current = onPlay;
   useEffect(() => {
     if (!ready) return;
-    const params = new URLSearchParams(window.location.search);
-    const fromUrl = params.get("play");
-    if (fromUrl) {
-      params.delete("play");
-      const rest = params.toString();
-      window.history.replaceState(window.history.state, "", `${window.location.pathname}${rest ? `?${rest}` : ""}${window.location.hash}`);
-      playRef.current(fromUrl);
+    if (fromNotification) {
+      playRef.current(fromNotification);
+      fromNotification = null;
     }
     const handleWindow = (event: Event) => {
       const stationId = (event as CustomEvent<string>).detail;

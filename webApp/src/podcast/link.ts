@@ -1,4 +1,5 @@
 /** 播客的分享链接：一个频道（?pod=），或者一集里的某一刻（?ep=&at=秒）。域名跟着现在的网站走。 */
+import { dropLinkParams } from "../linkParams";
 import { isPodcastId } from "./api";
 
 export type PodcastLink = { kind: "channel"; id: string } | { kind: "episode"; id: string; at: number };
@@ -19,8 +20,6 @@ export function takePodcastLink(): PodcastLink | null {
     ? { kind: "episode", id: episode, at: Math.max(0, Math.floor(Number(params.get("at")) || 0)) }
     : isPodcastId(channel) ? { kind: "channel", id: channel } : null;
   if (link == null) return null;
-  for (const key of ["pod", "ep", "at"]) params.delete(key);
-  const rest = params.toString();
-  window.history.replaceState(window.history.state, "", `${window.location.pathname}${rest === "" ? "" : `?${rest}`}${window.location.hash}`);
+  dropLinkParams("pod", "ep", "at");
   return link;
 }
