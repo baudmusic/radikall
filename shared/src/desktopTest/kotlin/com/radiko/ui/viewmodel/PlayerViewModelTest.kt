@@ -61,18 +61,33 @@ class PlayerViewModelTest {
         override val controlRequests = controls
 
         val requests = mutableListOf<StreamPlaybackRequest>()
+        /** 停下来的次数：暂停（系统控件留着）和彻底停止都算。 */
         var stopCount = 0
+
+        /** 系统的媒体控件还在不在，停在哪里。 */
+        var controlsShown = false
+        var pausedAt: Instant? = null
 
         override suspend fun play(request: StreamPlaybackRequest) {
             requests += request
+            controlsShown = true
+            pausedAt = null
             playing.value = false
             dateTime.value = null
         }
 
         override fun updateMetadata(station: Station, program: ProgramEntry?) = Unit
 
+        override fun pause(position: Instant?) {
+            val shown = controlsShown
+            stop()
+            controlsShown = shown
+            pausedAt = position
+        }
+
         override fun stop() {
             stopCount++
+            controlsShown = false
             playing.value = false
             dateTime.value = null
         }
@@ -687,6 +702,8 @@ class PlayerViewModelTest {
         runCurrent()
         assertEquals(stopsBefore + 1, player.stopCount)
         assertEquals(pastStart + 10.minutes + 5.seconds, timefree.position)
+        assertTrue(player.controlsShown, "暂停以后通知栏、锁屏上还能接着放")
+        assertEquals(pastStart + 10.minutes + 5.seconds, player.pausedAt)
 
         val requestsBefore = player.requests.size
         player.controls.tryEmit(PlayerControlRequest.Play)
@@ -742,16 +759,28 @@ class PlayerViewModelTest {
         assertEquals("live://TBS", player.requests.last().streamUrl)
     }
 
+    /** 直播：没有进度条可拖；暂停就是停止，但系统控件留着，再按播放重新连上直播点。 */
     @Test
-    fun systemControlRequestsAreIgnoredDuringLive() = vmTest {
+    fun systemControlsPauseAndResumeLive() = vmTest {
         vm.playStation("TBS")
+        runCurrent()
+        player.startSounding(now())
         runCurrent()
         val requestsBefore = player.requests.size
         player.controls.tryEmit(PlayerControlRequest.SeekTo(pastStart))
-        player.controls.tryEmit(PlayerControlRequest.Pause)
         runCurrent()
         assertEquals(PlaybackMode.Live, state.mode)
         assertEquals(requestsBefore, player.requests.size)
         assertEquals(0, player.stopCount)
+
+        player.controls.tryEmit(PlayerControlRequest.Pause)
+        runCurrent()
+        assertEquals(1, player.stopCount)
+        assertTrue(player.controlsShown)
+
+        player.controls.tryEmit(PlayerControlRequest.Play)
+        runCurrent()
+        assertEquals("live://TBS", player.requests.last().streamUrl)
+        assertEquals(requestsBefore + 1, player.requests.size)
     }
 }

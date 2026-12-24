@@ -29,17 +29,17 @@ data class TimefreePlayback(
 )
 
 /**
- * 系统媒体控件（通知栏、锁屏、耳机、车机）在回听时发来的操作。
- * 回听的拖动、暂停后继续都要重建会话，所以播放器不自己处理，交给 ViewModel（见 [RadioPlayer.controlRequests]）。
+ * 系统媒体控件（通知栏、锁屏、耳机、车机）发来的操作。
+ * 暂停后继续、回听的拖动都要重建会话，所以播放器不自己处理，交给 ViewModel（见 [RadioPlayer.controlRequests]）。
  */
 sealed interface PlayerControlRequest {
     /** 拖动系统进度条、后退 / 前进：跳到这一刻。 */
     data class SeekTo(val at: Instant) : PlayerControlRequest
 
-    /** 暂停：回听时等于记住位置后停止。 */
+    /** 暂停：回听时记住位置，直播时就是停止。 */
     data object Pause : PlayerControlRequest
 
-    /** 暂停以后在系统控件上按播放：从记住的位置继续。 */
+    /** 暂停以后在系统控件上按播放：回听从记住的位置继续，直播重新连上直播点。 */
     data object Play : PlayerControlRequest
 }
 
@@ -47,7 +47,7 @@ interface RadioPlayer {
     val isPlaying: StateFlow<Boolean>
 
     /**
-     * 回听时系统媒体控件发来的操作（直播时系统控件直接操作播放器，不经过这里）。
+     * 系统媒体控件发来的操作。
      * 没有系统媒体控件的平台永远不发。
      */
     val controlRequests: Flow<PlayerControlRequest> get() = emptyFlow()
@@ -78,6 +78,14 @@ interface RadioPlayer {
     suspend fun play(request: StreamPlaybackRequest)
     fun updateMetadata(station: Station, program: ProgramEntry?)
 
+    /**
+     * 用户按了暂停（直播时是停止）：不出声、不再下载，但系统的媒体控件（通知栏、锁屏）留着，
+     * 上面显示停在 [position]，再按播放时发 [PlayerControlRequest.Play]，由 ViewModel 重建会话。
+     * 没有系统媒体控件的平台就是 [stop]。
+     */
+    fun pause(position: Instant? = null) = stop()
+
+    /** 彻底停下，系统的媒体控件也收掉。 */
     fun stop()
 }
 

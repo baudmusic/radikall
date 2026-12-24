@@ -1,6 +1,7 @@
 package com.radiko.player
 
 import android.app.ActivityManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -24,6 +25,7 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.source.SilenceMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.session.MediaSession
@@ -80,6 +82,9 @@ class AndroidExoRadioPlayer(
 
     /** 当前会话是不是回听；回听时 [handlePlayerError] 不能跳回直播点。 */
     private var currentTimefree: TimefreePlayback? = null
+
+    /** 用户暂停着：播放器里换成了一段不下载、不出声的空白，只为了留住系统的媒体控件（见 [pause]）。 */
+    private var parked = false
     private var positionJob: Job? = null
     private val positionWindow = Timeline.Window()
 
@@ -119,6 +124,7 @@ class AndroidExoRadioPlayer(
                     .createMediaSource(mediaItem)
             }
 
+            parked = false
             currentTimefree = request.timefree
             dateTime.value = null
             player.setMediaSource(mediaSource)
@@ -151,6 +157,31 @@ class AndroidExoRadioPlayer(
                 .build()
             player.replaceMediaItem(index, updatedItem)
         }
+    }
+
+    /**
+     * 暂停。以前这里直接放掉播放器，通知栏和锁屏上的媒体控件马上就没了；
+     * 只把 ExoPlayer 停下也不行：停下后是 STATE_IDLE，media3 会把通知收掉，不停又会一直去要直播列表。
+     * 所以换成一段空白：不联网、不占音频，节目名、封面、播到哪里都还在。
+     */
+    override fun pause(position: Instant?) {
+        val player = exoPlayer ?: return
+        val item = player.currentMediaItem
+        if (item == null) {
+            stop()
+            return
+        }
+        positionJob?.cancel()
+        positionJob = null
+        if (position != null) dateTime.value = position
+        parked = true
+        player.playWhenReady = false
+        player.setMediaSource(
+            SilenceMediaSource.Factory().setDurationUs(PARKED_DURATION_US).createMediaSource()
+                .apply { updateMediaItem(mediaItem.buildUpon().setMediaMetadata(item.mediaMetadata).build()) },
+        )
+        player.prepare()
+        playbackState.value = false
     }
 
     override fun stop() {
@@ -204,6 +235,7 @@ class AndroidExoRadioPlayer(
         metadataScope.coroutineContext.cancelChildren()
         positionJob?.cancel()
         positionJob = null
+        parked = false
         currentTimefree = null
         dateTime.value = null
         val session = mediaSession
@@ -255,13 +287,23 @@ class AndroidExoRadioPlayer(
             context,
             SystemControlsPlayer(
                 player = player,
+                parked = { parked },
                 timefree = { currentTimefree },
                 position = { dateTime.value },
                 request = { controlEvents.tryEmit(it) },
             ),
-        ).build().also { mediaSession = it }
+        )
+            // 点通知栏、锁屏上的封面回到 App。不给的话系统不知道该打开谁，小米上会跳到别的 App。
+            .apply { openAppIntent()?.let(::setSessionActivity) }
+            .build().also { mediaSession = it }
         AndroidAudioService.registerSession(session)
         return player
+    }
+
+    /** 和点桌面图标一样：App 开着就回到原来那一页，没开就打开。 */
+    private fun openAppIntent(): PendingIntent? {
+        val intent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return null
+        return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
     /**
@@ -383,6 +425,9 @@ class AndroidExoRadioPlayer(
         const val TAG = "RadikallPlayer"
         const val LIVE_WINDOW_RECOVERY_INTERVAL_MS = 10_000L
         const val POSITION_INTERVAL_MS = 1_000L
+
+        /** 空白有多长。不会真的放，只要不是 0。 */
+        const val PARKED_DURATION_US = 60_000_000L
     }
 }
 
@@ -430,7 +475,7 @@ private class TimefreeWindow(val start: Instant, val end: Instant, val position:
 /**
  * 交给 MediaSession（通知栏、锁屏、蓝牙、车机）的播放器。
  *
- * 直播时原样转发。回听时：
+ * 直播时除了暂停、继续都原样转发；暂停、继续交给 ViewModel：再按播放要重新连上直播点，不能从暂停的地方接着放旧的窗口。回听时：
  * - 时长和位置按整档节目报告（radiko 的回听流本身是 15 秒的滑动窗口，原样报的话系统进度条毫无意义）；
  * - 不当成直播、可以拖，后退 15 秒 / 前进 30 秒；
  * - 拖动、后退、前进、暂停、继续都不让 ExoPlayer 在小窗口里自己处理，而是发给 ViewModel 重建会话，
@@ -440,6 +485,8 @@ private class TimefreeWindow(val start: Instant, val end: Instant, val position:
  */
 private class SystemControlsPlayer(
     private val player: ExoPlayer,
+    /** 用户暂停着，播放器里是一段空白。 */
+    private val parked: () -> Boolean,
     private val timefree: () -> TimefreePlayback?,
     private val position: () -> Instant?,
     private val request: (PlayerControlRequest) -> Unit,
@@ -452,13 +499,14 @@ private class SystemControlsPlayer(
         return TimefreeWindow(start, end, position() ?: playback.seekAt)
     }
 
-    override fun getDuration(): Long = window()?.durationMs ?: super.getDuration()
-    override fun getContentDuration(): Long = window()?.durationMs ?: super.getContentDuration()
+    override fun getDuration(): Long = window()?.durationMs ?: if (parked()) C.TIME_UNSET else super.getDuration()
+    override fun getContentDuration(): Long = window()?.durationMs ?: if (parked()) C.TIME_UNSET else super.getContentDuration()
     override fun getCurrentPosition(): Long = window()?.positionMs ?: super.getCurrentPosition()
     override fun getContentPosition(): Long = window()?.positionMs ?: super.getContentPosition()
     override fun getBufferedPosition(): Long = window()?.positionMs ?: super.getBufferedPosition()
     override fun getContentBufferedPosition(): Long = window()?.positionMs ?: super.getContentBufferedPosition()
-    override fun isCurrentMediaItemLive(): Boolean = if (window() != null) false else super.isCurrentMediaItemLive()
+    // 直播暂停着的时候里面是一段空白，长度没有意义：仍旧当成直播，不画进度条。
+    override fun isCurrentMediaItemLive(): Boolean = if (window() != null) false else parked() || super.isCurrentMediaItemLive()
     override fun isCurrentMediaItemDynamic(): Boolean = if (window() != null) false else super.isCurrentMediaItemDynamic()
     override fun isCurrentMediaItemSeekable(): Boolean = window() != null || super.isCurrentMediaItemSeekable()
     override fun getSeekBackIncrement(): Long = if (window() != null) 15_000L else super.getSeekBackIncrement()
@@ -492,16 +540,13 @@ private class SystemControlsPlayer(
         request(PlayerControlRequest.SeekTo(current.position + 30.seconds))
     }
 
-    override fun pause() {
-        if (timefree() != null) request(PlayerControlRequest.Pause) else super.pause()
-    }
+    override fun pause() = request(PlayerControlRequest.Pause)
 
     override fun play() {
-        if (timefree() != null && !player.playWhenReady) request(PlayerControlRequest.Play) else super.play()
+        if (parked()) request(PlayerControlRequest.Play) else super.play()
     }
 
     override fun setPlayWhenReady(playWhenReady: Boolean) {
-        if (timefree() == null) return super.setPlayWhenReady(playWhenReady)
         if (playWhenReady) play() else pause()
     }
 

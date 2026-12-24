@@ -198,12 +198,11 @@ class PlayerViewModel internal constructor(
                 }
             }
         }
-        // 系统媒体控件在回听时发来的操作，和界面上的同一套逻辑（都靠重建会话）。
+        // 系统媒体控件发来的操作，和界面上的同一套逻辑（都靠重建会话）。
         scope.launch {
             radioPlayer.controlRequests.collect { request ->
-                if (_state.value.mode !is PlaybackMode.Timefree) return@collect
                 when (request) {
-                    is PlayerControlRequest.SeekTo -> seekTo(request.at)
+                    is PlayerControlRequest.SeekTo -> if (_state.value.mode is PlaybackMode.Timefree) seekTo(request.at)
                     PlayerControlRequest.Pause -> if (activeTarget != null) stop()
                     PlayerControlRequest.Play -> if (activeTarget == null) togglePlayback()
                 }
@@ -439,7 +438,10 @@ class PlayerViewModel internal constructor(
         val wasActive = activeTarget != null
         if (!startsSession) {
             captureTimefreePosition()
-            stopSession()
+            // 还是这一档（回听里拖动，或者直播停着时往回退）：系统控件留着。换了一档就收掉，上面还是旧节目的样子。
+            val before = _state.value
+            val sameProgram = before.currentStation?.id == station.id && before.currentProgram?.startAt == program.startAt
+            stopSession(keepControls = sameProgram, position = if (ended) end else position)
         }
         _state.update {
             it.copy(
@@ -664,6 +666,7 @@ class PlayerViewModel internal constructor(
     /**
      * 停止。回听时就是暂停：先记下当前位置（[PlaybackMode.Timefree.position]），再停掉播放器；
      * 再按播放时从这个位置重建会话（会话停太久会失效，不能指望原来那个接着放）。
+     * 系统的媒体控件留着（见 [RadioPlayer.pause]），在通知栏、锁屏上也能接着放。
      */
     fun stop() {
         captureTimefreePosition()
@@ -678,7 +681,10 @@ class PlayerViewModel internal constructor(
         }
     }
 
-    private fun stopSession() {
+    private fun stopSession(
+        keepControls: Boolean = true,
+        position: Instant? = (_state.value.mode as? PlaybackMode.Timefree)?.position,
+    ) {
         recoveryJob?.cancel()
         recoveryJob = null
         activePlayJob?.cancel()
@@ -687,12 +693,12 @@ class PlayerViewModel internal constructor(
         programRefreshJob = null
         activeTarget = null
         playerHasSession = false
-        radioPlayer.stop()
+        if (keepControls) radioPlayer.pause(position) else radioPlayer.stop()
     }
 
     /** 回听播完：停在节目结尾，不自动回到直播。再按播放从头开始。 */
     private fun finishTimefree() {
-        stopSession()
+        stopSession(position = (_state.value.mode as? PlaybackMode.Timefree)?.endAt)
         _state.update { current ->
             val mode = current.mode as? PlaybackMode.Timefree
             current.copy(
@@ -801,6 +807,7 @@ class PlayerViewModel internal constructor(
 
     fun dispose() {
         stop()
+        radioPlayer.stop()
         sleepTimerJob?.cancel()
         scope.coroutineContext[Job]?.cancel()
     }

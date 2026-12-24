@@ -2,6 +2,9 @@ package com.radiko.player
 
 import android.R
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.Player
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -17,6 +20,14 @@ import androidx.media3.session.MediaSessionService
 class AndroidAudioService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
 
+    /** 暂停以后还留在前台；到时间了退出前台，由系统回收，通知也就没了。 */
+    private var holding = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val letGo = Runnable {
+        holding = false
+        mediaSession?.let { onUpdateNotification(it, false) }
+    }
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -30,6 +41,27 @@ class AndroidAudioService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
+
+    /**
+     * media3 一暂停就让服务退出前台，App 在后台时系统约一分钟后就把服务回收，媒体控件跟着消失
+     * （实机：12:38:48 暂停，12:39:58 `am_stop_idle_service`）。暂停后先在前台多留 [HOLD_MS]。
+     */
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        val paused = !startInForegroundRequired && isSessionAdded(session) &&
+            !session.player.playWhenReady && session.player.playbackState != Player.STATE_IDLE
+        if (!paused) {
+            holding = false
+            handler.removeCallbacks(letGo)
+        } else if (!holding && wasForeground) {
+            holding = true
+            handler.postDelayed(letGo, HOLD_MS)
+        }
+        wasForeground = startInForegroundRequired
+        super.onUpdateNotification(session, startInForegroundRequired || holding)
+    }
+
+    /** 上一次更新时是不是在放：只有从「在放」变成「暂停」才开始计时。 */
+    private var wasForeground = false
 
     fun attachSession(session: MediaSession) {
         if (mediaSession === session) {
@@ -52,12 +84,16 @@ class AndroidAudioService : MediaSessionService() {
         }
     }
 
+    /** 从最近任务里划掉：停下，媒体控件也收掉。先摘下会话，不然暂停会让服务又留在前台。 */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        mediaSession?.player?.pause()
+        val session = mediaSession
+        session?.let(::detachSession)
+        session?.player?.pause()
         stopSelf()
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(letGo)
         mediaSession?.let(::removeSession)
         mediaSession = null
         if (instance === this) {
@@ -67,6 +103,9 @@ class AndroidAudioService : MediaSessionService() {
     }
 
     companion object {
+        /** 和 media3 新版本的默认值一样。 */
+        private const val HOLD_MS = 10 * 60_000L
+
         @Volatile
         var instance: AndroidAudioService? = null
 
