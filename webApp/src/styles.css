@@ -8806,6 +8806,10 @@ img[data-still] {
   height: 60%;
 }
 
+/*
+ * 每一行各自一层。原来几十行同在 .lyric-track 那一层：列表长了、手指滑过以后，前后多一行少一行，手机（Chrome 159）就把整层重新拼一遍，
+ * 其中一帧整屏的字都是空的，每换一行闪一下（12-24 在手机上量过：滑过以后十几秒空 14 帧，分开以后 0 帧）。
+ */
 .lyric-line {
   display: block;
   position: relative;
@@ -8817,6 +8821,7 @@ img[data-still] {
   color: inherit;
   font: inherit;
   text-align: left;
+  will-change: transform;
 }
 
 button.lyric-line {
