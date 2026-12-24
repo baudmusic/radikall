@@ -76,6 +76,7 @@ import type { Poster } from "./posters/api";
 import { PosterShelf } from "./posters/PosterShelf";
 import { SpecialPage } from "./posters/SpecialPage";
 import { usePosters } from "./posters/usePosters";
+import type { GenrePick } from "./genre/GenreStage";
 import { MineView, type MineActions } from "./sections/MineView";
 import { ReminderSheet, type ReminderDraft } from "./sections/ReminderSheet";
 import { ProgramHome, type ProgramHomeActions } from "./program/ProgramHome";
@@ -325,6 +326,8 @@ export default function App() {
   /** 手机上「发现」里打开的整张列表（桌面在右侧抽屉里），和榜单现在看哪一边。 */
   const [discoverPage, setDiscoverPage] = useState<DiscoverPage | null>(null);
   const [discoverSide, setDiscoverSide] = useState<DiscoverSide>("radio");
+  /** 发现页「按类型找节目」打开着的那一类。 */
+  const [genrePick, setGenrePick] = useState<GenrePick | null>(null);
   const [chartTab, setChartTab] = useState<ChartTab>("trend");
   /** 正在连着听的话题（discover/chain.ts）。 */
   const [chain, setChainState] = useState<Chain | null>(null);
@@ -1724,6 +1727,7 @@ export default function App() {
     setMineEditing(false);
   });
   useBackLayer(discoverPage != null, () => setDiscoverPage(null));
+  useBackLayer(genrePick != null, () => setGenrePick(null));
   useBackLayer(mineEditing, () => setMineEditing(false));
   // 从播放页去的设置：关掉设置回到播放页，所以播放页那一层还在。
   useBackLayer(overlayOpen && (overlay === "now-playing" || settingsFromPlayer), () => hideOverlay());
@@ -1747,6 +1751,10 @@ export default function App() {
     if (next === tab && discoverPage != null) {
       setDiscoverPage(null);
       window.scrollTo({ top: 0 });
+      return;
+    }
+    if (next === tab && genrePick != null) {
+      setGenrePick(null);
       return;
     }
     // 看着搜索结果时再点「发现」：回到话题和榜单。
@@ -2648,6 +2656,9 @@ export default function App() {
         window.scrollTo({ top: 0 });
       }
     },
+    genreAreaId: popularAreaId,
+    genre: genrePick,
+    onGenre: setGenrePick,
     chart: {
       onReplay: (program: PopularProgram, atMillis) => {
         setSheets([]);

@@ -12,6 +12,7 @@ import type { LanguageCode } from "../types";
 import { podcastCopy } from "../podcast/copy";
 import { haptic } from "../touchMotion";
 import { useReady } from "../useReady";
+import { GenreStage, type GenrePick } from "../genre/GenreStage";
 import type { DiscoverCopy } from "./copy";
 import { ChartHead, PopularList, TrendList, type ChartActions, type ChartTab } from "./ProgramChart";
 import { TopicList, type ChainNow } from "./TopicList";
@@ -51,6 +52,10 @@ export interface DiscoverProps {
   onPlayTopic: (topic: Topic) => void;
   onSeeAll: (page: DiscoverPage) => void;
   chart: ChartActions;
+  /** 「按类型找节目」看哪个地区、打开着哪一类。 */
+  genreAreaId: string;
+  genre: GenrePick | null;
+  onGenre: (pick: GenrePick | null) => void;
 }
 
 /**
@@ -100,7 +105,10 @@ export function RecentSearches({ lcopy, items, onSearch, onRemove, onClear }: { 
   );
 }
 
-/** 广播那一边（canvas「发现」）：今日话题、飙升榜（和「大家在回听」并成一块）。桌面上左边是全部话题，右边是榜。 */
+/**
+ * 广播那一边（canvas「发现」）：最上面是按类型找节目的面板，点开一类时下面的让开；
+ * 下面是今日话题、飙升榜（和「大家在回听」并成一块）。桌面上左边是全部话题，右边是榜。
+ */
 function RadioSide(props: DiscoverProps & { wide: boolean; hint: ReactNode }) {
   const { language, wide, topics, hint } = props;
   const ready = useReady(topics.day != null || topics.settled, WAIT_MS);
@@ -128,7 +136,19 @@ function RadioSide(props: DiscoverProps & { wide: boolean; hint: ReactNode }) {
   );
   const chartBlock = ready ? <ChartSection {...props} limit={wide ? WIDE_CHART : PHONE.chart} /> : null;
   return (
-    <>
+    <GenreStage
+      language={language}
+      lcopy={props.lcopy}
+      wide={wide}
+      areaId={props.genreAreaId}
+      areaLabel={props.popularArea}
+      popular={props.popular}
+      stationName={props.stationName}
+      now={props.now}
+      pick={props.genre}
+      onPick={props.onGenre}
+      actions={props.chart}
+    >
       <span className={`search-line ${ready ? "" : "run"}`.trim()} aria-hidden="true"><i /></span>
       <div className="search-columns discover">
         <div className="search-main">
@@ -138,7 +158,7 @@ function RadioSide(props: DiscoverProps & { wide: boolean; hint: ReactNode }) {
         </div>
         {wide ? <aside className="search-aside">{chartBlock}</aside> : null}
       </div>
-    </>
+    </GenreStage>
   );
 }
 

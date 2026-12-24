@@ -1,0 +1,469 @@
+/*
+ * 按类型找节目（canvas「Radikall 按类型找节目 · 合起来」）：老收音机的面板。在 styles.css、discover.css 之后载入，
+ * 用它们的小节标题、榜单那种行、圆按钮。刻度 5px 一格，和 layout.ts 的 STEP 一致。
+ */
+.genre-stage {
+  position: relative;
+  --band: 48px;
+  --pole: 33px;
+  --grade: 9px;
+  --genre-h: 280px;
+}
+
+.genre-stage.wide {
+  --band: 66px;
+  --pole: 42px;
+  --grade: 13px;
+  max-width: 1500px;
+  margin: 0 auto;
+}
+
+.genre-box {
+  position: relative;
+  z-index: 3;
+}
+
+/* 滚到哪儿都由 GenreStage 定，不要浏览器在内容变高变矮时自己对位。 */
+.genre-stage[data-open] {
+  overflow-anchor: none;
+}
+
+/* 打开以后吸在顶上。盒子的高度固定（GenreStage 里量），里面的刻度收起来时，名单不会跟着跳。 */
+.genre-stage[data-open] > .genre-box {
+  position: sticky;
+  top: env(safe-area-inset-top);
+  pointer-events: none;
+}
+
+.genre-face {
+  position: relative;
+  z-index: 0;
+  padding-top: 8px;
+  pointer-events: auto;
+}
+
+/* 底铺满整宽，名单从下面过时不露边；上面连状态栏那一截一起盖住。 */
+.genre-face::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * env(safe-area-inset-top)) -16px 0;
+  background: var(--page);
+}
+
+.genre-stage.wide .genre-face::before {
+  inset: 0 -32px;
+}
+
+.genre-face::after {
+  content: "";
+  position: absolute;
+  left: -16px;
+  right: -16px;
+  bottom: 0;
+  height: 1px;
+  background: var(--line-strong);
+  opacity: 0;
+  transition: opacity 200ms var(--ease);
+}
+
+.genre-face[data-fold]::after {
+  opacity: 1;
+}
+
+.genre-stage.wide .chart-head {
+  border-bottom-color: transparent;
+}
+
+.genre-stage.wide .chart-head::after {
+  bottom: 0;
+}
+
+/* ───── 面板 ───── */
+.genre-pan {
+  position: relative;
+  z-index: 0;
+  min-height: calc(var(--band) * 1);
+  margin-top: 2px;
+  font-size: 15px;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: pointer;
+}
+
+.genre-stage.wide .genre-pan {
+  font-size: 16px;
+}
+
+.genre-band {
+  position: relative;
+  height: var(--band);
+  overflow: hidden;
+}
+
+/* 只有打开着的时候才慢慢收放；合上时一步到位，下面的内容不会边滑边挪。 */
+.genre-stage[data-open] .genre-band {
+  transition: height 380ms var(--ease-slide), opacity 220ms var(--ease);
+}
+
+.genre-band::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 1px;
+  height: var(--grade);
+  background: repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 5px);
+  transition: opacity 300ms var(--ease);
+}
+
+.genre-band::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--ink);
+  transition: opacity 300ms var(--ease);
+}
+
+.genre-mark {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.genre-mark::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: var(--pole);
+  background: var(--ink);
+  transition: opacity 300ms var(--ease);
+}
+
+/* 字的底盖住从背后过的红针；针在立柱上面、字下面。 */
+.genre-mark span {
+  position: absolute;
+  z-index: 2;
+  left: 5px;
+  bottom: calc(var(--grade) + 4px);
+  padding: 0 3px 0 1px;
+  background: var(--page);
+  line-height: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: color 240ms var(--ease);
+  animation: genre-print 320ms calc(var(--i, 0) * 12ms) var(--ease) backwards;
+}
+
+@keyframes genre-print {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.genre-mark:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
+@media (hover: hover) {
+  .genre-mark:hover span {
+    color: var(--accent);
+  }
+}
+
+.genre-stage[data-open] .genre-band:not([data-on])::before,
+.genre-stage[data-open] .genre-band:not([data-on])::after,
+.genre-stage[data-open] .genre-band:not([data-on]) .genre-mark::before {
+  opacity: 0.32;
+}
+
+.genre-stage[data-open] .genre-mark:not([data-on]) span {
+  color: var(--ink-2);
+}
+
+.genre-mark[data-on] span {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.genre-needle {
+  position: absolute;
+  z-index: 1;
+  left: -1px;
+  top: 10px;
+  bottom: -7px;
+  width: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  transition: transform 460ms var(--ease-slide);
+}
+
+.genre-stage.wide .genre-needle {
+  top: 16px;
+}
+
+.genre-face[data-fold] .genre-band:not([data-on]) {
+  height: 0;
+  opacity: 0;
+}
+
+/* ───── 打开以后：大字、第几档、收起，再按另一套挑 ───── */
+.genre-info {
+  animation: genre-in 300ms 80ms var(--ease) backwards;
+}
+
+@keyframes genre-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.genre-now {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding-top: 16px;
+}
+
+.genre-now h2 {
+  flex: none;
+  max-width: 64%;
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 26px;
+  line-height: 36px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.genre-now small {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: opacity 160ms var(--ease);
+}
+
+.genre-now small[data-off] {
+  opacity: 0;
+}
+
+.genre-now button {
+  flex: none;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 44px;
+  margin: -4px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+}
+
+.genre-splits {
+  display: flex;
+  gap: 18px;
+  min-height: 44px;
+  margin: 0 -16px;
+  padding: 0 16px;
+  overflow-x: auto;
+  white-space: nowrap;
+  scrollbar-width: none;
+}
+
+.genre-splits::-webkit-scrollbar {
+  display: none;
+}
+
+.genre-splits button {
+  position: relative;
+  flex: none;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  transition: color 240ms var(--ease);
+  animation: genre-in 260ms var(--ease) backwards;
+}
+
+.genre-splits small {
+  margin-left: 4px;
+  font-size: 11px;
+}
+
+.genre-splits button::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 5px;
+  width: 5px;
+  height: 5px;
+  margin-left: -2.5px;
+  border-radius: 50%;
+  background: var(--accent);
+  transform: scale(0);
+  transition: transform 300ms var(--ease);
+}
+
+.genre-splits button[aria-pressed="true"] {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.genre-splits button[aria-pressed="true"]::before {
+  transform: none;
+}
+
+@media (hover: hover) {
+  .genre-now button:hover,
+  .genre-splits button:not([aria-pressed="true"]):hover {
+    color: var(--accent);
+  }
+}
+
+.genre-info > .search-line {
+  margin-top: 0;
+}
+
+/* ───── 面板下面：原来的内容让开，换成名单 ───── */
+.genre-below {
+  position: relative;
+  overflow-y: clip;
+}
+
+/* 名单很短时也够高，面板才能停在顶上。 */
+.genre-stage[data-open] > .genre-below {
+  min-height: calc(100vh - var(--genre-h) - 184px - env(safe-area-inset-bottom));
+}
+
+@supports (height: 100lvh) {
+  .genre-stage[data-open] > .genre-below {
+    min-height: calc(100lvh - var(--genre-h) - 184px - env(safe-area-inset-bottom));
+  }
+}
+
+.genre-home {
+  padding-top: 16px;
+  transition: opacity 260ms var(--ease);
+}
+
+.genre-home[data-away] {
+  position: absolute;
+  inset: 0 0 auto;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(20px);
+  transition: opacity 200ms var(--ease), transform 460ms var(--ease-slide), visibility 0s 220ms;
+}
+
+.genre-list[data-leaving] {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  animation: genre-out 200ms var(--ease) forwards;
+}
+
+@keyframes genre-out {
+  to {
+    opacity: 0;
+  }
+}
+
+.genre-home[data-asleep] {
+  content-visibility: hidden;
+}
+
+.genre-list {
+  transition: opacity 160ms linear;
+}
+
+.genre-list[data-dim] {
+  opacity: 0.14;
+}
+
+.genre-shows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* 几栏由 ShowList 按宽度定。 */
+.genre-stage.wide .genre-shows {
+  display: grid;
+  grid-template-columns: repeat(var(--columns, 1), minmax(0, 1fr));
+  column-gap: 40px;
+}
+
+.genre-show {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 75px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+/* 打开时那几行依次浮上来；后来补的不用。 */
+.genre-show.rise {
+  animation: genre-row 380ms calc(var(--i, 0) * 32ms) var(--ease) backwards;
+}
+
+@keyframes genre-row {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+.genre-show .chart-art {
+  width: 88px;
+}
+
+.genre-list .search-empty .text-link {
+  margin-left: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .genre-stage *,
+  .genre-stage *::before,
+  .genre-stage *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

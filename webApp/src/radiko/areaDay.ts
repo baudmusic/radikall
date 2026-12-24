@@ -14,6 +14,9 @@ export interface DayProgram extends ProgramEntry {
   to: number;
   /** 停播时段的占位。 */
   offAir: boolean;
+  /** radiko 标的类型编号：什么节目（P007……）、谁在说（C009……）。没标的为空。 */
+  typeCode: string;
+  hostCode: string;
 }
 
 /** 电台 → 这一天的节目，按开始时间排好。 */
@@ -24,8 +27,8 @@ export const DAY_MINUTES = 24 * 60;
 const TIMEOUT_MS = 15_000;
 /** 今天和以后的节目可能临时改动。 */
 const FRESH_MS = 30 * 60_000;
-/** 翻看过的留这么多份（一份约 500 档），再多就把最早的丢掉。 */
-const MAX_KEPT = 12;
+/** 翻看过的留这么多份（一份约 500 档），再多就把最早的丢掉。「按类型找节目」一次要八份。 */
+const MAX_KEPT = 16;
 
 const kept = new Map<string, { at: number; day: AreaDay }>();
 const running = new Map<string, Promise<AreaDay>>();
@@ -87,6 +90,7 @@ export function parseAreaDay(xml: string, dayKey: string): AreaDay {
         imageUrl: tag(item, "img") || null, description: "", info: null, url: null,
         timefreeAvailable: (tag(item, "ts_in_ng") || "0") === "0",
         from, to, offAir: isOffAirTitle(title),
+        typeCode: codeOf(item, "program"), hostCode: codeOf(item, "personality"),
       });
     }
     if (programs.length > 0) day.set(stationId, programs.sort((a, b) => a.from - b.from));
@@ -98,6 +102,13 @@ export function parseAreaDay(xml: string, dayKey: string): AreaDay {
 function performerOf(item: string): string | null {
   const name = tidy(tag(item, "pfm"));
   return /[^\s\-－―]/u.test(name) ? name : null;
+}
+
+/** <genre> 里的 <program id="P007">、<personality id="C009">。 */
+function codeOf(item: string, name: string): string {
+  const mark = `<${name} id="`;
+  const at = item.indexOf(mark);
+  return at < 0 ? "" : item.slice(at + mark.length, item.indexOf("\"", at + mark.length));
 }
 
 function tag(xml: string, name: string): string {
