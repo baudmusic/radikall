@@ -1,6 +1,8 @@
 package com.radiko.ui.viewmodel
 
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
@@ -48,13 +50,15 @@ object RadikoAppGraph {
         NowOnAirRepository(fetchArea = programRepository::fetchAreaNowPrograms)
     }
 
+    private val radioPlayer by lazy { PlatformEnvironment.createPlayer() }
+
     val playerViewModel: PlayerViewModel by lazy {
         PlayerViewModel(
             tokenManager = tokenManager,
             streamUrlResolver = streamUrlResolver,
             programRepository = programRepository,
             nowOnAirRepository = nowOnAirRepository,
-            radioPlayer = PlatformEnvironment.createPlayer(),
+            radioPlayer = radioPlayer,
             settingsRepository = settingsRepository,
         )
     }
@@ -97,6 +101,8 @@ object RadikoAppGraph {
     val laterPlayer: com.radiko.later.LaterPlayer by lazy {
         com.radiko.later.LaterPlayer(
             library = libraryRepository,
+            podcasts = podcastLibrary,
+            playEpisode = { podcastPlayer.play(it) },
             playerState = playerViewModel.state,
             ended = chainPlayer.otherEnds,
             play = { program, offset -> playerViewModel.playTimefree(program, offset, autoPlay = true) },
@@ -133,6 +139,22 @@ object RadikoAppGraph {
         )
     }
 
+    /** 播客：资料、往期、记在本机的东西、播放。 */
+    val podcastRepository: com.radiko.podcast.PodcastRepository by lazy { com.radiko.podcast.PodcastRepository(contentRepository) }
+    val podcastArchive: com.radiko.podcast.PodcastArchive by lazy { com.radiko.podcast.PodcastArchive(podcastRepository) }
+    val podcastLibrary: com.radiko.podcast.PodcastLibrary by lazy { com.radiko.podcast.PodcastLibrary() }
+    val podcastPlayer: com.radiko.podcast.PodcastPlayer by lazy {
+        com.radiko.podcast.PodcastPlayer(
+            audio = radioPlayer.podcast,
+            library = podcastLibrary,
+            repository = podcastRepository,
+            archive = podcastArchive,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
+            permit = playerViewModel::requestPodcast,
+            takeOver = playerViewModel::handOver,
+        ).also { player -> player.onFinished = { laterPlayer.finishEpisode(it) } }
+    }
+
     /** 出演的人和他们前后一周上的节目。 */
     val peopleRepository: com.radiko.people.PeopleRepository by lazy { com.radiko.people.PeopleRepository(contentRepository, programSearchRepository) }
 
@@ -149,8 +171,27 @@ object RadikoAppGraph {
         com.radiko.translate.TextTranslator(
             http = httpClient,
             usage = subtitleUsage,
-            subtitlesNeedTurn = { withinMs -> subtitleController.needsTurn(withinMs) },
-            subtitlesRunning = { subtitleController.isRunning },
+            subtitlesNeedTurn = { withinMs -> subtitleController.needsTurn(withinMs) || podcastSubtitles.needsTurn(withinMs) },
+            subtitlesRunning = { subtitleController.isRunning || podcastSubtitles.isRunning },
+        )
+    }
+
+    val podcastPeople: com.radiko.podcast.PodcastPeople by lazy { com.radiko.podcast.PodcastPeople(contentRepository, podcastRepository, peopleRepository, programSearchRepository) }
+    val podcastUpdates: com.radiko.podcast.PodcastUpdates by lazy { com.radiko.podcast.PodcastUpdates(podcastLibrary, podcastRepository) }
+
+    /** 从通知点进来，要打开哪个播客；主页打开以后清掉。 */
+    val podcastToOpen = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
+    /** 播客的字幕：官方逐字稿。 */
+    val podcastSubtitles: com.radiko.podcast.PodcastSubtitles by lazy {
+        com.radiko.podcast.PodcastSubtitles(
+            player = podcastPlayer,
+            repository = podcastRepository,
+            settings = subtitleSettings,
+            usage = subtitleUsage,
+            api = com.radiko.subtitles.engine.SubtitleApi(httpClient),
+            appVisible = subtitleController.visible,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
         )
     }
 
@@ -196,7 +237,15 @@ object RadikoAppGraph {
         CoroutineScope(SupervisorJob() + Dispatchers.Main).let {
             laterPlayer.start(it)
             chainPlayer.start(it)
+            podcastPlayer.start()
+            podcastSubtitles.start()
+            // 自己又放了一集播客：稍后听不再倒数。
+            it.launch { podcastPlayer.state.map { state -> state.busy }.distinctUntilChanged().collect { busy -> if (busy) laterPlayer.stay() } }
+            // 去听广播了（自己点的、闹钟响了）：播客收掉，记住听到哪里。
+            it.launch { playerViewModel.state.map { state -> state.isPlaying || state.isLoading }.distinctUntilChanged().collect { busy -> if (busy) podcastPlayer.close() } }
+            playerViewModel.onSleep = podcastPlayer::pause
         }
+        if (com.radiko.podcast.podcastsSupported) backgroundScope.launch { podcastUpdates.run() }
         backgroundScope.launch { com.radiko.library.GuestAlerts(libraryRepository, peopleRepository).run() }
         runCatching { PlatformReminderScheduler.sync(libraryRepository.state.value.reminders) }
     }

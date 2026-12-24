@@ -1,6 +1,21 @@
 package com.radiko.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -28,6 +43,8 @@ import com.radiko.discover.Topic
 import com.radiko.discover.TopicDay
 import com.radiko.i18n.appStrings
 import com.radiko.i18n.discoverStrings
+import com.radiko.i18n.podcastStrings
+import com.radiko.podcast.podcastsSupported
 import com.radiko.i18n.savedStrings
 import com.radiko.search.PopularProgram
 import com.radiko.subtitles.TranslateKind
@@ -66,9 +83,68 @@ internal class DiscoverModel(
     val chart: ChartActions,
 )
 
+/** 发现页的两边：广播（今日话题、飙升榜）和播客。 */
+internal enum class DiscoverSide { Radio, Podcast }
+
+/** 一行大字切「广播 / 播客」（canvas「Radikall 播客 · 找播客」），下面只有选中的那一边。 */
+@Composable
+private fun DiscoverSides(side: DiscoverSide, onSide: (DiscoverSide) -> Unit, modifier: Modifier = Modifier) {
+    val palette = radikoPalette()
+    val copy = podcastStrings()
+    val haptic = rememberTouchHaptic()
+    Row(modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        DiscoverSide.entries.forEach { value ->
+            val chosen = value == side
+            val interaction = remember { MutableInteractionSource() }
+            Text(
+                if (value == DiscoverSide.Radio) copy.radio else copy.podcast,
+                style = playerTextStyle(20, if (chosen) FontWeight.Bold else FontWeight.Medium, 1.4f),
+                color = animatedHoverTint(interaction, rest = if (chosen) palette.ink else palette.ink2),
+                modifier = Modifier
+                    .touchPadding(horizontal = 10.dp, vertical = 0.dp)
+                    .height(44.dp)
+                    .wrapContentHeight(Alignment.CenterVertically)
+                    .hoverIfSupported(interaction)
+                    .clickable(interactionSource = interaction, indication = null, role = Role.Tab) {
+                        if (!chosen) {
+                            haptic()
+                            onSide(value)
+                        }
+                    }
+                    .semantics { selected = chosen }
+                    .padding(horizontal = 10.dp),
+            )
+        }
+    }
+}
+
 /**
- * 发现页还没输入时的内容（canvas「发现」）：今日话题、飙升榜（和「大家在回听」并成一块）。
- * 桌面上左边是全部话题，右边是榜。播客那一边跟着第四批来。Web 端是 discover/Discover.tsx。
+ * 发现页还没输入时的内容。播客那边切过来才画、才去取，停在广播时一个播客的请求都没有。
+ * 换边和换分区一样：旧的马上淡掉，新的从下面浮上来。
+ */
+@Composable
+internal fun DiscoverHome(model: DiscoverModel, podcasts: PodcastFinderState, side: DiscoverSide, onSide: (DiscoverSide) -> Unit, wide: Boolean, scroll: ScrollState, podcastScroll: ScrollState, modifier: Modifier = Modifier, hint: (@Composable () -> Unit)? = null) {
+    val margin = if (wide) 32.dp else 16.dp
+    Column(modifier.fillMaxSize()) {
+        if (podcastsSupported) DiscoverSides(side, onSide, Modifier.padding(horizontal = margin))
+        val rise = with(LocalDensity.current) { 8.dp.roundToPx() }
+        AnimatedContent(
+            targetState = side,
+            transitionSpec = {
+                (fadeIn(tween(220, easing = RadikoMotion.Ease)) + slideInVertically(tween(260, easing = RadikoMotion.Ease)) { rise }).togetherWith(fadeOut(tween(80))).using(null)
+            },
+            modifier = Modifier.weight(1f),
+            label = "discover_side",
+        ) { shown ->
+            if (shown == DiscoverSide.Radio) Discover(model, wide, scroll, Modifier.padding(horizontal = margin), hint)
+            else Box(Modifier.padding(horizontal = if (wide) margin else 0.dp)) { PodcastFinder(podcasts, wide, model.now, podcastScroll) }
+        }
+    }
+}
+
+/**
+ * 广播那一边（canvas「发现」）：今日话题、飙升榜（和「大家在回听」并成一块）。
+ * 桌面上左边是全部话题，右边是榜。Web 端是 discover/Discover.tsx。
  */
 @Composable
 internal fun Discover(model: DiscoverModel, wide: Boolean, scroll: ScrollState, modifier: Modifier = Modifier, hint: (@Composable () -> Unit)? = null) {

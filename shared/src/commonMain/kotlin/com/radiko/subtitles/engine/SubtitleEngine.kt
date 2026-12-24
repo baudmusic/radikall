@@ -157,7 +157,7 @@ internal fun problemOf(error: Throwable): SubtitleProblem {
 }
 
 /** 过一会再试可能就好了的。 */
-private val ProblemKind.isTransient: Boolean
+internal val ProblemKind.isTransient: Boolean
     get() = this == ProblemKind.Network || this == ProblemKind.Limit || this == ProblemKind.Other
 
 internal class EngineOptions(

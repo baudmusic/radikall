@@ -76,12 +76,16 @@ import com.radiko.library.HistoryEntry
 import com.radiko.library.LibraryState
 import com.radiko.library.Reminder
 import com.radiko.i18n.savedStrings
-import com.radiko.library.LaterItem
 import com.radiko.library.SavedPerson
 import com.radiko.library.SavedSong
 import com.radiko.library.isHalfHeard
-import com.radiko.library.laterQueue
 import com.radiko.library.nextStart
+import com.radiko.podcast.HeardEpisode
+import com.radiko.podcast.LaterEntry
+import com.radiko.podcast.PodcastState
+import com.radiko.podcast.halfHeard
+import com.radiko.podcast.laterEntries
+import com.radiko.podcast.newEpisodes
 import com.radiko.program.ProgramStatus
 import com.radiko.search.SearchHit
 import com.radiko.ui.viewmodel.RadikoAppGraph
@@ -118,9 +122,10 @@ internal class MineActions(
     val onToggleEdit: () -> Unit,
     /** 编辑时点 ✕：从「继续收听」里拿掉。 */
     val onRemoveHistory: (HistoryEntry) -> Unit,
-    val onPlayLater: (LaterItem) -> Unit,
-    val onOpenLater: (LaterItem) -> Unit,
-    val onRemoveLater: (LaterItem) -> Unit,
+    val onPlayLater: (LaterEntry) -> Unit,
+    val onOpenLater: (LaterEntry) -> Unit,
+    val onRemoveLater: (LaterEntry) -> Unit,
+    val podcasts: PodcastMineActions,
     val onOpenSong: (SavedSong) -> Unit,
     val onRemoveSong: (SavedSong) -> Unit,
     val onOpenPerson: (SavedPerson) -> Unit,
@@ -135,21 +140,22 @@ private val LibraryState.hasSaved: Boolean
     get() = favoriteStations.isNotEmpty() || favoritePrograms.isNotEmpty() || songs.isNotEmpty() || people.isNotEmpty() || later.isNotEmpty()
 
 /** 各节先露这么多，其余的点「全部」。 */
-private class Shown(val later: Int, val songs: Int, val resume: Int)
+private class Shown(val later: Int, val songs: Int, val resume: Int, val updates: Int, val podcasts: Int)
 
-private val NarrowShown = Shown(later = 3, songs = 6, resume = 4)
-private val WideShown = Shown(later = 5, songs = 8, resume = 8)
+private val NarrowShown = Shown(later = 3, songs = 6, resume = 4, updates = 3, podcasts = 4)
+private val WideShown = Shown(later = 5, songs = 8, resume = 8, updates = 4, podcasts = 8)
 
 /**
  * 我的（canvas「⑤ 合在一起的「我的」」）：先是马上能听的（继续收听、稍后听），再是收藏的歌和人，
  * 然后是电台（台标格子）、节目（铃铛 = 开播提醒）、即将提醒、最近听过的台（直播，每个台一格）。手机一列；桌面三栏。
  * 歌、人没有内容时不出现；稍后听一直在，空着时写怎么加。
- * 继续收听只有回听：从停下的地方接着听。
+ * 继续收听是没听完的回听和播客，从停下的地方接着听；收藏的播客有新的一集时多一块「播客更新」。
  * 直播和回听分开放：直播点了是「现在」的节目，不是记录里那一档，混在一起会让人以为能接着听那一档。
  */
 @Composable
 internal fun MineScreen(
     library: LibraryState,
+    podcasts: PodcastState,
     wide: Boolean,
     playingStationId: String?,
     /** 「编辑」：电台格子左上角 ✕、收藏的节目右边 ✕。 */
@@ -167,7 +173,9 @@ internal fun MineScreen(
     val limits = if (wide) WideShown else NarrowShown
     // 听完了的、过了回听期的不算「继续」。
     val replays = remember(library.history, now) { library.history.filter { it.isHalfHeard(now) } }
-    val queue = remember(library.later, now) { library.laterQueue(now) }
+    val halfHeard = remember(podcasts.heard, now) { podcasts.halfHeard(now) }
+    val updates = remember(podcasts) { podcasts.newEpisodes() }
+    val queue = remember(library.later, podcasts.later, now) { laterEntries(library, podcasts, now) }
     // 直播的记录按台算（以前的记录里同一个台可能有好几档，只留最近的那次）。
     val liveStations = remember(library.history) {
         library.history.filter { !it.replay }.map { it.stationId }.distinct().mapNotNull(StationRegistry::getStation)
@@ -175,17 +183,21 @@ internal fun MineScreen(
     val all: @Composable (Int, () -> Unit) -> Unit = { count, open -> TextLink(copy.all(count), trailing = PlayerIcons.ChevronRight, size = 13, height = 24.dp, onClick = open) }
     val history: LazyListScope.() -> Unit = {
         item { SectionHead(strings.continueListening, Modifier.padding(top = 6.dp)) }
-        if (replays.isEmpty()) item { TourEmptyHint(strings.continueListeningEmpty, listOf(PlayerIcons.Clock)) }
-        items(replays.take(limits.resume), key = { "h:" + it.key }) { entry ->
-            HistoryRow(entry, editing = editing, onClick = { actions.onResume(entry) }, onRemove = { actions.onRemoveHistory(entry) }, modifier = Modifier.animateItem())
+        if (replays.isEmpty() && halfHeard.isEmpty()) item { TourEmptyHint(strings.continueListeningEmpty, listOf(PlayerIcons.Clock)) }
+        // 没听完的回听和播客排在一起，刚听过的在前。
+        val resumable = (replays.map { it.listenedAtMillis to it } + halfHeard.map { it.heardAt to it }).sortedByDescending { it.first }.map { it.second }.take(limits.resume)
+        items(resumable, key = { if (it is HistoryEntry) "h:" + it.key else "ph:" + (it as HeardEpisode).id }) { entry ->
+            if (entry is HistoryEntry) HistoryRow(entry, editing = editing, onClick = { actions.onResume(entry) }, onRemove = { actions.onRemoveHistory(entry) }, modifier = Modifier.animateItem())
+            else if (entry is HeardEpisode) HeardRow(entry, editing, onForget = { actions.podcasts.onForget(entry) }, modifier = Modifier.animateItem())
         }
+        if (updates.isNotEmpty()) item(key = "updates") { PodcastUpdates(updates, limits.updates, now, editing, actions.podcasts.onDismiss) }
     }
     val later: LazyListScope.() -> Unit = {
         item(key = "later-head") { SectionHead(copy.laterTitle, Modifier.padding(top = 26.dp)) { if (queue.isNotEmpty()) all(queue.size, actions.onOpenLaterList) } }
         if (queue.isEmpty()) item(key = "later-empty") { TourEmptyHint(copy.noLaterYet, listOf(PlayerIcons.Later), Modifier.animateItem()) }
         items(queue.take(limits.later), key = { "l:" + it.key }) { item ->
-            LaterRow(
-                item = item,
+            LaterEntryRow(
+                entry = item,
                 library = library,
                 now = now,
                 editing = editing,
@@ -195,6 +207,9 @@ internal fun MineScreen(
                 modifier = Modifier.animateItem(),
             )
         }
+    }
+    val savedPodcasts: LazyListScope.(top: Int) -> Unit = { top ->
+        if (podcasts.saved.isNotEmpty()) item(key = "podcasts") { SavedPodcasts(podcasts.saved, limits.podcasts, editing, top, actions.podcasts.onRemoveSaved) }
     }
     val songs: LazyListScope.(top: Int) -> Unit = { top ->
         if (library.songs.isNotEmpty()) item(key = "songs") {
@@ -276,8 +291,8 @@ internal fun MineScreen(
     }
     if (wide) {
         Row(modifier = modifier.fillMaxSize().padding(horizontal = 32.dp), horizontalArrangement = Arrangement.spacedBy(56.dp)) {
-            // 歌、人都没有时，中间一栏放电台。
-            val middleEmpty = library.songs.isEmpty() && library.people.isEmpty()
+            // 播客、歌、人都没有时，中间一栏放电台。
+            val middleEmpty = library.songs.isEmpty() && library.people.isEmpty() && podcasts.saved.isEmpty()
             LazyColumn(modifier = Modifier.weight(1.1f).fillMaxHeight(), contentPadding = bottom) {
                 history()
                 later()
@@ -286,8 +301,9 @@ internal fun MineScreen(
                 if (middleEmpty) {
                     stations(6)
                 } else {
-                    songs(6)
-                    people(if (library.songs.isEmpty()) 6 else 26)
+                    savedPodcasts(6)
+                    songs(if (podcasts.saved.isEmpty()) 6 else 26)
+                    people(if (library.songs.isEmpty() && podcasts.saved.isEmpty()) 6 else 26)
                 }
             }
             LazyColumn(modifier = Modifier.weight(1f).fillMaxHeight(), contentPadding = bottom) {
@@ -304,7 +320,7 @@ internal fun MineScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(strings.tabMine, style = playerTextStyle(20, FontWeight.Bold), color = palette.ink, modifier = Modifier.weight(1f))
-                if (editing || library.hasSaved || replays.isNotEmpty()) {
+                if (editing || library.hasSaved || replays.isNotEmpty() || halfHeard.isNotEmpty() || podcasts.saved.isNotEmpty() || podcasts.later.isNotEmpty()) {
                     EditTextButton(editing, small = false, onClick = actions.onToggleEdit)
                 }
                 if (!editing) HeaderIconButton(icon = PlayerIcons.Settings, contentDescription = strings.settingsTitle, onClick = actions.onOpenSettings)
@@ -312,6 +328,7 @@ internal fun MineScreen(
             LazyColumn(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp), contentPadding = bottom) {
                 history()
                 later()
+                savedPodcasts(26)
                 songs(26)
                 people(26)
                 stations(26)
@@ -419,7 +436,7 @@ private fun nextShowOf(name: String, now: Instant): String? {
 
 /** 编辑时格子左上角的 ✕。 */
 @Composable
-private fun RemoveBadge(modifier: Modifier = Modifier) {
+internal fun RemoveBadge(modifier: Modifier = Modifier) {
     val palette = radikoPalette()
     Box(modifier = modifier.size(22.dp).background(palette.page, CircleShape).border(1.dp, palette.ink3, CircleShape), contentAlignment = Alignment.Center) {
         Icon(PlayerIcons.Close, contentDescription = null, tint = palette.ink, modifier = Modifier.size(11.dp))

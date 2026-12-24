@@ -324,6 +324,9 @@ class PlayerViewModel internal constructor(
         playStation(lastStationId)
     }
 
+    /** 定时关闭到点了：在放播客的也要停。 */
+    var onSleep: () -> Unit = {}
+
     fun setSleepTimer(durationMinutes: Int?) {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
@@ -337,6 +340,7 @@ class PlayerViewModel internal constructor(
         sleepTimerJob = scope.launch {
             delay(durationMinutes * 60_000L)
             stop()
+            onSleep()
             _state.update { current ->
                 current.copy(sleepTimerEndsAtMillis = null)
             }
@@ -360,6 +364,26 @@ class PlayerViewModel internal constructor(
         val start = parseTokyoCompactTimestamp(program.startAt) ?: return
         val station = StationRegistry.getStation(program.stationId) ?: return
         goTo(station, program, start + offset, play = autoPlay)
+    }
+
+    /** 要放播客：和广播一样先看网络设置（只用 Wi-Fi、用流量前确认），可以了再 [start]。[title] 写在确认框里。 */
+    fun requestPodcast(title: String, start: () -> Unit) = requestPlayback(title, bypassCellularConfirmation = false, start = start)
+
+    /** 去听播客了：广播收掉，不再有「正在放的台」。播放器原样留给播客接着用。 */
+    fun handOver() {
+        captureTimefreePosition()
+        pendingPlayback = null
+        recoveryJob?.cancel()
+        recoveryJob = null
+        activePlayJob?.cancel()
+        activePlayJob = null
+        programRefreshJob?.cancel()
+        programRefreshJob = null
+        activeTarget = null
+        playerHasSession = false
+        _state.update {
+            it.copy(currentStation = null, currentProgram = null, isPlaying = false, isLoading = false, pendingMobileDataStationId = null, error = null, mode = PlaybackMode.Live)
+        }
     }
 
     /** 连着听时系统控件上显示整个话题；null 是照正在放的那一档。 */
@@ -863,7 +887,7 @@ class PlayerViewModel internal constructor(
             .firstOrNull { it in currentStation.areaIds }
             ?: currentStation.areaIds.firstOrNull()
             ?: return
-        val stations = StationRegistry.getStationsForArea(cycleAreaId)
+        val stations = StationRegistry.getStationsForArea(cycleAreaId).filterNot { it.eventOnly }
         if (stations.isEmpty()) {
             return
         }

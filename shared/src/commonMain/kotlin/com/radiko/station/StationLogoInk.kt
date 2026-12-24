@@ -99,7 +99,7 @@ internal val stationLogoInk: Map<String, LogoInk> = mapOf(
     "HI-SIX" to LogoInk(1.5875f, 0f, 0.1437f, 1f, 0.8688f),
     "JOFK" to LogoInk(2.5625f, 0f, 0.0187f, 1f, 0.975f),
     "JOZK" to LogoInk(2.5625f, 0f, 0.0187f, 1f, 0.975f),
-    "RKB" to LogoInk(2.95f, 0f, 0.1062f, 1f, 0.75f),
+    "RKB" to LogoInk(2.3813f, 0.0026f, 0.0375f, 0.9974f, 0.9625f),
     "KBC" to LogoInk(3.5187f, 0f, 0.2188f, 1f, 0.775f),
     "LOVEFM" to LogoInk(3.2313f, 0f, 0.275f, 1f, 0.7625f),
     "CROSSFM" to LogoInk(3.5187f, 0f, 0.2062f, 1f, 0.7875f),
@@ -122,4 +122,5 @@ internal val stationLogoInk: Map<String, LogoInk> = mapOf(
     "RN1" to LogoInk(3.0875f, 0f, 0.2813f, 0.998f, 0.7f),
     "RN2" to LogoInk(2.3375f, 0f, 0.1f, 1f, 0.9313f),
     "JOAK-FM" to LogoInk(2.5625f, 0f, 0.0187f, 1f, 0.975f),
+    "OC1" to LogoInk(2.3f, 0f, 0.0313f, 1f, 0.9688f),
 )

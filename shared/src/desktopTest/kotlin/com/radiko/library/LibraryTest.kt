@@ -1,5 +1,7 @@
 package com.radiko.library
 
+import com.radiko.podcast.LaterEntry
+import com.radiko.podcast.PodcastLibrary
 import com.radiko.later.LaterPlayer
 import com.radiko.people.Person
 import com.radiko.program.parseTokyoCompactTimestamp
@@ -104,7 +106,7 @@ class LibraryTest {
         val played = mutableListOf<Playing>()
         val foreground = MutableStateFlow(true)
         var stops = 0
-        val player = LaterPlayer(library, state, ended, { program, offset -> played += Playing(program, offset) }, { stops++; state.value = state.value.copy(isPlaying = false) }, clock, foreground)
+        val player = LaterPlayer(library, PodcastLibrary(load = { "" }, save = {}, clock = clock), state, ended, { program, offset -> played += Playing(program, offset) }, { stops++; state.value = state.value.copy(isPlaying = false) }, {}, clock, foreground)
         val scope = CoroutineScope(Dispatchers.Default + Job())
         player.start(scope)
         delay(80)
@@ -123,7 +125,7 @@ class LibraryTest {
         ended.emit(lastWeek.program())
         delay(80)
         val next = player.upNext.value!!
-        assertEquals(yesterday, next.item)
+        assertEquals(yesterday, (next.entry as LaterEntry.Radio).item)
         assertEquals(listOf(yesterday, upcoming), library.state.value.later)
         assertTrue(played.isEmpty()) // 前台先倒数
         next.putBack()

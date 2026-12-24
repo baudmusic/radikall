@@ -3,6 +3,8 @@ package com.radiko.desktop
 import com.radiko.i18n.AppLocalizer
 import com.radiko.settings.AppLanguage
 import com.radiko.station.logoUrl
+import com.radiko.i18n.episodeStepLabels
+import com.radiko.podcast.PodcastNow
 import com.radiko.ui.viewmodel.PlayerState
 import com.sun.jna.CallbackReference
 import com.sun.jna.Native
@@ -78,6 +80,9 @@ class WindowsTaskbarPreviewController(
 
     private var currentState: PlayerState = PlayerState()
 
+    /** 在听播客：缩略图、提示、三个按钮都是播客的。 */
+    private var currentPodcast: PodcastNow? = null
+
     fun attach(window: Window) {
         if (!Platform.isWindows()) {
             return
@@ -101,9 +106,11 @@ class WindowsTaskbarPreviewController(
 
     fun update(
         state: PlayerState,
+        podcast: PodcastNow? = currentPodcast,
         language: AppLanguage = currentLanguage,
     ) {
         currentState = state
+        currentPodcast = podcast
         currentLanguage = language
         refreshThumbnailSource(state)
 
@@ -288,14 +295,15 @@ class WindowsTaskbarPreviewController(
             return
         }
 
-        val title = currentState.currentProgram?.title?.takeIf { it.isNotBlank() }
+        val title = currentPodcast?.title
+            ?: currentState.currentProgram?.title?.takeIf { it.isNotBlank() }
             ?: currentState.currentStation?.name
             ?: "Radikall"
         taskbar.setThumbnailTooltip(nativeHwnd, title)
     }
 
     private fun refreshThumbnailSource(state: PlayerState) {
-        val targetLogoUrl = state.currentStation?.logoUrl
+        val targetLogoUrl = currentPodcast?.cover ?: state.currentStation?.logoUrl
         if (targetLogoUrl == currentLogoUrl) {
             return
         }
@@ -341,31 +349,34 @@ class WindowsTaskbarPreviewController(
     @Suppress("UNCHECKED_CAST")
     private fun createThumbButtons(state: PlayerState): Array<THUMBBUTTON> {
         val buttons = THUMBBUTTON().toArray(3) as Array<THUMBBUTTON>
+        val podcast = currentPodcast
         val stationSelected = state.currentStation != null
         val strings = AppLocalizer.strings(currentLanguage)
+        val (previousEpisode, nextEpisode) = episodeStepLabels(currentLanguage)
+        val playing = podcast?.playing ?: state.isPlaying
 
         buttons[0].apply {
             dwMask = THB_FLAGS or THB_ICON or THB_TOOLTIP
             iId = BUTTON_PREVIOUS
             hIcon = previousIcon
-            setTip(strings.previousStation)
-            dwFlags = if (stationSelected) THBF_ENABLED else THBF_DISABLED
+            setTip(if (podcast != null) previousEpisode else strings.previousStation)
+            dwFlags = if (podcast?.hasPrevious ?: stationSelected) THBF_ENABLED else THBF_DISABLED
             write()
         }
         buttons[1].apply {
             dwMask = THB_FLAGS or THB_ICON or THB_TOOLTIP
             iId = BUTTON_PLAY_PAUSE
-            hIcon = if (state.isPlaying) pauseIcon else playIcon
-            setTip(if (state.isPlaying) strings.pause else strings.play)
-            dwFlags = if (stationSelected) THBF_ENABLED else THBF_DISABLED
+            hIcon = if (playing) pauseIcon else playIcon
+            setTip(if (playing) strings.pause else strings.play)
+            dwFlags = if (podcast != null || stationSelected) THBF_ENABLED else THBF_DISABLED
             write()
         }
         buttons[2].apply {
             dwMask = THB_FLAGS or THB_ICON or THB_TOOLTIP
             iId = BUTTON_NEXT
             hIcon = nextIcon
-            setTip(strings.nextStation)
-            dwFlags = if (stationSelected) THBF_ENABLED else THBF_DISABLED
+            setTip(if (podcast != null) nextEpisode else strings.nextStation)
+            dwFlags = if (podcast?.hasNext ?: stationSelected) THBF_ENABLED else THBF_DISABLED
             write()
         }
 

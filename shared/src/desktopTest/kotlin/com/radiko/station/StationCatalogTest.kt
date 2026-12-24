@@ -16,7 +16,7 @@ class StationCatalogTest {
         assertEquals(StationRegistry.allStations.size, all.size)
         assertEquals(all.size, all.toSet().size)
         assertEquals(StationSectionKind.NATIONWIDE, sections.first().kind)
-        assertEquals(listOf("JOAK-FM", "RN1", "RN2"), sections.first().stations.map { it.id })
+        assertEquals(listOf("JOAK-FM", "OC1", "RN1", "RN2"), sections.first().stations.map { it.id })
     }
 
     @Test

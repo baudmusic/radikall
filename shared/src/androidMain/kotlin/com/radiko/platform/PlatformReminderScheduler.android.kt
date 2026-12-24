@@ -24,6 +24,7 @@ import com.radiko.ui.viewmodel.RadikoAppGraph
 actual object PlatformReminderScheduler {
     const val EXTRA_REMINDER_ID = "radikall.reminder_id"
     const val EXTRA_PLAY_STATION = "radikall.play_station"
+    const val EXTRA_OPEN_PODCAST = "radikall.open_podcast"
     private const val PREF_SCHEDULED = "reminders.scheduled"
     internal const val CHANNEL_ID = "program_reminders"
 
@@ -61,6 +62,22 @@ actual object PlatformReminderScheduler {
         if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             permissionRequester?.invoke()
         }
+    }
+
+    actual fun notifyEpisode(title: String, body: String, channelId: String, episodeId: String) {
+        val context = AndroidPlatformContext.requireContext()
+        val strings = AppLocalizer.strings(RadikoAppGraph.settingsRepository.state.value.language)
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, strings.reminderChannelName, NotificationManager.IMPORTANCE_HIGH))
+        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(EXTRA_OPEN_PODCAST, channelId)
+        } ?: return
+        val content = PendingIntent.getActivity(context, episodeId.hashCode(), launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        @Suppress("DEPRECATION")
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, CHANNEL_ID) else Notification.Builder(context)
+        val notification = builder.setSmallIcon(context.applicationInfo.icon).setContentTitle(title).setContentText(body).setContentIntent(content).setAutoCancel(true).build()
+        runCatching { manager.notify(episodeId.hashCode(), notification) }
     }
 
     private fun alarmIntent(context: Context, id: String): PendingIntent {

@@ -73,6 +73,7 @@ internal class AppActions(
     val openReader: (ReaderText) -> Unit = {},
     /** 今日话题里的一个话题。 */
     val openTopic: (topic: Topic, dayKey: String, areaId: String) -> Unit = { _, _, _ -> },
+    val podcasts: PodcastActions = PodcastActions(),
 )
 
 /** 歌在这一档的这个时刻播过。 */

@@ -93,6 +93,10 @@ internal sealed interface Sheet {
         override val key get() = "topic:${topic.id}"
     }
 
+    data class Podcast(val channel: com.radiko.podcast.ChannelRef) : Sheet {
+        override val key get() = "podcast:${channel.id}"
+    }
+
     data class Discover(val page: DiscoverPage) : Sheet {
         override val key get() = "discover:$page"
     }

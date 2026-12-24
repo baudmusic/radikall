@@ -44,11 +44,15 @@ fun main() = application {
     val settingsRepository = remember { RadikoAppGraph.settingsRepository }
     val playerState by playerViewModel.state.collectAsState()
     val settingsState by settingsRepository.state.collectAsState()
+    val podcastPlayer = remember { RadikoAppGraph.podcastPlayer }
+    val podcast by remember { podcastPlayer.now }.collectAsState(null)
+    // 在听播客时，托盘和任务栏的按钮管播客。
+    fun toggle() = if (podcastPlayer.state.value.episode != null) podcastPlayer.toggle() else playerViewModel.togglePlayback()
     val taskbarPreviewController = remember {
         WindowsTaskbarPreviewController(
-            onPreviousStation = playerViewModel::playPreviousStation,
-            onTogglePlayback = playerViewModel::togglePlayback,
-            onNextStation = playerViewModel::playNextStation,
+            onPreviousStation = { if (podcastPlayer.state.value.episode != null) podcastPlayer.step(-1) else playerViewModel.playPreviousStation() },
+            onTogglePlayback = ::toggle,
+            onNextStation = { if (podcastPlayer.state.value.episode != null) podcastPlayer.step(1) else playerViewModel.playNextStation() },
         )
     }
     val desktopPreferences = remember { DesktopWindowPreferences() }
@@ -75,7 +79,8 @@ fun main() = application {
         height = (screenSize.height * 0.8).toInt().dp,
     )
     val windowState = rememberWindowState(size = defaultWindowSize)
-    val windowTitle = playerState.currentProgram?.title?.takeIf { it.isNotBlank() }
+    val windowTitle = podcast?.title
+        ?: playerState.currentProgram?.title?.takeIf { it.isNotBlank() }
         ?: playerState.currentStation?.name
         ?: "Radikall"
     val handleCloseRequest = {
@@ -117,10 +122,11 @@ fun main() = application {
             playerState.currentStation?.id,
             playerState.currentProgram?.title,
             playerState.isPlaying,
+            podcast,
             settingsState.language,
         ) {
-            taskbarPreviewController.update(playerState, settingsState.language)
-            trayController.update(playerState, settingsState.language)
+            taskbarPreviewController.update(playerState, podcast, settingsState.language)
+            trayController.update(playerState, podcast, settingsState.language)
         }
 
         LaunchedEffect(windowTitle) {
@@ -246,8 +252,9 @@ fun main() = application {
         TrayPopupWindow(
             anchor = anchor,
             playerState = playerState,
+            podcast = podcast,
             settings = settingsState,
-            onTogglePlayback = playerViewModel::togglePlayback,
+            onTogglePlayback = ::toggle,
             onOpenApp = trayController::showMainWindow,
             onQuit = ::exitApplication,
             onDismiss = { trayPopupAnchor = null },

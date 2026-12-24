@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import com.radiko.content.ChapterKind
 import com.radiko.i18n.AppStrings
 import com.radiko.discover.plays
+import com.radiko.podcast.Episode
 import com.radiko.i18n.appStrings
 import com.radiko.program.ProgramStatus
 import com.radiko.program.broadcastDayKey
@@ -81,7 +82,7 @@ import kotlinx.coroutines.delay
 internal val WideLayoutBreakpoint = 980.dp
 
 /** 宽屏里再宽到这个程度，「可收听地区」单独成一列；不够宽时放到日志下面。 */
-private val ThreeColumnBreakpoint = 1200.dp
+internal val ThreeColumnBreakpoint = 1200.dp
 
 /**
  * 宽屏三栏时，正文区（顶栏以下，含上下内边距 20 + 16）至少这么高就改用方案 C：
@@ -121,6 +122,8 @@ fun NowPlayingSheet(
     /** 新版导览：播放页第一次打开时（手机）推上来以后整页轻轻下沉 16dp 再弹回去，提示可以下拉收起。 */
     dipPending: Boolean = false,
     onDipShown: () -> Unit = {},
+    /** 在听播客：这一页换成播客的（[PodcastPage]）。 */
+    podcast: Episode? = null,
 ) {
     val drag = dragState ?: remember { SheetDragState() }
     LaunchedEffect(isVisible) {
@@ -128,8 +131,8 @@ fun NowPlayingSheet(
     }
     // 直播字幕只在播放页开着时转写。
     val subtitleController = remember { RadikoAppGraph.subtitleController }
-    DisposableEffect(isVisible) {
-        subtitleController.setPlayerPageOpen(isVisible)
+    DisposableEffect(isVisible, podcast == null) {
+        subtitleController.setPlayerPageOpen(isVisible && podcast == null)
         onDispose { subtitleController.setPlayerPageOpen(false) }
     }
     // 手机上推上来 0.46 秒、收起 0.38 秒（canvas「手机端动效」第 5 条）；桌面照旧。
@@ -138,6 +141,10 @@ fun NowPlayingSheet(
         enter = if (touchMotion) slideInVertically(RadikoMotion.sheetOpen()) { it } else slideInVertically(initialOffsetY = { it }),
         exit = if (touchMotion) slideOutVertically(RadikoMotion.sheetClose()) { it } else slideOutVertically(targetOffsetY = { it }),
     ) {
+        if (podcast != null) {
+            PodcastPage(podcast, drag, onDismiss)
+            return@AnimatedVisibility
+        }
         val strings = appStrings()
         val palette = radikoPalette()
         val now = rememberNow(5_000L)
@@ -329,7 +336,7 @@ fun NowPlayingSheet(
                 when (kind) {
                     SubtitleSlot.Panel -> last?.let { SubtitlePanel(it, topic, playerState.isPlaying, playerState.isLoading, onExpand, subtitlesModifier, wide) }
                     SubtitleSlot.UpNext -> lastNext?.let { next ->
-                        UpNextCard(next, library, onPlay = { laterPlayer.play(next.item) }, onStay = laterPlayer::stay, onPutBack = next.putBack, modifier = subtitlesModifier.padding(bottom = 18.dp))
+                        UpNextCard(next, library, onPlay = { laterPlayer.play(next.entry) }, onStay = laterPlayer::stay, onPutBack = next.putBack, modifier = subtitlesModifier.padding(bottom = 18.dp))
                     }
                     SubtitleSlot.Prompt -> LiveSubtitlePrompt(subtitlesModifier) { subtitleController.setLive(true) }
                 }

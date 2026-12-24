@@ -93,6 +93,19 @@ import com.radiko.discover.ChainNow
 import com.radiko.discover.Topic
 import com.radiko.discover.isFresh
 import com.radiko.discover.toProgram
+import com.radiko.i18n.podcastStrings
+import com.radiko.podcast.ChannelRef
+import com.radiko.podcast.Episode
+import com.radiko.podcast.LaterEntry
+import com.radiko.podcast.PodcastError
+import com.radiko.share.episodeLink
+import com.radiko.share.podcastLink
+import com.radiko.station.hasEventToday
+import com.radiko.station.withEvents
+import com.radiko.subtitles.TranslateKind
+import com.radiko.translate.TextFormat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.map
 import com.radiko.i18n.appStrings
 import com.radiko.i18n.discoverStrings
 import com.radiko.platform.ConnectionType
@@ -226,6 +239,26 @@ fun HomeScreen(
     }
     /** 打开播放页。连着听时换来换去，不取每个台的节目表和歌。 */
     fun openPlayer(stationId: String) = nowPlayingViewModel.show(stationId, load = chainPlayer.chain.value == null)
+    // 播客（canvas「Radikall 播客」）。
+    val podcastPlayer = remember { RadikoAppGraph.podcastPlayer }
+    val podcastLibrary = remember { RadikoAppGraph.podcastLibrary }
+    val podcastState by podcastLibrary.state.collectAsState()
+    /** 在听播客：底部播放条、播放页都换成播客的；广播这时停着。 */
+    val podcastEpisode by remember { podcastPlayer.state.map { it.episode }.distinctUntilChanged() }.collectAsState(podcastPlayer.state.value.episode)
+    var discoverSide by rememberSaveable { mutableStateOf(DiscoverSide.Radio) }
+    val finderState = remember { PodcastFinderState() }
+    val podcastScroll = rememberScrollState()
+    val pcopy = podcastStrings()
+    val episodeNames = rememberEpisodeNames()
+    val podcastTitle = podcastEpisode?.let { episodeNames.of(it, plain = true).text }
+    podcastEpisode?.let { WantTexts(episodeNames.translate, episodeNames.translate.auto(TranslateKind.Episode), TextFormat.Text, it.channelTitle, listOfNotNull(episodeNames.source(it))) }
+    // 通知栏上写的、「听到哪里」记着的标题，和现在界面上写的一样。
+    LaunchedEffect(podcastTitle, episodeNames) { podcastPlayer.titleOf = { episodeNames.of(it, plain = true).text } }
+    // 没有标题的一集用看点当标题：没打开播放页时也要取。
+    LaunchedEffect(podcastEpisode?.id) {
+        val episode = podcastEpisode ?: return@LaunchedEffect
+        if (episode.isUntitled && episode.hasChapters) runCatching { RadikoAppGraph.podcastRepository.chapters(episode.id) }.onFailure { if (it is CancellationException) throw it }
+    }
     // 离开搜索（换分区、去播放页、设提醒）时先让搜索框失去焦点、收起键盘：
     // 不然输入框的光标小水滴会留在播放页上面，键盘收起时还会让播放页推上来的动画卡一下。
     val focusManager = LocalFocusManager.current
@@ -256,7 +289,7 @@ fun HomeScreen(
         sheets.open(sheet, inside)
     }
     fun openDetail(target: DetailTarget) = openSheet(Sheet.Program(target))
-    fun offerUndo(label: String, button: String? = null, more: Pair<String, () -> Unit>? = null, restore: () -> Unit) {
+    fun offerUndo(label: String, button: String? = null, more: Pair<String, () -> Unit>? = null, restore: (() -> Unit)?) {
         undo = UndoOffer(Clock.System.now().toEpochMilliseconds(), label, button, more, restore)
     }
     // 搜索框所在的页面还在不在屏幕上：手机上只在「搜索」分区，桌面上顶栏一直在（宽窄在下面量好后写进来）。
@@ -283,11 +316,22 @@ fun HomeScreen(
     val laterPlayer = remember { RadikoAppGraph.laterPlayer }
     val upNext by laterPlayer.upNext.collectAsState()
     LaunchedEffect(saved) { laterPlayer.finished.collect { done -> offerUndo(saved.finished, saved.putBack, restore = done.putBack) } }
-    fun playLater(item: LaterItem) {
+    /** 播客的播放页。 */
+    fun openPodcastPage() {
+        if (podcastPlayer.state.value.episode == null) return
+        sheets.dismiss()
+        nowPlayingViewModel.show("", load = false)
+    }
+    fun playEpisode(episode: Episode, list: List<Episode>?, at: Double?) {
+        leaveSearchField()
+        podcastPlayer.play(episode, list, at)
+        openPodcastPage()
+    }
+    fun playLater(entry: LaterEntry) {
         leaveSearchField()
         sheets.dismiss()
-        laterPlayer.play(item)
-        openPlayer(item.stationId)
+        laterPlayer.play(entry)
+        if (entry is LaterEntry.Radio) openPlayer(entry.item.stationId) else openPodcastPage()
     }
     /** 加到稍后听；已经在里面的移出去。都能撤销。 */
     fun toggleLater(item: LaterItem) {
@@ -299,9 +343,27 @@ fun HomeScreen(
             offerUndo(saved.addedToLater, more = saved.goSee to { openSheet(Sheet.Later) }) { libraryRepository.removeLater(item.key) }
         }
     }
-    fun removeLater(item: LaterItem) {
-        val index = libraryRepository.removeLater(item.key)
-        if (index >= 0) offerUndo(saved.removedFromLater) { libraryRepository.restoreLater(item, index) }
+    fun toggleLater(episode: Episode) {
+        val index = podcastLibrary.removeLater(episode.id)
+        if (index >= 0) {
+            offerUndo(saved.removedFromLater) { podcastLibrary.restoreLater(episode, index) }
+        } else {
+            podcastLibrary.addLater(episode)
+            offerUndo(saved.addedToLater, more = saved.goSee to { openSheet(Sheet.Later) }) { podcastLibrary.removeLater(episode.id) }
+        }
+    }
+    fun removeLater(entry: LaterEntry) = when (entry) {
+        is LaterEntry.Radio -> {
+            val index = libraryRepository.removeLater(entry.item.key)
+            if (index >= 0) offerUndo(saved.removedFromLater) { libraryRepository.restoreLater(entry.item, index) }
+            Unit
+        }
+        is LaterEntry.Podcast -> toggleLater(entry.episode)
+    }
+    fun unsavePodcast(id: String, title: String): Boolean {
+        val (item, index) = podcastLibrary.unsave(id) ?: return false
+        offerUndo(strings.removedFavorite(title)) { podcastLibrary.restoreSaved(item, index) }
+        return true
     }
     fun removeSong(song: SavedSong) {
         val index = libraryRepository.removeSong(song)
@@ -312,7 +374,7 @@ fun HomeScreen(
     val clipboard = LocalClipboardManager.current
     val uiScope = rememberCoroutineScope()
     // 搜到的电台：和以前首页的电台搜索一样跨区（台名、台号、地区名）。
-    val stationMatches = remember(searchState.query) {
+    val allMatches = remember(searchState.query) {
         if (searchState.query.isBlank()) emptyList() else StationCatalog.sections(ALL_AREAS_ID, searchState.query).flatMap { it.stations }
     }
     val searchActions = SearchActions(
@@ -409,8 +471,21 @@ fun HomeScreen(
             if (index >= 0) offerUndo(strings.removedFromHistory) { libraryRepository.restoreHistory(entry, index) }
         },
         onPlayLater = ::playLater,
-        onOpenLater = { openDetail(DetailTarget(it.stationId, it.title, it.performer, it.startAt, it.endAt, it.imageUrl)) },
+        onOpenLater = { entry ->
+            when (entry) {
+                is LaterEntry.Radio -> openDetail(entry.item.run { DetailTarget(stationId, title, performer, startAt, endAt, imageUrl) })
+                is LaterEntry.Podcast -> openSheet(Sheet.Podcast(entry.episode.channel))
+            }
+        },
         onRemoveLater = ::removeLater,
+        podcasts = PodcastMineActions(
+            onForget = { item -> podcastLibrary.forget(item.id)?.let { gone -> offerUndo(pcopy.forgotten) { podcastLibrary.restoreHeard(gone) } } },
+            onDismiss = { podcast, episode ->
+                podcastLibrary.setNewSince(podcast.id, episode.publishedAt)
+                offerUndo(pcopy.dismissed) { podcastLibrary.setNewSince(podcast.id, podcast.newSince) }
+            },
+            onRemoveSaved = { unsavePodcast(it.id, it.title) },
+        ),
         onOpenSong = { openSheet(Sheet.Song(it.ref, null)) },
         onRemoveSong = ::removeSong,
         onOpenPerson = { openSheet(Sheet.Person(it.name, it.imageUrl)) },
@@ -477,6 +552,12 @@ fun HomeScreen(
             delay(30_000L)
             value = Clock.System.now()
         }
+    }
+    // 活动频道平时不列，有活动的那天才出现。
+    val eventOn = remember(nowPrograms, clockNow) { StationRegistry.allStations.filter { it.eventOnly && hasEventToday(nowPrograms[it.id], clockNow) }.map { it.id }.toSet() }
+    val stationMatches = remember(allMatches, eventOn) { allMatches.withEvents { it.id in eventOn } }
+    val stationSections = remember(stationState.sections, eventOn) {
+        stationState.sections.map { section -> section.copy(stations = section.stations.withEvents { it.id in eventOn }) }.filter { it.stations.isNotEmpty() }
     }
     val topicDay = topicDays[topicArea]?.takeIf { askedArea == topicArea || it.isFresh(clockNow) }
     val discover = remember(topicDay, askedArea == topicArea, trend, searchState.popular, searchState.popularAreaId, topicArea, clockNow, chainNow, chartTab, strings) {
@@ -576,9 +657,9 @@ fun HomeScreen(
 
     val haptic = rememberTouchHaptic()
     // 换地区、第一次有卡片时，前 8 张依次淡入（只在手机上，见 staggeredEnter）。
-    val enterStartedAt = remember(stationState.currentAreaId, stationState.sections.isNotEmpty()) { TimeSource.Monotonic.markNow() }
-    val enterIndex = remember(stationState.sections) {
-        stationState.sections.flatMap { it.stations }.withIndex().associate { (index, station) -> station.id to index }
+    val enterStartedAt = remember(stationState.currentAreaId, stationSections.isNotEmpty()) { TimeSource.Monotonic.markNow() }
+    val enterIndex = remember(stationSections) {
+        stationSections.flatMap { it.stations }.withIndex().associate { (index, station) -> station.id to index }
     }
     // 手机上播放页推上来时，主页退到后面缩小一点，跟着往下拖的距离慢慢回来（canvas「手机端动效」第 5 条）。
     val sheetDrag = remember { SheetDragState() }
@@ -600,9 +681,70 @@ fun HomeScreen(
         var rootOffset by remember { mutableStateOf(Offset.Zero) }
         var notice by remember { mutableStateOf<Notice?>(null) }
         val openSettings by rememberUpdatedState(onOpenSettings)
-        val latestToggleLater by rememberUpdatedState<(LaterItem) -> Unit>(::toggleLater)
+        val latestToggleLater by rememberUpdatedState<(LaterItem) -> Unit> { toggleLater(it) }
         val latestOpenSheet by rememberUpdatedState<(Sheet, Boolean) -> Unit>(::openSheet)
+        /** 播客的动作：每次重组都是最新的，下面那两份一直记着的从这里转一道。 */
+        val podcastDo by rememberUpdatedState(
+            PodcastActions(
+                playLatest = { channel -> if (podcastPlayer.playLatest(channel.id)?.also { if (it) openPodcastPage() } == false) notice = Notice(Clock.System.now().toEpochMilliseconds(), pcopy.loadFailed) },
+                play = ::playEpisode,
+                resume = { item ->
+                    when (podcastPlayer.resume(item.id)) {
+                        PodcastError.Gone -> notice = Notice(Clock.System.now().toEpochMilliseconds(), pcopy.goneError)
+                        PodcastError.Network -> notice = Notice(Clock.System.now().toEpochMilliseconds(), pcopy.loadFailed)
+                        null -> if (podcastPlayer.state.value.episode?.id == item.id) openPodcastPage()
+                    }
+                },
+                toggleSaved = { channel -> if (!unsavePodcast(channel.id, channel.title)) podcastLibrary.save(channel) },
+                setAlerts = { channel, on ->
+                    if (on) {
+                        PlatformReminderScheduler.requestPermission()
+                        podcastLibrary.save(channel)
+                        notice = Notice(Clock.System.now().toEpochMilliseconds(), pcopy.alertsNote)
+                    }
+                    podcastLibrary.setAlerts(channel.id, on)
+                },
+                toggleLater = { toggleLater(it) },
+                shareChannel = { id ->
+                    clipboard.setText(AnnotatedString(podcastLink(id)))
+                    notice = Notice(Clock.System.now().toEpochMilliseconds(), pcopy.linkCopied)
+                },
+                shareEpisode = { id, seconds ->
+                    clipboard.setText(AnnotatedString(episodeLink(id, seconds.toInt())))
+                    notice = Notice(Clock.System.now().toEpochMilliseconds(), pcopy.linkCopied)
+                },
+            ),
+        )
+        // 打开「我的」时看收藏的播客有没有更新；开了提醒的有新的一集时告诉一声。
+        val podcastUpdates = remember { RadikoAppGraph.podcastUpdates }
+        LaunchedEffect(tab == MainTab.Mine) { if (tab == MainTab.Mine) podcastUpdates.checkAll() }
+        val latestNames by rememberUpdatedState(episodeNames)
+        LaunchedEffect(pcopy) {
+            podcastUpdates.found.collect { new ->
+                val label = pcopy.newEpisode(latestNames.of(new.episode, plain = true).text)
+                PlatformReminderScheduler.notifyEpisode(new.podcast.title, label, new.podcast.id, new.episode.id)
+                undo = UndoOffer(Clock.System.now().toEpochMilliseconds(), label, more = saved.goSee to { latestOpenSheet(Sheet.Podcast(new.podcast.ref), false) }, restore = null)
+            }
+        }
+        // 点了「有新的一集」的通知进来的。
+        val podcastToOpen by RadikoAppGraph.podcastToOpen.collectAsState()
+        LaunchedEffect(podcastToOpen) {
+            val id = podcastToOpen ?: return@LaunchedEffect
+            RadikoAppGraph.podcastToOpen.value = null
+            latestOpenSheet(Sheet.Podcast(podcastLibrary.state.value.savedOf(id)?.ref ?: ChannelRef(id, "", "", null)), false)
+        }
         fun actionsFor(inside: Boolean) = AppActions(
+            podcasts = PodcastActions(
+                openChannel = { latestOpenSheet(Sheet.Podcast(it), inside) },
+                playLatest = { podcastDo.playLatest(it) },
+                play = { episode, list, at -> podcastDo.play(episode, list, at) },
+                resume = { podcastDo.resume(it) },
+                toggleSaved = { podcastDo.toggleSaved(it) },
+                setAlerts = { channel, on -> podcastDo.setAlerts(channel, on) },
+                toggleLater = { podcastDo.toggleLater(it) },
+                shareChannel = { podcastDo.shareChannel(it) },
+                shareEpisode = { id, seconds -> podcastDo.shareEpisode(id, seconds) },
+            ),
             say = { text -> notice = Notice(Clock.System.now().toEpochMilliseconds(), text) },
             openTranslateSettings = {
                 sheets.dismiss()
@@ -760,24 +902,35 @@ fun HomeScreen(
                         favoriteStationIds = favoriteStationIds,
                         actions = searchActions,
                         discover = discover,
-                        discoverScroll = discoverScroll,
-                        modifier = if (wide) Modifier else Modifier.statusBarsPadding(),
-                        hint = if (tourState.welcomeSeen && !tourState.searchHintSeen) {
-                            {
-                                SearchHint(
-                                    onTry = { query ->
-                                        searchActions.onQueryChange(query)
-                                        searchActions.onSubmit(query)
-                                    },
-                                    onClose = tourRepository::dismissSearchHint,
-                                )
-                            }
-                        } else {
-                            null
+                        discoverHome = {
+                            DiscoverHome(
+                                model = discover,
+                                podcasts = finderState,
+                                side = discoverSide,
+                                onSide = { discoverSide = it },
+                                wide = wide,
+                                scroll = discoverScroll,
+                                podcastScroll = podcastScroll,
+                                hint = if (tourState.welcomeSeen && !tourState.searchHintSeen) {
+                                    {
+                                        SearchHint(
+                                            onTry = { query ->
+                                                searchActions.onQueryChange(query)
+                                                searchActions.onSubmit(query)
+                                            },
+                                            onClose = tourRepository::dismissSearchHint,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                            )
                         },
+                        modifier = if (wide) Modifier else Modifier.statusBarsPadding(),
                     )
                     MainTab.Mine -> MineScreen(
                         library = library,
+                        podcasts = podcastState,
                         wide = wide,
                         playingStationId = playerState.currentStation?.id,
                         editing = mineEditing,
@@ -787,7 +940,7 @@ fun HomeScreen(
                     MainTab.Radio -> Column(modifier = Modifier.fillMaxSize()) {
                     if (showHeader && !wide) header()
                     Box(modifier = Modifier.weight(1f)) {
-                    if (stationState.isEmpty) {
+                    if (stationSections.isEmpty()) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
                             contentAlignment = Alignment.Center,
@@ -818,7 +971,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(if (wide) 16.dp else 10.dp),
                             verticalArrangement = Arrangement.spacedBy(if (wide) 16.dp else 10.dp),
                         ) {
-                            stationState.sections.forEachIndexed { sectionIndex, section ->
+                            stationSections.forEachIndexed { sectionIndex, section ->
                                 strings.stationSectionTitle(section)?.let { title ->
                                     item(
                                         key = "header:${section.key}",
@@ -875,7 +1028,18 @@ fun HomeScreen(
                     // 刚按下还没查到节目时，播放条先用首页列表里这个台正在播的节目，不显示空的提示语。
                     val barProgram = playerState.currentProgram
                         ?: playerState.currentStation?.let { nowPrograms[it.id].programAt(clockNow) }
-                    PlayerBar(
+                    podcastEpisode?.let { episode ->
+                        PodcastBar(
+                            episode = episode,
+                            title = podcastTitle.orEmpty(),
+                            wide = wide,
+                            drivingMode = drivingModeEnabled,
+                            applyNavigationBarPadding = wide || drivingModeEnabled,
+                            onOpen = ::openPodcastPage,
+                            modifier = Modifier.align(Alignment.BottomCenter),
+                        )
+                    }
+                    if (podcastEpisode == null) PlayerBar(
                         playerState = playerState,
                         onTogglePlayback = {
                             haptic()
@@ -956,7 +1120,7 @@ fun HomeScreen(
                 },
             )
 
-            TourScope(active = nowPlayingState.isVisible && !nowPlayingState.isScheduleVisible && sheets.pages.isEmpty() && reminderDraft == null) {
+            TourScope(active = nowPlayingState.isVisible && podcastEpisode == null && !nowPlayingState.isScheduleVisible && sheets.pages.isEmpty() && reminderDraft == null) {
             NowPlayingSheet(
                 isVisible = nowPlayingState.isVisible,
                 playerState = playerState,
@@ -979,6 +1143,7 @@ fun HomeScreen(
                 scrollToTopRequest = playerScrollToTop.intValue,
                 dipPending = tourState.welcomeSeen && !tourState.dipSeen,
                 onDipShown = tourRepository::markDip,
+                podcast = podcastEpisode,
             )
             }
 
@@ -1016,7 +1181,7 @@ fun HomeScreen(
                 SheetStack(state = sheets, wide = wide, topInset = 72.dp) { sheet ->
                     when (sheet) {
                         is Sheet.Program -> ProgramHome(sheet.target, wide, library, programActions)
-                        is Sheet.Person -> PersonPage(sheet.name, sheet.imageUrl, library, stationState.sections.flatMap { it.stations }.map { it.id }.toSet(), personActions)
+                        is Sheet.Person -> PersonPage(sheet.name, sheet.imageUrl, library, stationSections.flatMap { it.stations }.map { it.id }.toSet(), personActions)
                         is Sheet.Song -> SongCard(sheet.song, sheet.heard, wide, library, onShare = { shareSong(sheet.song, it) }, onPlay = ::playHeard)
                         is Sheet.Share -> SharePage(sheet.moment)
                         is Sheet.Read -> ReaderPage(sheet.text)
@@ -1032,6 +1197,7 @@ fun HomeScreen(
                             onPlayPart = { replay(it.toProgram(), Instant.fromEpochMilliseconds(it.parts[0].start)) },
                         )
                         is Sheet.Discover -> DiscoverFull(sheet.page, discover)
+                        is Sheet.Podcast -> PodcastHome(sheet.channel)
                         Sheet.Songs -> SongListPage(
                             library = library,
                             onOpen = { sheetActions.openSong(it.ref, null) },
@@ -1044,8 +1210,14 @@ fun HomeScreen(
                         )
                         Sheet.Later -> LaterListPage(
                             library = library,
+                            podcasts = podcastState,
                             onPlay = ::playLater,
-                            onOpen = { sheetActions.openProgram(DetailTarget(it.stationId, it.title, it.performer, it.startAt, it.endAt, it.imageUrl)) },
+                            onOpen = { entry ->
+                                when (entry) {
+                                    is LaterEntry.Radio -> sheetActions.openProgram(entry.item.run { DetailTarget(stationId, title, performer, startAt, endAt, imageUrl) })
+                                    is LaterEntry.Podcast -> sheetActions.podcasts.openChannel(entry.episode.channel)
+                                }
+                            },
                             onRemove = ::removeLater,
                             onAutoNext = libraryRepository::setLaterAutoNext,
                         )
@@ -1095,7 +1267,7 @@ fun HomeScreen(
                     UpNextCard(
                         next = next,
                         library = library,
-                        onPlay = { laterPlayer.play(next.item) },
+                        onPlay = { laterPlayer.play(next.entry) },
                         onStay = laterPlayer::stay,
                         onPutBack = next.putBack,
                         modifier = Modifier
@@ -1128,10 +1300,11 @@ fun HomeScreen(
                 },
             )
 
+            // 播放页、弹层开着时底下没有播放条和分区栏。
+            val toastBottom = if (nowPlayingState.isVisible || sheets.pages.isNotEmpty()) 28.dp else if (wide || drivingModeEnabled) 112.dp else 164.dp
             UndoToast(
                 offer = undo,
-                // 播放页、弹层开着时底下没有播放条和分区栏。
-                bottom = if (nowPlayingState.isVisible || sheets.pages.isNotEmpty()) 28.dp else if (wide || drivingModeEnabled) 112.dp else 164.dp,
+                bottom = toastBottom,
                 onUndo = {
                     haptic()
                     undo?.restore?.invoke()
@@ -1144,7 +1317,8 @@ fun HomeScreen(
                 },
             )
 
-            NoticeToast(notice = notice, bottom = if (nowPlayingState.isVisible || !wide) 40.dp else 112.dp, onDone = { notice = null })
+            // 能撤销的那条还在时，排在它上面。
+            NoticeToast(notice = notice, bottom = if (undo != null) toastBottom + 60.dp else toastBottom, onDone = { notice = null })
 
             playerState.pendingMobileDataStationId?.let { stationId ->
                 val stationName = StationRegistry.getStation(stationId)?.name ?: stationId
@@ -1368,7 +1542,8 @@ internal data class UndoOffer(
     val button: String? = null,
     /** 再多一个去处：「去看」。 */
     val more: Pair<String, () -> Unit>? = null,
-    val restore: () -> Unit,
+    /** 为 null 时没有「撤销」：只是告诉一声。 */
+    val restore: (() -> Unit)?,
 )
 
 @Composable
@@ -1403,7 +1578,7 @@ private fun BoxScope.UndoToast(offer: UndoOffer?, bottom: Dp, onUndo: () -> Unit
                     modifier = Modifier.height(36.dp).wrapContentHeight(Alignment.CenterVertically).quietClick { onMore(run) }.padding(horizontal = 12.dp),
                 )
             }
-            Text(
+            if (current.restore != null) Text(
                 current.button ?: strings.undoAction,
                 style = playerTextStyle(14, FontWeight.Bold),
                 color = palette.page,

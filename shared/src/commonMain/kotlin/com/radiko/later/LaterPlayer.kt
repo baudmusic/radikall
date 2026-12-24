@@ -2,11 +2,12 @@ package com.radiko.later
 
 import com.radiko.library.LaterItem
 import com.radiko.library.LibraryRepository
-import com.radiko.library.laterQueue
 import com.radiko.library.laterResumeAt
-import com.radiko.library.statusAt
 import com.radiko.platform.AppForeground
-import com.radiko.program.ProgramStatus
+import com.radiko.podcast.Episode
+import com.radiko.podcast.LaterEntry
+import com.radiko.podcast.PodcastLibrary
+import com.radiko.podcast.laterEntries
 import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.station.ProgramEntry
 import com.radiko.ui.viewmodel.PlaybackMode
@@ -29,7 +30,7 @@ import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 
 /** 稍后听里听完了一档，接下来放 [item]。[putBack] 把刚听完的放回去。 */
-class UpNext(val item: LaterItem, val remaining: Int, val playsAt: Instant, val putBack: () -> Unit) {
+class UpNext(val entry: LaterEntry, val remaining: Int, val playsAt: Instant, val putBack: () -> Unit) {
     companion object {
         val COUNTDOWN = 8.seconds
     }
@@ -45,11 +46,13 @@ class LaterFinished(val putBack: () -> Unit)
  */
 class LaterPlayer(
     private val library: LibraryRepository,
+    private val podcasts: PodcastLibrary,
     private val playerState: StateFlow<PlayerState>,
     /** 回听播到了节目结尾。 */
     private val ended: Flow<ProgramEntry>,
     private val play: (ProgramEntry, Duration) -> Unit,
     private val stop: () -> Unit,
+    private val playEpisode: (Episode) -> Unit,
     private val clock: Clock = Clock.System,
     private val foreground: StateFlow<Boolean> = AppForeground.state,
 ) {
@@ -77,7 +80,7 @@ class LaterPlayer(
             combine(upNext, foreground) { next, front -> next to front }.collectLatest { (next, front) ->
                 if (next == null) return@collectLatest
                 delay(if (front) next.playsAt - clock.now() else Duration.ZERO)
-                if (_upNext.value === next) play(next.item)
+                if (_upNext.value === next) play(next.entry)
             }
         }
     }
@@ -98,6 +101,24 @@ class LaterPlayer(
             stop()
             finish(item.key)
         }
+    }
+
+    fun play(entry: LaterEntry) = when (entry) {
+        is LaterEntry.Radio -> play(entry.item)
+        is LaterEntry.Podcast -> {
+            release()
+            playEpisode(entry.episode)
+        }
+    }
+
+    /** 一集播客放完了：在稍后听里的移走，接着放稍后听的下一档。返回 false 时照旧接同一个播客的下一集。 */
+    fun finishEpisode(episode: Episode): Boolean {
+        val index = podcasts.removeLater(episode.id)
+        if (index < 0) return false
+        val putBack = { podcasts.restoreLater(episode, index) }
+        if (queueNext(putBack)) return true
+        _finished.tryEmit(LaterFinished(putBack))
+        return false
     }
 
     fun play(item: LaterItem) {
@@ -125,11 +146,17 @@ class LaterPlayer(
         val item = library.state.value.later.firstOrNull { it.key == key } ?: return
         val index = library.removeLater(key)
         val putBack = { library.restoreLater(item, index) }
+        if (!queueNext(putBack)) _finished.tryEmit(LaterFinished(putBack))
+    }
+
+    /** 稍后听里听完了一项：开着「接着播」、后面还有能听的，就排上。广播和播客接在一起放。 */
+    private fun queueNext(putBack: () -> Unit): Boolean {
         val now = clock.now()
-        val queue = library.state.value.laterQueue(now)
-        val next = queue.firstOrNull { it.statusAt(now) == ProgramStatus.Replayable }
-        if (library.state.value.laterAutoNext && next != null) _upNext.value = UpNext(next, queue.size, now + UpNext.COUNTDOWN, putBack)
-        else _finished.tryEmit(LaterFinished(putBack))
+        val queue = laterEntries(library.state.value, podcasts.state.value, now)
+        val next = queue.firstOrNull { it.isReady(now) }
+        if (!library.state.value.laterAutoNext || next == null) return false
+        _upNext.value = UpNext(next, queue.size, now + UpNext.COUNTDOWN, putBack)
+        return true
     }
 
     private companion object {

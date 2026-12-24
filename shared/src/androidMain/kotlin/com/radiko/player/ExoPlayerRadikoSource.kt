@@ -42,6 +42,7 @@ import java.net.URL
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -90,6 +91,99 @@ class AndroidExoRadioPlayer(
     private var positionJob: Job? = null
     private val positionWindow = Timeline.Window()
 
+    // ───────────── 播客 ─────────────
+
+    /** 播放器里装着的播客；放广播时为 null。 */
+    private var track: PodcastTrack? = null
+    private var podcastHasNext = false
+    private val podcastSound = MutableStateFlow(PodcastSound())
+    private val podcastEvents = MutableSharedFlow<PodcastEvent>(extraBufferCapacity = 4)
+
+    override val podcast: PodcastAudio = object : PodcastAudio {
+        override val sound: StateFlow<PodcastSound> = podcastSound.asStateFlow()
+        override val events: Flow<PodcastEvent> = podcastEvents.asSharedFlow()
+
+        override fun load(track: PodcastTrack, position: Duration, speed: Float, play: Boolean) {
+            val player = ensurePlayer()
+            applyAudioFocusBehavior(player)
+            positionJob?.cancel()
+            parked = false
+            queue = null
+            currentTimefree = null
+            dateTime.value = null
+            playbackState.value = false
+            this@AndroidExoRadioPlayer.track = track
+            podcastHasNext = false
+            podcastSound.value = PodcastSound()
+            val source = ProgressiveMediaSource.Factory(DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true))
+                .createMediaSource(MediaItem.Builder().setUri(track.url).setMediaMetadata(podcastMetadata(track)).build())
+            player.setMediaSource(source, position.inWholeMilliseconds)
+            player.setPlaybackSpeed(speed)
+            mediaSession?.let(AndroidAudioService::registerSession)
+            ensureServiceRunning()
+            player.prepare()
+            player.playWhenReady = play
+            positionJob = positionScope.launch {
+                while (isActive && exoPlayer === player && this@AndroidExoRadioPlayer.track != null) {
+                    reportPodcast(player)
+                    delay(PODCAST_INTERVAL_MS)
+                }
+            }
+        }
+
+        override fun describe(track: PodcastTrack) {
+            val player = exoPlayer ?: return
+            if (this@AndroidExoRadioPlayer.track == null || track == this@AndroidExoRadioPlayer.track) return
+            this@AndroidExoRadioPlayer.track = track
+            val item = player.currentMediaItem ?: return
+            player.replaceMediaItem(player.currentMediaItemIndex, item.buildUpon().setMediaMetadata(podcastMetadata(track)).build())
+        }
+
+        override fun resume() = withPodcast {
+            // 出过错的、放完了的要重新准备。
+            if (it.playbackState == Player.STATE_IDLE) it.prepare()
+            it.playWhenReady = true
+        }
+
+        override fun pause() = withPodcast { it.playWhenReady = false }
+        override fun seekTo(position: Duration) = withPodcast { it.seekTo(position.inWholeMilliseconds) }
+        override fun setSpeed(speed: Float) = withPodcast { it.setPlaybackSpeed(speed) }
+        override fun setHasNext(hasNext: Boolean) {
+            podcastHasNext = hasNext
+        }
+
+        override fun close() {
+            // 广播已经把播放器拿过去了。
+            if (track == null) return
+            val player = exoPlayer
+            track = null
+            podcastSound.value = PodcastSound()
+            positionJob?.cancel()
+            // 广播马上会把播放器拿过去；这之前在系统控件上按播放，交给广播那边。
+            parked = true
+            player?.playWhenReady = false
+            player?.setPlaybackSpeed(1f)
+        }
+
+        private fun withPodcast(run: (ExoPlayer) -> Unit) {
+            if (track != null) exoPlayer?.let(run)
+        }
+    }
+
+    private fun reportPodcast(player: ExoPlayer) {
+        if (track == null) return
+        val ready = player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_BUFFERING
+        podcastSound.value = PodcastSound(
+            ready = ready,
+            position = player.currentPosition.milliseconds,
+            duration = player.duration.takeIf { it != C.TIME_UNSET }?.milliseconds,
+            playing = player.isPlaying,
+        )
+    }
+
+    private fun podcastMetadata(track: PodcastTrack): MediaMetadata =
+        MediaMetadata.Builder().setTitle(track.title).setDisplayTitle(track.title).setArtist(track.channel).setArtworkUri(track.imageUrl?.let(Uri::parse)).build()
+
     private val metadataScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val positionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val logoArtworkCache = mutableMapOf<String, ByteArray?>()
@@ -101,6 +195,11 @@ class AndroidExoRadioPlayer(
         withContext(Dispatchers.Main) {
             val player = ensurePlayer()
             applyAudioFocusBehavior(player)
+            if (track != null || player.playbackParameters.speed != 1f) {
+                track = null
+                podcastSound.value = PodcastSound()
+                player.setPlaybackSpeed(1f)
+            }
 
             val dataSourceFactory = DefaultHttpDataSource.Factory()
                 .setAllowCrossProtocolRedirects(true)
@@ -152,6 +251,8 @@ class AndroidExoRadioPlayer(
             }
 
             val player = exoPlayer ?: return@launch
+            // 取台标的时候已经去听播客了。
+            if (track != null) return@launch
             val currentItem = player.currentMediaItem ?: return@launch
             val index = player.currentMediaItemIndex
             if (index < 0) {
@@ -171,6 +272,7 @@ class AndroidExoRadioPlayer(
      * 所以换成一段空白：不联网、不占音频，节目名、封面、播到哪里都还在。
      */
     override fun pause(position: Instant?) {
+        if (track != null) return
         val player = exoPlayer ?: return
         val item = player.currentMediaItem
         if (item == null) {
@@ -191,7 +293,7 @@ class AndroidExoRadioPlayer(
     }
 
     override fun stop() {
-        releasePlayer()
+        if (track == null) releasePlayer()
     }
 
     private fun buildMetadata(
@@ -269,11 +371,21 @@ class AndroidExoRadioPlayer(
         applyAudioFocusBehavior(player)
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                playbackState.value = isPlaying
+                if (track != null) reportPodcast(player) else playbackState.value = isPlaying
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                handlePlayerError(player, error)
+                if (track != null) {
+                    Log.w(TAG, "podcast error ${error.errorCodeName}", error)
+                    podcastEvents.tryEmit(PodcastEvent.Failed)
+                } else {
+                    handlePlayerError(player, error)
+                }
+            }
+
+            /** 来电、别的应用把声音占走了：播客记住停在哪里，界面也变成暂停。 */
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (track != null && !playWhenReady && reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS) podcastEvents.tryEmit(PodcastEvent.Paused)
             }
 
             /**
@@ -281,6 +393,10 @@ class AndroidExoRadioPlayer(
              * 先记下最后的位置，ViewModel 靠它判断是不是真的到了节目结尾。
              */
             override fun onPlaybackStateChanged(playbackState: Int) {
+                if (track != null) {
+                    if (playbackState == Player.STATE_ENDED && player.playWhenReady) podcastEvents.tryEmit(PodcastEvent.Ended) else reportPodcast(player)
+                    return
+                }
                 if (playbackState == Player.STATE_ENDED && player.playWhenReady) {
                     currentDateTime(player)?.let { dateTime.value = it }
                     endedEvents.tryEmit(Unit)
@@ -298,6 +414,9 @@ class AndroidExoRadioPlayer(
                 queue = { queue },
                 position = { dateTime.value },
                 request = { controlEvents.tryEmit(it) },
+                podcast = { track != null },
+                podcastHasNext = { podcastHasNext },
+                podcastRequest = { podcastEvents.tryEmit(it) },
             ),
         )
             // 点通知栏、锁屏上的封面回到 App。不给的话系统不知道该打开谁，小米上会跳到别的 App。
@@ -432,6 +551,7 @@ class AndroidExoRadioPlayer(
         const val TAG = "RadikallPlayer"
         const val LIVE_WINDOW_RECOVERY_INTERVAL_MS = 10_000L
         const val POSITION_INTERVAL_MS = 1_000L
+        const val PODCAST_INTERVAL_MS = 500L
 
         /** 空白有多长。不会真的放，只要不是 0。 */
         const val PARKED_DURATION_US = 60_000_000L
@@ -498,6 +618,10 @@ private class SystemControlsPlayer(
     private val queue: () -> PlaybackQueue?,
     private val position: () -> Instant?,
     private val request: (PlayerControlRequest) -> Unit,
+    /** 正在放播客：进度条、拖动原样转发，暂停和下一集告诉 PodcastPlayer。 */
+    private val podcast: () -> Boolean,
+    private val podcastHasNext: () -> Boolean,
+    private val podcastRequest: (PodcastEvent) -> Unit,
 ) : ForwardingPlayer(player) {
     private fun window(): TimefreeWindow? {
         val playback = timefree() ?: return null
@@ -529,12 +653,17 @@ private class SystemControlsPlayer(
     override fun isCurrentMediaItemLive(): Boolean = if (window() != null) false else parked() || super.isCurrentMediaItemLive()
     override fun isCurrentMediaItemDynamic(): Boolean = if (window() != null) false else super.isCurrentMediaItemDynamic()
     override fun isCurrentMediaItemSeekable(): Boolean = window() != null || super.isCurrentMediaItemSeekable()
-    override fun getSeekBackIncrement(): Long = if (window() != null) 15_000L else super.getSeekBackIncrement()
-    override fun getSeekForwardIncrement(): Long = if (window() != null) 30_000L else super.getSeekForwardIncrement()
+    override fun getSeekBackIncrement(): Long = if (podcast() || window() != null) 15_000L else super.getSeekBackIncrement()
+    override fun getSeekForwardIncrement(): Long = if (podcast() || window() != null) 30_000L else super.getSeekForwardIncrement()
 
     override fun isCommandAvailable(command: Int): Boolean = getAvailableCommands().contains(command)
 
     override fun getAvailableCommands(): Player.Commands {
+        if (podcast()) {
+            // 没有下一集时不列，锁屏上就没有那个键。「上一首」会跳回开头，不要。
+            val commands = super.getAvailableCommands().buildUpon().removeAll(*(previousCommands + nextCommands).toIntArray())
+            return (if (podcastHasNext()) commands.addAll(*nextCommands.toIntArray()) else commands).build()
+        }
         if (window() == null) return super.getAvailableCommands()
         val commands = super.getAvailableCommands().buildUpon()
         // 连着听时只列真的有的那一边；平时照旧。
@@ -547,7 +676,9 @@ private class SystemControlsPlayer(
     override fun seekToNext() = step(1) { super.seekToNext() }
     override fun seekToNextMediaItem() = step(1) { super.seekToNextMediaItem() }
 
-    private inline fun step(by: Int, otherwise: () -> Unit) = if (queue() != null && window() != null) request(PlayerControlRequest.QueueStep(by)) else otherwise()
+    private inline fun step(by: Int, otherwise: () -> Unit) = if (podcast()) {
+        if (by > 0) podcastRequest(PodcastEvent.Next) else Unit
+    } else if (queue() != null && window() != null) request(PlayerControlRequest.QueueStep(by)) else otherwise()
 
     override fun seekTo(positionMs: Long) {
         val current = window() ?: return super.seekTo(positionMs)
@@ -560,19 +691,21 @@ private class SystemControlsPlayer(
     }
 
     override fun seekBack() {
+        if (podcast()) return super.seekTo((super.getCurrentPosition() - 15_000L).coerceAtLeast(0L))
         val current = window() ?: return super.seekBack()
         request(current.seek(current.positionMs - 15_000L))
     }
 
     override fun seekForward() {
+        if (podcast()) return super.seekTo(super.getCurrentPosition() + 30_000L)
         val current = window() ?: return super.seekForward()
         request(current.seek(current.positionMs + 30_000L))
     }
 
-    override fun pause() = request(PlayerControlRequest.Pause)
+    override fun pause() = if (podcast()) podcastRequest(PodcastEvent.Paused) else request(PlayerControlRequest.Pause)
 
     override fun play() {
-        if (parked()) request(PlayerControlRequest.Play) else super.play()
+        if (podcast()) podcastRequest(PodcastEvent.Resumed) else if (parked()) request(PlayerControlRequest.Play) else super.play()
     }
 
     override fun setPlayWhenReady(playWhenReady: Boolean) {

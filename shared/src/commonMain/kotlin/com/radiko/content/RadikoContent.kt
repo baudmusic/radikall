@@ -86,7 +86,7 @@ data class ProgramRecord(
 )
 
 /** 一档节目（不分哪一期）：radiko 网站上「放送回一覧」那一页的资料。 */
-data class Season(val website: String?, val xAccount: String?, val summary: String)
+data class Season(val name: String, val website: String?, val xAccount: String?, val summary: String)
 
 /** 名字比较：去掉空白、统一全角半角。 */
 internal fun nameKey(value: String): String = value.nfkc().filterNot { it.isWhitespace() }.lowercase()
@@ -194,6 +194,7 @@ class RadikoContentRepository(
     suspend fun season(id: String): Season? = seasons.get(id) {
         getJson("$CONTENT_BASE/r_seasons/${id.encodeURLPathPart()}", RawSeason.serializer())?.rSeason?.let { season ->
             Season(
+                name = season.rSeasonName.replace(BLANKS, " ").trim(),
                 website = season.url.takeIf { it.startsWith("http://") || it.startsWith("https://") },
                 xAccount = season.twitterAccountId.trim().removePrefix("@").takeIf { X_ACCOUNT.matches(it) },
                 summary = season.summary.trim(),
@@ -344,7 +345,7 @@ private class RawChunk(val fromSeconds: Double = 0.0, val toSeconds: Double = 0.
 private class RawSeason(val rSeason: RawSeasonBody? = null)
 
 @Serializable
-private class RawSeasonBody(val url: String = "", val twitterAccountId: String = "", val summary: String = "")
+private class RawSeasonBody(val rSeasonName: String = "", val url: String = "", val twitterAccountId: String = "", val summary: String = "")
 
 @Serializable
 private class RawActorAnswer(val actor: RawActor? = null)

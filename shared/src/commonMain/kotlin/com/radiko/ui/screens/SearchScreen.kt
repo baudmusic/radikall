@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
@@ -70,7 +69,10 @@ import androidx.compose.ui.unit.dp
 import com.radiko.i18n.appStrings
 import com.radiko.program.broadcastClock
 import com.radiko.program.broadcastDayKey
+import com.radiko.podcast.PodcastHits
+import com.radiko.podcast.podcastsSupported
 import com.radiko.search.PopularProgram
+import com.radiko.search.QueryUnderstanding
 import com.radiko.search.SearchGroup
 import com.radiko.search.SearchHit
 import com.radiko.search.SearchResults
@@ -80,6 +82,7 @@ import com.radiko.station.StationRegistry
 import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.viewmodel.SearchFilter
 import com.radiko.ui.viewmodel.SearchUiState
+import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
 import kotlin.math.roundToInt
 import kotlin.time.TimeSource
@@ -145,13 +148,11 @@ internal fun SearchScreen(
     favoriteProgramKeys: Set<String>,
     favoriteStationIds: Set<String>,
     actions: SearchActions,
-    /** 还没输入时的内容：今日话题、飙升榜。桌面上搜出结果以后，榜放右边。 */
+    /** 桌面上搜出结果以后，飙升榜放右边。 */
     discover: DiscoverModel,
-    /** 滚到哪里由外面记着：换到别的分区再回来，还在原处。 */
-    discoverScroll: ScrollState,
+    /** 还没输入时的整页（[DiscoverHome]）。 */
+    discoverHome: @Composable () -> Unit,
     modifier: Modifier = Modifier,
-    /** 还没输入时最上面的提示（新版导览「用中文也能搜」）。 */
-    hint: (@Composable () -> Unit)? = null,
 ) {
     val strings = appStrings()
     val palette = radikoPalette()
@@ -182,12 +183,21 @@ internal fun SearchScreen(
         }
         val side = if (wide) 32.dp else 16.dp
         if (state.query.isBlank()) {
-            Discover(discover, wide, discoverScroll, Modifier.padding(horizontal = side), hint)
+            discoverHome()
             return@Column
         }
+        // 等节目的结果出来，知道 radiko 认的是哪种写法，再用那个词搜播客。还在搜的时候留着上一次的。
+        var podcastKeys by remember { mutableStateOf(emptyList<String>()) }
+        val plan = state.plan
+        if (plan != null && !state.loading && podcastsSupported) {
+            val keys = if (state.originalOnly) listOf(plan.original) else listOfNotNull(state.outcome?.understood, QueryUnderstanding.toJapaneseHan(plan.original)) + plan.keys
+            podcastKeys = keys.filter { it.isNotBlank() }.distinct().take(2)
+        }
+        val podcasts = rememberPodcastHits(podcastKeys)
+        val now = rememberNow(30_000L)
         Row(modifier = Modifier.fillMaxSize().padding(horizontal = side), horizontalArrangement = Arrangement.spacedBy(64.dp)) {
             LazyColumn(modifier = Modifier.weight(1f).fadeInOnChange(state.outcome?.let { it.past.size + it.upcoming.size * 31 + it.mentions.size * 977 }), contentPadding = bottom) {
-                results(state, scopeLabel, stationMatches, wide, reminderIds, favoriteProgramKeys, favoriteStationIds, actions)
+                results(state, scopeLabel, stationMatches, wide, reminderIds, favoriteProgramKeys, favoriteStationIds, actions, podcasts, now)
             }
             if (wide) {
                 Column(modifier = Modifier.width(420.dp).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 140.dp)) { DiscoverAside(discover, Modifier.padding(top = 14.dp)) }
@@ -205,6 +215,8 @@ private fun LazyListScope.results(
     favoriteProgramKeys: Set<String>,
     favoriteStationIds: Set<String>,
     actions: SearchActions,
+    podcasts: PodcastHits?,
+    now: Instant,
 ) {
     val outcome = state.outcome ?: return
     val filter = state.filter
@@ -242,7 +254,7 @@ private fun LazyListScope.results(
                 val count = (outcome.now + outcome.upcoming + outcome.past).map { SearchResults.seriesKey(it.hit.title) }.distinct().size
                 Text(strings.searchCount(areaLabel, count), style = playerTextStyle(12), color = palette.ink3)
             }
-            if (outcome.isEmpty && !state.loading && stationMatches.isEmpty()) {
+            if (outcome.isEmpty && !state.loading && stationMatches.isEmpty() && podcasts == null) {
                 Text(strings.noSearchResults(state.query), style = playerTextStyle(14), color = palette.ink2, modifier = Modifier.padding(top = 28.dp))
             }
         }
@@ -300,6 +312,9 @@ private fun LazyListScope.results(
                 Text(appStrings().notReplayable, style = playerTextStyle(12), color = radikoPalette().ink3)
             }
         }
+    }
+    if (filter == SearchFilter.All && podcasts != null) {
+        item(key = "podcasts") { PodcastResults(podcasts, now, Modifier.padding(top = 22.dp)) }
     }
     if (filter == SearchFilter.All && outcome.mentions.isNotEmpty()) {
         item(key = "mentions") {
@@ -678,7 +693,7 @@ internal fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> 
 
 /** 等搜索结果时搜索框下面一条 2dp 瑠璃细线来回走——不出灰色骨架。 */
 @Composable
-private fun LoadingLine(visible: Boolean, modifier: Modifier = Modifier) {
+internal fun LoadingLine(visible: Boolean, modifier: Modifier = Modifier) {
     val palette = radikoPalette()
     val alpha by animateFloatAsState(if (visible) 1f else 0f, tween(160), label = "loading_alpha")
     val transition = rememberInfiniteTransition(label = "loading_line")

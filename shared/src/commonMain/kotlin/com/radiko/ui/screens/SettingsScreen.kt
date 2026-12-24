@@ -166,6 +166,7 @@ fun SettingsScreen(
     }
     val alarmStationOptions = remember(settingsState.language) {
         StationRegistry.allStations
+            .filterNot { it.eventOnly }
             .distinctBy { it.id }
             .sortedWith(compareBy({ it.id }, { it.name }))
             .map { station ->

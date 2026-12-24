@@ -108,7 +108,7 @@ class RadikoContentTest {
     fun seasonKeepsOnlyUsableLinks() = runBlocking {
         val world = World()
         assertEquals("r1", world.content.record("TBS", "20261223010000")?.seasonId)
-        assertEquals(Season("https://example.jp/", "show", "毎週"), world.content.season("r1"))
+        assertEquals(Season("", "https://example.jp/", "show", "毎週"), world.content.season("r1"))
         assertNull(world.content.season("none"))
     }
 

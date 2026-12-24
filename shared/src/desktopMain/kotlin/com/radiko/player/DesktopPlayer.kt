@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import com.radiko.station.ProgramEntry
 import com.radiko.station.Station
 import java.time.OffsetDateTime
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +68,195 @@ class DesktopRadikoPlayer(
 
     init {
         scope.launch { trackPosition() }
+        scope.launch { trackPodcast() }
+    }
+
+    // ───────────── 播客 ─────────────
+
+    /** 装着的一集。VLC 的回调里不能再调 VLC 的方法，那里只改这几个字段，由 [trackPodcast] 去做。 */
+    private class PodcastSession(val player: MediaPlayer, val track: PodcastTrack, startAt: Duration, @Volatile var speed: Float) {
+        /** 用户拖到的地方；VLC 还没装好、放完了的时候先记着。 */
+        @Volatile var seekTo: Duration? = startAt.takeIf { it > Duration.ZERO }
+        @Volatile var wanted = true
+        @Volatile var playing = false
+        @Volatile var finished = false
+        @Volatile var released = false
+        @Volatile var speedSet = false
+
+        /**
+         * 正在去的位置（毫秒），真的从那里响起来以后变回 null。
+         * 从中间开始放时 VLC 先报一秒多的 0；拖过去以后也会先停在那里缓冲，这时不能当成在放。
+         */
+        @Volatile var landing: Long? = null
+        @Volatile var landingSince: Instant = Clock.System.now()
+
+        fun land(at: Duration?) {
+            landing = at?.inWholeMilliseconds
+            landingSince = Clock.System.now()
+        }
+
+        fun landed(timeMs: Long, now: Instant): Boolean {
+            val target = landing ?: return true
+            return timeMs > 0 && (timeMs - target in 1..LANDING_RANGE_MS || now - landingSince > LANDING_TIMEOUT_MS.milliseconds)
+        }
+        @Volatile var position: Duration = startAt
+        @Volatile var lastTimeMs = -1L
+        @Volatile var lastProgressAt: Instant = Clock.System.now()
+    }
+
+    @Volatile
+    private var podcastSession: PodcastSession? = null
+    private val podcastSound = MutableStateFlow(PodcastSound())
+    private val podcastEvents = MutableSharedFlow<PodcastEvent>(extraBufferCapacity = 4)
+
+    override val podcast: PodcastAudio = object : PodcastAudio {
+        override val sound: StateFlow<PodcastSound> = podcastSound.asStateFlow()
+        override val events: Flow<PodcastEvent> = podcastEvents.asSharedFlow()
+
+        override fun load(track: PodcastTrack, position: Duration, speed: Float, play: Boolean) {
+            releaseSession()
+            releasePodcast()
+            playbackState.value = false
+            val factory = mediaPlayerFactory ?: MediaPlayerFactory().also { mediaPlayerFactory = it }
+            val player = factory.mediaPlayers().newMediaPlayer()
+            val session = PodcastSession(player, track, position, speed).apply { wanted = play }
+            podcastSession = session
+            player.events().addMediaPlayerEventListener(object : MediaPlayerEventAdapter() {
+                override fun playing(mediaPlayer: MediaPlayer) {
+                    session.playing = true
+                    session.lastProgressAt = Clock.System.now()
+                }
+
+                override fun paused(mediaPlayer: MediaPlayer) {
+                    session.playing = false
+                }
+
+                override fun stopped(mediaPlayer: MediaPlayer) {
+                    session.playing = false
+                }
+
+                override fun error(mediaPlayer: MediaPlayer) {
+                    session.playing = false
+                    if (!session.released) podcastEvents.tryEmit(PodcastEvent.Failed)
+                }
+
+                override fun finished(mediaPlayer: MediaPlayer) {
+                    session.playing = false
+                    session.finished = true
+                    if (!session.released) podcastEvents.tryEmit(PodcastEvent.Ended)
+                }
+            })
+            if (play) startPodcast(session)
+        }
+
+        /** 从 [PodcastSession.seekTo] 开始放。VLC 放完以后要重新装一次。 */
+        private fun startPodcast(session: PodcastSession) {
+            session.finished = false
+            session.speedSet = false
+            session.lastTimeMs = -1L
+            session.lastProgressAt = Clock.System.now()
+            val from = session.seekTo
+            session.seekTo = null
+            session.land(from)
+            val options = if (from == null) emptyArray() else arrayOf(":start-time=${from.inWholeMilliseconds / 1000.0}")
+            session.player.media().play(session.track.url, *options)
+        }
+
+        override fun describe(track: PodcastTrack) = Unit
+
+        override fun resume() = withPodcast {
+            it.wanted = true
+            if (it.finished || it.lastTimeMs < 0) {
+                startPodcast(it)
+            } else {
+                it.lastProgressAt = Clock.System.now()
+                it.player.controls().setPause(false)
+            }
+        }
+
+        override fun pause() = withPodcast {
+            it.wanted = false
+            if (!it.finished && it.lastTimeMs < 0) {
+                // 还没响就停：下次从要去的地方重新开始。
+                it.seekTo = it.position
+                it.player.controls().stop()
+            } else if (!it.finished) {
+                it.player.controls().setPause(true)
+            }
+        }
+
+        override fun seekTo(position: Duration) = withPodcast {
+            it.position = position
+            if (it.finished || it.lastTimeMs < 0) {
+                it.seekTo = position
+                if (it.wanted && !it.finished) startPodcast(it)
+            } else {
+                it.lastTimeMs = 0
+                it.land(position)
+                it.lastProgressAt = Clock.System.now()
+                it.player.controls().setTime(position.inWholeMilliseconds)
+            }
+        }
+
+        override fun setSpeed(speed: Float) = withPodcast {
+            it.speed = speed
+            it.player.controls().setRate(speed)
+        }
+
+        override fun setHasNext(hasNext: Boolean) = Unit
+
+        override fun close() {
+            releasePodcast()
+            podcastSound.value = PodcastSound()
+        }
+
+        private fun withPodcast(run: (PodcastSession) -> Unit) {
+            podcastSession?.let(run)
+        }
+    }
+
+    private fun releasePodcast() {
+        val old = podcastSession ?: return
+        podcastSession = null
+        old.released = true
+        old.player.controls().stop()
+        old.player.release()
+    }
+
+    /** 播客放到哪里了；顺便看着有没有卡死（VLC 断了网有时不报错，只是不动）。 */
+    private suspend fun trackPodcast() {
+        while (scope.isActive) {
+            delay(PODCAST_INTERVAL_MS)
+            val session = podcastSession ?: continue
+            if (session.released) continue
+            val now = Clock.System.now()
+            val timeMs = runCatching { session.player.status().time() }.getOrDefault(-1L)
+            if (session.playing && !session.finished && timeMs >= 0 && session.landed(timeMs, now)) {
+                session.landing = null
+                if (!session.speedSet) {
+                    session.speedSet = true
+                    runCatching { session.player.controls().setRate(session.speed) }
+                }
+                if (timeMs != session.lastTimeMs) {
+                    session.lastTimeMs = timeMs
+                    session.lastProgressAt = now
+                    session.position = timeMs.milliseconds
+                }
+            }
+            if (session.wanted && !session.finished && now - session.lastProgressAt > STALL_TIMEOUT_MS.milliseconds) {
+                session.lastProgressAt = now
+                podcastEvents.tryEmit(PodcastEvent.Failed)
+            }
+            val length = runCatching { session.player.status().length() }.getOrDefault(-1L)
+            if (session === podcastSession) {
+                podcastSound.value = PodcastSound(
+                    ready = session.lastTimeMs >= 0 && !session.finished && session.landing == null,
+                    position = session.position,
+                    duration = length.takeIf { it > 0 }?.milliseconds,
+                    playing = session.playing && session.lastTimeMs >= 0 && session.landing == null,
+                )
+            }
+        }
     }
 
     /** 一次 [play] 对应的 VLC 播放器和它的状态。VLC 的回调在它自己的线程上，所以字段都是 volatile。 */
@@ -99,6 +289,8 @@ class DesktopRadikoPlayer(
         proxy.start()
 
         releaseSession()
+        releasePodcast()
+        podcastSound.value = PodcastSound()
         playbackState.value = false
 
         val factory = mediaPlayerFactory ?: MediaPlayerFactory().also { mediaPlayerFactory = it }
@@ -150,6 +342,7 @@ class DesktopRadikoPlayer(
     }
 
     override fun stop() {
+        if (podcastSession != null) return
         releaseSession()
         mediaPlayerFactory?.release()
         mediaPlayerFactory = null
@@ -222,6 +415,9 @@ class DesktopRadikoPlayer(
 
     private companion object {
         const val POLL_INTERVAL_MS = 500L
+        const val PODCAST_INTERVAL_MS = 250L
+        const val LANDING_RANGE_MS = 10_000L
+        const val LANDING_TIMEOUT_MS = 4_000L
 
         /** VLC 会从开头放的窗口：3 个分片，也就是 l=15。 */
         const val WINDOW_SEGMENTS = 3

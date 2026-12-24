@@ -21,6 +21,7 @@ import com.radiko.settings.AppSettings
 import com.radiko.ui.screens.TrayPopupCard
 import com.radiko.ui.screens.TrayPopupCardWidth
 import com.radiko.ui.theme.RadikoTheme
+import com.radiko.podcast.PodcastNow
 import com.radiko.ui.viewmodel.PlayerState
 import java.awt.Toolkit
 import java.awt.event.WindowAdapter
@@ -40,6 +41,7 @@ private val TrayPopupHeight = 240.dp
 fun TrayPopupWindow(
     anchor: IntOffset,
     playerState: PlayerState,
+    podcast: PodcastNow?,
     settings: AppSettings,
     onTogglePlayback: () -> Unit,
     onOpenApp: () -> Unit,
@@ -83,6 +85,7 @@ fun TrayPopupWindow(
                 Box(modifier = Modifier.fillMaxSize().padding(TrayPopupMargin), contentAlignment = Alignment.BottomCenter) {
                     TrayPopupCard(
                         playerState = playerState,
+                        podcast = podcast,
                         onTogglePlayback = {
                             onTogglePlayback()
                             onDismiss()

@@ -39,6 +39,7 @@ import com.radiko.i18n.savedStrings
 import com.radiko.library.LibraryState
 import com.radiko.people.Person
 import com.radiko.people.PersonShow
+import com.radiko.podcast.podcastsSupported
 import com.radiko.program.ProgramStatus
 import com.radiko.program.broadcastClock
 import com.radiko.program.broadcastDayKey
@@ -132,6 +133,7 @@ internal fun PersonPage(name: String, imageUrl: String?, library: LibraryState, 
                 guests.forEach { ShowRow(it, library, now, actions) }
             }
         }
+        if (podcastsSupported && (listed || failed)) PersonPodcastSections(name, shows.orEmpty(), now)
     }
 }
 

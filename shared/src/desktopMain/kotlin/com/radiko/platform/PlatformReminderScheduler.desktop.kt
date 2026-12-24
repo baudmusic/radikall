@@ -45,4 +45,8 @@ actual object PlatformReminderScheduler {
     }
 
     actual fun requestPermission() = Unit
+
+    actual fun notifyEpisode(title: String, body: String, channelId: String, episodeId: String) {
+        notifier?.invoke(title, body, "")
+    }
 }

@@ -37,7 +37,9 @@ import com.radiko.library.HeardAt
 import com.radiko.library.LaterItem
 import com.radiko.library.LibraryState
 import com.radiko.library.SavedSong
-import com.radiko.library.laterQueue
+import com.radiko.podcast.LaterEntry
+import com.radiko.podcast.PodcastState
+import com.radiko.podcast.laterEntries
 import com.radiko.library.laterResumeAt
 import com.radiko.library.minutes
 import com.radiko.library.minutesToGo
@@ -165,22 +167,28 @@ internal fun LaterRow(item: LaterItem, library: LibraryState, now: Instant, edit
     }
 }
 
+/** 还要听多久（分钟）：听到一半的只算剩下的。 */
+private fun minutesToGo(entry: LaterEntry, library: LibraryState, podcasts: PodcastState, now: Instant): Int = when (entry) {
+    is LaterEntry.Radio -> library.minutesToGo(entry.item, now)
+    is LaterEntry.Podcast -> wholeMinutes(entry.episode.durationSec - (podcasts.heard[entry.episode.id]?.at ?: 0))
+}
+
 /** 稍后听（canvas「② 稍后听：快到期的排前面」）。 */
 @Composable
-internal fun LaterListPage(library: LibraryState, onPlay: (LaterItem) -> Unit, onOpen: (LaterItem) -> Unit, onRemove: (LaterItem) -> Unit, onAutoNext: (Boolean) -> Unit) {
+internal fun LaterListPage(library: LibraryState, podcasts: PodcastState, onPlay: (LaterEntry) -> Unit, onOpen: (LaterEntry) -> Unit, onRemove: (LaterEntry) -> Unit, onAutoNext: (Boolean) -> Unit) {
     val copy = savedStrings()
     val palette = radikoPalette()
     val haptic = rememberTouchHaptic()
     val now = rememberNow(30_000L)
     var editing by remember { mutableStateOf(false) }
-    val items = remember(library.later, now) { library.laterQueue(now) }
+    val items = remember(library.later, podcasts.later, now) { laterEntries(library, podcasts, now) }
     ListTitle(copy.laterTitle, editing, items.isNotEmpty()) { editing = !editing }
     Row(
         modifier = Modifier.fillMaxWidth().bottomHairline(palette.ink).heightIn(min = 34.dp).padding(bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(copy.laterSummary(items.size, copy.hoursMinutes(items.sumOf { library.minutesToGo(it, now) })), style = playerTextStyle(13), color = palette.ink2)
+        Text(copy.laterSummary(items.size, copy.hoursMinutes(items.sumOf { minutesToGo(it, library, podcasts, now) })), style = playerTextStyle(13), color = palette.ink2)
         Row(
             modifier = Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Switch) {
                 haptic()
@@ -194,8 +202,8 @@ internal fun LaterListPage(library: LibraryState, onPlay: (LaterItem) -> Unit, o
         }
     }
     if (items.isEmpty()) TourEmptyHint(copy.noLaterYet, listOf(PlayerIcons.Later))
-    fun row(item: LaterItem) = MotionRow(item.key) { LaterRow(item, library, now, editing, onPlay = { onPlay(item) }, onOpen = { onOpen(item) }, onRemove = { onRemove(item) }) }
-    val (ready, waiting) = items.partition { it.statusAt(now) == ProgramStatus.Replayable }
+    fun row(entry: LaterEntry) = MotionRow(entry.key) { LaterEntryRow(entry, library, now, editing, onPlay = { onPlay(entry) }, onOpen = { onOpen(entry) }, onRemove = { onRemove(entry) }) }
+    val (ready, waiting) = items.partition { it.isReady(now) }
     MotionColumn(
         ready.map(::row) +
             (if (waiting.isEmpty()) emptyList() else listOf(MotionRow("waiting") { Text(copy.notAiredYet, style = playerTextStyle(13, FontWeight.SemiBold), color = palette.ink, modifier = Modifier.padding(top = 24.dp)) })) +
@@ -220,7 +228,7 @@ internal fun UpNextCard(next: UpNext, library: LibraryState, onPlay: () -> Unit,
     val done by animateFloatAsState(1f - left.toFloat() / UpNext.COUNTDOWN.inWholeMilliseconds, androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.LinearEasing), label = "up_next")
     Column(modifier = modifier.fillMaxWidth()) {
         SectionHead(copy.upNext) { Text(copy.laterRemaining(next.remaining), style = playerTextStyle(12), color = palette.ink2) }
-        LaterRow(next.item, library, Clock.System.now(), editing = false, onPlay = onPlay, onOpen = onPlay, onRemove = onStay, bare = true)
+        LaterEntryRow(next.entry, library, Clock.System.now(), editing = false, onPlay = onPlay, onOpen = onPlay, onRemove = onStay, bare = true)
         Box(
             modifier = Modifier.fillMaxWidth().height(3.dp).background(palette.lineStrong).drawBehind {
                 drawRect(palette.accent, Offset.Zero, Size(size.width * done.coerceIn(0f, 1f), size.height))

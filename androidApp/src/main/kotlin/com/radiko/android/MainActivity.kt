@@ -94,6 +94,11 @@ class MainActivity : ComponentActivity() {
 
     /** 点了开播提醒的通知：直接开始听这个台的直播。 */
     private fun playStationFromIntent(intent: Intent?) {
+        // 点了「有新的一集」的通知：打开那个播客。
+        intent?.getStringExtra(PlatformReminderScheduler.EXTRA_OPEN_PODCAST)?.let { channelId ->
+            intent.removeExtra(PlatformReminderScheduler.EXTRA_OPEN_PODCAST)
+            RadikoAppGraph.podcastToOpen.value = channelId
+        }
         val stationId = intent?.getStringExtra(PlatformReminderScheduler.EXTRA_PLAY_STATION) ?: return
         intent.removeExtra(PlatformReminderScheduler.EXTRA_PLAY_STATION)
         RadikoAppGraph.playerViewModel.playStation(stationId)

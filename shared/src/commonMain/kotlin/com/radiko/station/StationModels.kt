@@ -10,6 +10,8 @@ data class Station(
     /** 不经 radiko 的台直接放这条流：不用认证，也没有回听。radiko 的台为 null。 */
     val liveUrl: String? = null,
     val customLogoUrl: String? = null,
+    /** 只有有活动的那天才列出来（见 EventStation.kt）。 */
+    val eventOnly: Boolean = false,
 )
 
 val Station.logoUrl: String

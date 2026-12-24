@@ -20,11 +20,13 @@ const tsOut = resolve(repoRoot, "webApp/src/stationLogoInk.ts");
 
 /** 卡片用的台标图：去掉左右留白的 688×160 版本，裁掉上下留白放大后在高密度屏上也清晰。 */
 const logoUrl = (stationId) => `https://radiko.jp/v2/static/station/logo/${stationId}/lrtrim/688x160.png`;
+/** 活动直播频道不在注册表那张表里（见 EventStation.kt）。 */
+const EVENT_STATION_ID = "OC1";
 /** alpha 高于这个值才算墨迹，滤掉抗锯齿的半透明毛边。 */
 const ALPHA_THRESHOLD = 24;
 
 async function main() {
-  const stationIds = [...readFileSync(registryPath, "utf8").matchAll(/Station\(id = "([^"]+)"/gu)].map((m) => m[1]);
+  const stationIds = [...readFileSync(registryPath, "utf8").matchAll(/Station\(id = "([^"]+)"/gu)].map((m) => m[1]).concat(EVENT_STATION_ID);
   const results = [];
   for (const stationId of stationIds) {
     const response = await fetch(logoUrl(stationId));

@@ -6,4 +6,6 @@ import com.radiko.library.Reminder
 actual object PlatformReminderScheduler {
     actual fun sync(reminders: List<Reminder>) = Unit
     actual fun requestPermission() = Unit
+
+    actual fun notifyEpisode(title: String, body: String, channelId: String, episodeId: String) = Unit
 }

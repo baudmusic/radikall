@@ -23,12 +23,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.radiko.i18n.appStrings
 import com.radiko.i18n.discoverStrings
 
 /** 连着听时最外边的两个键：上一档、下一档；没有时为 null。 */
 internal class TransportSteps(val onPrevious: (() -> Unit)?, val onNext: (() -> Unit)?)
+
+/** 播客的两头：速度、下一集。 */
+internal class TransportEnds(val first: @Composable () -> Unit, val last: @Composable () -> Unit)
 
 /**
  * 后退 15 秒 / 播放（64dp）/ 前进 30 秒。对应的回调为 null 时按钮置灰、不能按：
@@ -46,14 +50,20 @@ internal fun TransportRow(
     colors: HeroColors,
     modifier: Modifier = Modifier,
     steps: TransportSteps? = null,
+    ends: TransportEnds? = steps?.let {
+        TransportEnds(
+            first = { RoundControl(discoverStrings().previousProgram, it.onPrevious) { Icon(PlayerIcons.StepPrevious, contentDescription = null, tint = colors.ink, modifier = Modifier.size(24.dp)) } },
+            last = { RoundControl(discoverStrings().nextProgram, it.onNext) { Icon(PlayerIcons.StepNext, contentDescription = null, tint = colors.ink, modifier = Modifier.size(24.dp)) } },
+        )
+    },
 ) {
     val strings = appStrings()
     Row(
-        modifier = modifier.fillMaxWidth().then(if (steps == null) Modifier else Modifier.wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 380.dp).fillMaxWidth()),
-        horizontalArrangement = if (steps == null) Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally) else Arrangement.SpaceBetween,
+        modifier = modifier.fillMaxWidth().then(if (ends == null) Modifier else Modifier.wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = 380.dp).fillMaxWidth()),
+        horizontalArrangement = if (ends == null) Arrangement.spacedBy(32.dp, Alignment.CenterHorizontally) else Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (steps != null) RoundControl(discoverStrings().previousProgram, steps.onPrevious) { Icon(PlayerIcons.StepPrevious, contentDescription = null, tint = colors.ink, modifier = Modifier.size(24.dp)) }
+        ends?.first?.invoke()
         SkipButton(forward = false, seconds = 15, label = strings.rewind15, onClick = onRewind, colors = colors)
 
         val playLabel = when {
@@ -96,7 +106,7 @@ internal fun TransportRow(
         }
 
         SkipButton(forward = true, seconds = 30, label = strings.forward30, onClick = onForward, colors = colors)
-        if (steps != null) RoundControl(discoverStrings().nextProgram, steps.onNext) { Icon(PlayerIcons.StepNext, contentDescription = null, tint = colors.ink, modifier = Modifier.size(24.dp)) }
+        ends?.last?.invoke()
     }
 }
 
@@ -110,14 +120,14 @@ private fun SkipButton(
 ) = RoundControl(label, onClick) { SkipIcon(forward = forward, seconds = seconds, tint = colors.ink) }
 
 @Composable
-private fun RoundControl(label: String, onClick: (() -> Unit)?, icon: @Composable () -> Unit) {
+internal fun RoundControl(label: String, onClick: (() -> Unit)?, size: Dp = 48.dp, icon: @Composable () -> Unit) {
     // 前进后退：悬停放大到 110%，按下缩到 90%（手机上 88%，松手弹回，有轻触感）；置灰时不动。
     val interactionSource = remember { MutableInteractionSource() }
     val haptic = rememberTouchHaptic()
     val scale = animatedPressScale(interactionSource, hoverScale = 1.1f, pressScale = 0.9f, enabled = onClick != null)
     Box(
         modifier = Modifier
-            .size(48.dp)
+            .size(size)
             .scaled(scale)
             .clip(CircleShape)
             .hoverIfSupported(interactionSource)

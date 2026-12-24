@@ -102,6 +102,8 @@ internal object PlayerIcons {
     )
     val Rewind = strokeIcon("Rewind", "M4.5 12a7.5 7.5 0 1 0 2.2-5.3", "M4.5 3.5v3.7h3.7", strokeWidth = 1.6f)
     val Forward = strokeIcon("Forward", "M19.5 12a7.5 7.5 0 1 1-2.2-5.3", "M19.5 3.5v3.7h-3.7", strokeWidth = 1.6f)
+    /** 从新到旧、从旧到新。 */
+    val Sort = strokeIcon("Sort", "M8 5v14M4.5 15.5L8 19l3.5-3.5M16 19V5M12.5 8.5L16 5l3.5 3.5", strokeWidth = 1.9f)
     val StepNext = fillIcon("StepNext", "M5.5 5.5v13L15 12z", "M17.1 5.5h.4a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-.4a1 1 0 0 1-1-1v-11a1 1 0 0 1 1-1z")
     val StepPrevious = fillIcon("StepPrevious", "M18.5 5.5v13L9 12z", "M6.9 5.5h-.4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h.4a1 1 0 0 0 1-1v-11a1 1 0 0 0-1-1z")
     val Play = fillIcon("Play", "M8 5.2v13.6l11.2-6.8z")

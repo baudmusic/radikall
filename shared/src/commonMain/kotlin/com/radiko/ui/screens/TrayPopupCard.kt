@@ -34,10 +34,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.radiko.i18n.appStrings
+import com.radiko.i18n.podcastStrings
+import com.radiko.podcast.PodcastNow
 import com.radiko.program.progressAt
 import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.viewmodel.PlaybackMode
 import com.radiko.ui.viewmodel.PlayerState
+import com.radiko.ui.viewmodel.RadikoAppGraph
 import kotlinx.datetime.Clock
 
 /** 托盘弹窗卡片的宽度；桌面端的弹窗窗口按它定大小。 */
@@ -52,6 +55,8 @@ val TrayPopupCardWidth = 360.dp
 @Composable
 fun TrayPopupCard(
     playerState: PlayerState,
+    /** 在听播客时写播客的；这时广播停着。 */
+    podcast: PodcastNow?,
     onTogglePlayback: () -> Unit,
     onOpenApp: () -> Unit,
     onQuit: () -> Unit,
@@ -63,10 +68,11 @@ fun TrayPopupCard(
     val shape = RoundedCornerShape(14.dp)
     val station = playerState.currentStation
     val timefree = playerState.mode as? PlaybackMode.Timefree
-    val program = timefree?.program ?: playerState.currentProgram
-    val playing = playerState.isPlaying
+    val program = (timefree?.program ?: playerState.currentProgram).takeIf { podcast == null }
+    val playing = podcast?.playing ?: playerState.isPlaying
     val status = when {
         !playing -> strings.trayStopped
+        podcast != null -> podcastStrings().podcast
         timefree != null -> strings.replayingBadge
         else -> strings.liveLabel
     }
@@ -80,7 +86,9 @@ fun TrayPopupCard(
             .padding(16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (station != null) {
+            if (podcast != null) {
+                PodcastCover(podcast.cover, 32.dp, corner = 6.dp)
+            } else if (station != null) {
                 Box(
                     modifier = Modifier
                         .background(palette.plate, RoundedCornerShape(6.dp))
@@ -92,7 +100,7 @@ fun TrayPopupCard(
                 }
             }
             Text(
-                text = station?.name ?: "Radikall",
+                text = podcast?.channel ?: station?.name ?: "Radikall",
                 style = playerTextStyle(15, FontWeight.SemiBold),
                 color = palette.ink,
                 maxLines = 1,
@@ -104,7 +112,7 @@ fun TrayPopupCard(
                     Box(
                         Modifier
                             .size(6.dp)
-                            .background(if (timefree != null) palette.replay else palette.accent, CircleShape),
+                            .background(if (podcast != null) palette.ink else if (timefree != null) palette.replay else palette.accent, CircleShape),
                     )
                 }
                 Text(
@@ -112,6 +120,7 @@ fun TrayPopupCard(
                     style = playerTextStyle(12, FontWeight.Medium),
                     color = when {
                         !playing -> palette.ink2
+                        podcast != null -> palette.ink
                         timefree != null -> palette.replay
                         else -> palette.accent
                     },
@@ -130,7 +139,7 @@ fun TrayPopupCard(
         }
 
         Text(
-            text = program?.title?.takeIf { it.isNotBlank() } ?: strings.noProgramPlaying,
+            text = podcast?.title ?: program?.title?.takeIf { it.isNotBlank() } ?: strings.noProgramPlaying,
             style = playerTextStyle(14, FontWeight.Medium, lineHeight = 1.5f),
             color = palette.ink,
             maxLines = 2,
@@ -138,6 +147,20 @@ fun TrayPopupCard(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 10.dp),
         )
+        if (podcast != null) {
+            // 弹窗开着只看一眼，打开那一刻放到哪里就写哪里。
+            val player = RadikoAppGraph.podcastPlayer
+            val at = remember(podcast) { player.position() }
+            val length = player.state.value.duration
+            Text(
+                text = "${elapsed(at)} · ${podcastStrings().left(wholeMinutes(length - at))}",
+                style = playerTextStyle(12),
+                color = palette.ink2,
+                maxLines = 1,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+            TrayProgress(if (length > 0) (at / length).toFloat() else 0f, palette.ink)
+        }
         if (program != null) {
             Text(
                 text = listOfNotNull(
@@ -151,21 +174,7 @@ fun TrayPopupCard(
                 modifier = Modifier.padding(top = 2.dp),
             )
             val progress = remember(program, playerState.isPlaying) { program.progressAt(Clock.System.now()) }
-            Box(
-                modifier = Modifier
-                    .padding(top = 10.dp)
-                    .fillMaxWidth()
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(palette.info.copy(alpha = 0.14f)),
-            ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(progress.coerceIn(0f, 1f))
-                        .height(3.dp)
-                        .background(palette.stage),
-                )
-            }
+            TrayProgress(progress, palette.stage)
         }
 
         Row(
@@ -173,8 +182,8 @@ fun TrayPopupCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             TrayButton(
-                text = if (playing) strings.stop else strings.play,
-                icon = if (playing) PlayerIcons.Stop else PlayerIcons.Play,
+                text = if (!playing) strings.play else if (podcast != null) strings.pause else strings.stop,
+                icon = if (!playing) PlayerIcons.Play else if (podcast != null) PlayerIcons.Pause else PlayerIcons.Stop,
                 filled = true,
                 onClick = onTogglePlayback,
                 modifier = Modifier.weight(1f),
@@ -182,6 +191,25 @@ fun TrayPopupCard(
             TrayButton(text = strings.trayOpenApp, onClick = onOpenApp, modifier = Modifier.weight(1f))
             TrayButton(text = strings.trayQuit, onClick = onQuit, plain = true)
         }
+    }
+}
+
+@Composable
+private fun TrayProgress(progress: Float, color: Color) {
+    Box(
+        modifier = Modifier
+            .padding(top = 10.dp)
+            .fillMaxWidth()
+            .height(3.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(radikoPalette().info.copy(alpha = 0.14f)),
+    ) {
+        Box(
+            Modifier
+                .fillMaxWidth(progress.coerceIn(0f, 1f))
+                .height(3.dp)
+                .background(color),
+        )
     }
 }
 

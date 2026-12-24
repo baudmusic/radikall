@@ -59,7 +59,12 @@ import com.radiko.people.showTitle
 import com.radiko.platform.openUrl
 import com.radiko.program.ProgramStatus
 import com.radiko.program.broadcastClock
+import com.radiko.i18n.podcastStrings
+import com.radiko.library.minutes
+import com.radiko.podcast.isSameShow
+import com.radiko.podcast.podcastsSupported
 import com.radiko.program.broadcastDayKey
+import com.radiko.program.replayExpiresAt
 import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.program.programStatus
 import com.radiko.program.replayDaysLeft
@@ -76,6 +81,7 @@ import com.radiko.translate.TextFormat
 import com.radiko.translate.translateStrings
 import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.viewmodel.RadikoAppGraph
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.CancellationException
@@ -101,6 +107,11 @@ private const val SHOWN_EPISODES = 7
 private const val SHOWN_SONGS = 8
 private const val MIN_SONGS = 4
 
+/** 环节播客至少这么多个还在更新、回听至少这么多期时，回听收成一排日期，地方让给下面的播客。 */
+private const val MIN_SEGMENTS = 3
+private const val MIN_REPLAY_CHIPS = 3
+private val ACTIVE_FOR = 30.days
+
 /** 收起的一期只看得到一行，这么多字的日文就够了。 */
 private const val LINE_CHARS = 40
 
@@ -110,7 +121,7 @@ private const val READY_MS = 1_500L
 /** 投稿方式、电话、账号、「本日のゲスト」：不是节目的介绍，也不说这一期聊什么。 */
 private val NOTICE = Regex("メール|mail|FAX|ファックス|ハッシュタグ|アカウント|フォーム|ホームページ|Webサイト|番組HP|公式|twitter|旧Twitter|LINE|電話|受付|番号|〒|宛|募集|プレゼント|応募|詳しくは|こちら|@|＠|#|＃", RegexOption.IGNORE_CASE)
 private val TODAY = Regex("本日|今日|今週|今回|今夜|今月|ゲスト|第\\d+回|\\d+月\\d+日")
-private val SLOT_END = Regex("–\\d+:\\d+$")
+internal val SLOT_END = Regex("–\\d+:\\d+$")
 private val OWN_HEAD = Regex("^\\s*[-–~〜:：]?\\s*")
 private val OWN_PART = Regex("^\\((?:\\d+|\\d+時台)\\)$")
 
@@ -145,25 +156,36 @@ internal fun ProgramHome(target: DetailTarget, wide: Boolean, library: LibrarySt
     val onAir = airings.onAir
     val latest = airings.replayable.firstOrNull()
     val ref = airings.reference
-    val episodes = airings.episodes
+    val replays = airings.episodes.filter { it.statusAt(now) == ProgramStatus.Replayable }
     // 一天分几段播的，铃铛只留第一段。
     val soon = upcoming.distinctBy { broadcastDayKey(it.startAt) }
     val settled = programs != null || failed
     val title = showTitle(target.title)
     val seriesKey = remember(target.title) { SearchResults.seriesKey(target.title) }
 
+    // 这档节目的播客：同一档的接在「每一期」下面，节目里剪出来的一个个环节单独列。节目编号从点进来的这一次来，没有登记时用列表里别的一期的。
+    var otherSeason by remember { mutableStateOf<String?>(null) }
+    val ownSeason = rememberRecords(listOf(target.stationId to target.startAt))[target.startAt]?.seasonId
+    val podcastSeason = (ownSeason ?: otherSeason).takeIf { podcastsSupported }
+    val channels = rememberSeasonChannels(podcastSeason)
+    val samePodcast = channels.value?.singleOrNull()?.takeIf { isSameShow(it.title, title) }
+    val segments = if (samePodcast == null) channels.value.orEmpty() else emptyList()
+    val split = replays.size >= MIN_REPLAY_CHIPS && segments.count { channel -> channel.updatedAt?.let { now - it < ACTIVE_FOR } == true } >= MIN_SEGMENTS
+    // 下面接着播客的，过了期、只能看不能听的那几期就不列了。
+    val episodes = if (samePodcast == null) airings.episodes else airings.episodes.filter { it.statusAt(now) != ProgramStatus.NotReplayable || replayExpiresAt(it.startAt)?.let { until -> until > now } == true }
     var more by remember { mutableStateOf(false) }
-    val shown = if (more) episodes else episodes.take(SHOWN_EPISODES)
+    val shown = if (split) emptyList() else if (more) episodes else episodes.take(SHOWN_EPISODES)
     val about = if (settled) ref?.let { it.stationId to it.startAt } ?: (target.stationId to target.startAt) else null
     // 点进来的这一次的资料不用等节目表：介绍、官网、主持先从它来。
     val wanted = (listOf(target.stationId to target.startAt) + listOfNotNull(about) + if (settled) shown.map { it.stationId to it.startAt } else emptyList()).distinct()
     val records = rememberRecords(wanted)
     val own = records[target.startAt]
-    val loaded = settled && wanted.all { it.second in records }
+    val loaded = settled && wanted.all { it.second in records } && (podcastSeason == null || channels.done)
     val ready = rememberArrived(rememberReady(loaded, READY_MS, settled))
     val refRecord = about?.let { records[it.second] } ?: own ?: latest?.let { records[it.startAt] }
     // 它没有登记节目编号时，用列表里别的一期的。
     val seasonId = own?.seasonId ?: refRecord?.seasonId
+    LaunchedEffect(refRecord?.seasonId) { if (ownSeason == null && refRecord?.seasonId != null) otherSeason = refRecord.seasonId }
     val season = rememberSeason(seasonId)
     val lines = remember(records.size, shown) { records.mapValues { (_, record) -> record?.lines().orEmpty() } }
     // 好几期都写着的话是在介绍节目：放到上面去，每一期只留自己的那几句。
@@ -278,9 +300,12 @@ internal fun ProgramHome(target: DetailTarget, wide: Boolean, library: LibrarySt
     val wantedLines = if (loaded) shown.flatMap(::linesShown) else emptyList()
     WantTexts(translate, autoEpisodes, TextFormat.Text, title, wantedLines)
 
-    SectionHead(tcopy.episodes, Modifier.padding(top = 26.dp)) {
-        Text(tcopy.episodesHint, style = playerTextStyle(12), color = palette.ink2, modifier = Modifier.padding(end = 10.dp))
-        if (!ready || shown.any { ownLines(it).isNotEmpty() || records[it.startAt]?.hasChapter == true }) TranslateButton(translate, TranslateKind.Episode)
+    // 一天里分两段播的（第一部、第二部），按天排，一天一行。
+    val replayDays = replays.groupBy { broadcastDayKey(it.startAt) }.map { (day, parts) -> day to parts.sortedBy { it.startAt } }
+    val wholeMinutes = replayDays.maxOfOrNull { (_, parts) -> parts.sumOf { it.toLater().minutes } } ?: 0
+    SectionHead(if (split) strings.replayLabel else tcopy.episodes, Modifier.padding(top = 26.dp)) {
+        Text(if (split) podcastStrings().wholeShow(copy.hoursMinutes(wholeMinutes)) else tcopy.episodesHint, style = playerTextStyle(12), color = palette.ink2, modifier = Modifier.padding(end = 10.dp))
+        if (!split && (!ready || shown.any { ownLines(it).isNotEmpty() || records[it.startAt]?.hasChapter == true })) TranslateButton(translate, TranslateKind.Episode)
     }
     SlideSwap(Unit.takeIf { ready }) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -307,6 +332,7 @@ internal fun ProgramHome(target: DetailTarget, wide: Boolean, library: LibrarySt
                     }
                 }
             }
+            if (split) ReplayDays(replayDays, ::dateOf, library, onPlay = { actions.onReplay(it, null) }, onToggleLater = { app.toggleLater(it.toLater(imageUrl)) })
             shown.forEach { program ->
                 val status = program.statusAt(now)
                 val record = records[program.startAt]
@@ -342,11 +368,15 @@ internal fun ProgramHome(target: DetailTarget, wide: Boolean, library: LibrarySt
                     onToggleLater = if (status == ProgramStatus.Replayable) ({ app.toggleLater(item) }) else null,
                 )
             }
-            if (episodes.size > SHOWN_EPISODES) {
+            if (!split && episodes.size > SHOWN_EPISODES) {
                 TextLink(if (more) strings.hideAirings else strings.moreAirings(episodes.size - SHOWN_EPISODES), height = 44.dp) { more = !more }
             }
         }
     }
+
+    val names = rememberEpisodeNames()
+    SlideSwap(samePodcast.takeIf { ready }) { EarlierAsPodcast(names, it, before = replays.minOfOrNull { replay -> broadcastDayKey(replay.startAt) }, now) }
+    SlideSwap(segments.takeIf { ready && it.isNotEmpty() }) { SegmentPodcasts(translate, title, it, now) }
 
     RecentSongs(tcopy.recentSongs, latest?.takeIf { ready && refRecord?.music == true })
 }
@@ -356,6 +386,39 @@ internal fun DetailTarget.toProgramEntry() = ProgramEntry(stationId, title, "", 
 internal fun ProgramEntry.toDetailTarget() = DetailTarget(stationId, title, performer.orEmpty(), startAt, endAt, imageUrl)
 
 internal fun ProgramEntry.toLater(fallbackImage: String? = null) = LaterItem(stationId, title, performer.orEmpty(), imageUrl ?: fallbackImage, startAt, endAt)
+
+/** 回听收成一排日期：点了从头听，长按（电脑上右键）加到稍后听。一天里分几段播的，一天一行，写几点。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ReplayDays(days: List<Pair<String, List<ProgramEntry>>>, dateOf: (String) -> String, library: LibraryState, onPlay: (ProgramEntry) -> Unit, onToggleLater: (ProgramEntry) -> Unit) {
+    val strings = appStrings()
+    val copy = savedStrings()
+    val inParts = days.any { (_, parts) -> parts.size > 1 }
+    val chip: @Composable (ProgramEntry) -> Unit = { program ->
+        val date = dateOf(program.startAt)
+        val clock = broadcastClock(program.startAt)
+        val added = library.later.any { it.key == program.toLater().key }
+        val face: @Composable () -> Unit = { DateChip(if (added) PlayerIcons.LaterAdded else PlayerIcons.Play, if (inParts) clock else date, strings.replayOn(date) + if (inParts) " $clock" else "", onClick = { onPlay(program) }) }
+        Box(Modifier.rowMenu(lift = face, menu = {
+            listOf(
+                RowMenuItem(PlayerIcons.Play, copy.playFromStart) { onPlay(program) },
+                RowMenuItem(if (added) PlayerIcons.LaterAdded else PlayerIcons.Later, if (added) copy.laterRemove else copy.laterProgram) { onToggleLater(program) },
+            )
+        })) { face() }
+    }
+    if (!inParts) {
+        FlowRow(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { days.forEach { (_, parts) -> chip(parts.first()) } }
+        return
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        days.forEach { (_, parts) ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(dateOf(parts.first().startAt), style = playerTextStyle(14, FontWeight.SemiBold), color = radikoPalette().ink, modifier = Modifier.width(74.dp))
+                FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { parts.forEach { chip(it) } }
+            }
+        }
+    }
+}
 
 /** 星期几（0–6）：每期提醒按它分。 */
 private fun weekdayIndex(startAt: String): Long = (((parseTokyoCompactTimestamp(startAt) ?: Instant.fromEpochMilliseconds(0)) + 9.hours).epochSeconds / 86_400) % 7
@@ -414,45 +477,14 @@ private fun rememberHosts(stationId: String, startAt: String, performer: String)
 }
 
 /** 主持：有人物资料的点了看这个人；没有登记的写节目表上的名字。还在取的时候这一行先空着，不先写一遍再换成带照片的。 */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HostsRow(hosts: List<CastMember>?, written: String) {
-    val palette = radikoPalette()
-    val app = LocalAppActions.current
     val known = rememberArrived(rememberReady(hosts != null, READY_MS))
     if (written.isEmpty() && hosts.isNullOrEmpty()) return
-    FlowRow(
-        modifier = Modifier
-            .padding(top = 16.dp)
-            .fillMaxWidth()
-            .drawBehind { drawLine(palette.line, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
-            .bottomHairline(palette.line)
-            .heightIn(min = 52.dp)
-            .padding(vertical = 7.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(savedStrings().host, style = playerTextStyle(13), color = palette.ink2, modifier = Modifier.align(Alignment.CenterVertically))
-        if (!known) return@FlowRow
-        if (hosts.isNullOrEmpty()) {
-            Text(written, style = playerTextStyle(14, FontWeight.SemiBold), color = palette.ink, modifier = Modifier.weight(1f).align(Alignment.CenterVertically).appear())
-        } else {
-            hosts.forEach { (person) ->
-                val interaction = remember { MutableInteractionSource() }
-                Row(
-                    modifier = Modifier
-                        .appear()
-                        .heightIn(min = 38.dp)
-                        .hoverIfSupported(interaction)
-                        .clickable(interactionSource = interaction, indication = null, role = Role.Button) { app.openPerson(person.name, person.imageUrl) },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    person.imageUrl?.let { Face(person.name, it, 32.dp) }
-                    Text(person.name, style = playerTextStyle(14, FontWeight.SemiBold), color = animatedHoverTint(interaction, rest = palette.ink))
-                }
-            }
-        }
+    val label = savedStrings().host
+    Box(Modifier.padding(top = 16.dp).peopleFrame(), contentAlignment = Alignment.CenterStart) {
+        if (known) PeopleRow(listOf(PeopleGroup(label, hosts.orEmpty().map { it.person }, written)), Modifier.appear())
+        else Text(label, style = playerTextStyle(13), color = radikoPalette().ink2)
     }
 }
 

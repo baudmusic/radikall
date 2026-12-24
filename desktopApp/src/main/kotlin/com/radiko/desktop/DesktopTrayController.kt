@@ -2,6 +2,7 @@ package com.radiko.desktop
 
 import com.radiko.i18n.AppLocalizer
 import com.radiko.settings.AppLanguage
+import com.radiko.podcast.PodcastNow
 import com.radiko.ui.viewmodel.PlayerState
 import java.awt.AWTException
 import java.awt.Color
@@ -86,8 +87,12 @@ class DesktopTrayController(
         }
     }
 
-    /** 托盘图标的提示文字：台名和节目名。 */
-    fun update(state: PlayerState, language: AppLanguage) {
+    /** 托盘图标的提示文字：台名和节目名；在听播客时是播客名和这一集。 */
+    fun update(state: PlayerState, podcast: PodcastNow?, language: AppLanguage) {
+        if (podcast != null) {
+            trayIcon?.toolTip = "${truncate(podcast.channel, 50)}\n${truncate(podcast.title, 64)}"
+            return
+        }
         val strings = AppLocalizer.strings(language)
         val station = state.currentStation?.name ?: "Radikall"
         val program = state.currentProgram?.title?.takeIf { it.isNotBlank() } ?: strings.noProgramPlaying

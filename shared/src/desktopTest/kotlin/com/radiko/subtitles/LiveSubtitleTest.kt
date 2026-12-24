@@ -66,12 +66,16 @@ class LiveSubtitleTest {
         private val expiredTokens: Set<String> = emptySet(),
         /** 第几次转写卡住不回应。 */
         private val stuckAsr: (Int) -> Boolean = { false },
+        /** 切成两半重发以后，先发的那一半也卡住。 */
+        private val stuckHalf: Boolean = false,
     ) {
         val masterCalls = AtomicInteger()
         val listCalls = AtomicInteger()
         val segmentCalls = ConcurrentLinkedQueue<Int>()
         val prompts = ConcurrentLinkedQueue<String>()
         private val asrCalls = AtomicInteger()
+        private val firstAsrBytes = AtomicInteger()
+        private val halves = AtomicInteger()
         private var stored = ""
         private val http = HttpClient(MockEngine { request -> handle(request) })
         val engine: SubtitleEngine
@@ -110,7 +114,11 @@ class LiveSubtitleTest {
                 }
                 path.endsWith("/audio/transcriptions") -> {
                     val call = asrCalls.incrementAndGet()
-                    if (stuckAsr(call)) delay(60_000)
+                    val bytes = request.body.toByteArray().size
+                    if (call == 1) firstAsrBytes.set(bytes)
+                    // 一段段一样长，明显短的就是切开重发的；不按第几次算，机器忙的时候先后会变。
+                    val half = stuckHalf && call > 1 && bytes < firstAsrBytes.get() * 0.75 && halves.incrementAndGet() == 1
+                    if (stuckAsr(call) || half) delay(60_000)
                     val random = Random(call)
                     fun sentence() = String(CharArray(14) { "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわ".random(random) }) + "。"
                     respond("""{"text":"${sentence()}${sentence()}"}""")
@@ -198,7 +206,7 @@ class LiveSubtitleTest {
 
     /** 切成两半也有一半卡住：只有那一截没有字幕，8 秒后接着往后走。 */
     @Test
-    fun givesUpOnTheHalfThatStaysStuck() = run(World({ single }, stuckAsr = { it == 1 || it == 4 })) {
+    fun givesUpOnTheHalfThatStaysStuck() = run(World({ single }, stuckAsr = { it == 1 }, stuckHalf = true)) {
         val done = until("放弃一截以后") { snapshot -> snapshot.at(18).cue?.zh != null }
         assertTrue((Clock.System.now() - began).inWholeSeconds < 16)
         assertTrue((1..18).any { done.at(it).failed } && (1..18).count { done.at(it).cue != null } >= 9, engine.report())

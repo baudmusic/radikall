@@ -9,4 +9,7 @@ expect object PlatformReminderScheduler {
 
     /** 第一次设提醒时请求通知权限（Android 13+）；其他平台什么都不做。 */
     fun requestPermission()
+
+    /** 收藏的播客有新的一集：马上发一条通知，点了打开这个播客。 */
+    fun notifyEpisode(title: String, body: String, channelId: String, episodeId: String)
 }

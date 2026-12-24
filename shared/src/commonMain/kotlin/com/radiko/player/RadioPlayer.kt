@@ -61,7 +61,61 @@ class PlaybackQueue(
     val offsetOf: (Instant) -> Duration,
 )
 
+/** 播客的一集：一个普通的 MP3 文件，和系统控件上要写的。 */
+data class PodcastTrack(val url: String, val title: String, val channel: String, val imageUrl: String?)
+
+/** 播客此刻的声音。 */
+data class PodcastSound(
+    /** 装好了，[position] 是真的。 */
+    val ready: Boolean = false,
+    val position: Duration = Duration.ZERO,
+    /** 整个文件多长；还不知道时为 null。 */
+    val duration: Duration? = null,
+    val playing: Boolean = false,
+)
+
+enum class PodcastEvent {
+    /** 放完了。 */
+    Ended,
+
+    /** 放不下去了：网络断了、地址失效。 */
+    Failed,
+
+    /** 系统控件、耳机上按了暂停，或者别的应用占了声音。 */
+    Paused,
+
+    /** 系统控件、耳机上按了播放。 */
+    Resumed,
+
+    /** 系统控件上按了下一集。 */
+    Next,
+}
+
+/**
+ * 放播客。播客和广播用同一个播放器、同一个系统媒体控件：从广播换过来、换回去时控件不会先消失一下。
+ * 装着播客时，[RadioPlayer] 的暂停和停止不起作用；[RadioPlayer.play] 会把播放器拿回去。只在主线程上调用。
+ */
+interface PodcastAudio {
+    val sound: StateFlow<PodcastSound>
+    val events: Flow<PodcastEvent>
+    fun load(track: PodcastTrack, position: Duration, speed: Float, play: Boolean)
+
+    /** 标题换了（译文到了）。 */
+    fun describe(track: PodcastTrack)
+    fun resume()
+    fun pause()
+    fun seekTo(position: Duration)
+    fun setSpeed(speed: Float)
+    fun setHasNext(hasNext: Boolean)
+
+    /** 不放播客了，马上安静下来；播放器留给广播。 */
+    fun close()
+}
+
 interface RadioPlayer {
+    /** 放播客的那一半；这个平台放不了时为 null。 */
+    val podcast: PodcastAudio? get() = null
+
     val isPlaying: StateFlow<Boolean>
 
     /**

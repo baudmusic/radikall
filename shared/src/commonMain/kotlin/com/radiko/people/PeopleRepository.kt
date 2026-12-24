@@ -167,7 +167,10 @@ private val NAME_BREAK = Regex("[/、,;・&\\n]|\\s{2,}")
 private val WIDE_NOTE = Regex("[（(][^）)]*[）)]")
 
 /** 主持人一栏里的一个个名字，括号里的所属、身份去掉。 */
-private fun names(part: String): List<String> = part.nfkc().replace(NOTE, " ").split(NAME_BREAK).map(::nameKey).filter { it.length >= 2 }
+private fun names(part: String): List<String> = splitNames(part).map(::nameKey)
+
+/** 同上，保留原来的大小写和名字中间的空格（拿去人物库里问的时候用）。 */
+internal fun splitNames(part: String): List<String> = part.nfkc().replace(NOTE, " ").split(NAME_BREAK).map { it.trim() }.filter { nameKey(it).length >= 2 }
 
 /** 这一栏里有没有这个人：单独一项，或者和别的字写在一起、名字又够长（不容易撞）。 */
 internal fun includesName(part: String, name: String): Boolean {
