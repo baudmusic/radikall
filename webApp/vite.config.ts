@@ -35,7 +35,7 @@ export default defineConfig({
       workbox: {
         cleanupOutdatedCaches: true,
         clientsClaim: true,
-        globPatterns: ["**/*.{js,css,html,svg,png,webmanifest}"],
+        globPatterns: ["**/*.{js,css,html,svg,png,webmanifest}", "bootstrap.json"],
         // 字幕（beta）的代码、音乐检测的 WASM 和模型：只在用户打开字幕时才下载（存进 Cache Storage），不预缓存。
         globIgnores: ["subtitles/**", "**/subtitleEngine-*.js", "**/yamnet.worker-*.js", "**/audio.worker-*.js"],
         skipWaiting: true,

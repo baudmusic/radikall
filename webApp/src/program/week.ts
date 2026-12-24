@@ -16,10 +16,11 @@ export interface DetailTarget {
   imageUrl: string | null;
 }
 
-const SCHEDULE_TTL_MS = 5 * 60_000;
+/** 节目表一天里很少变，而且只能经 Worker 取（直接取要大八倍）：一小时内不再取。 */
+const SCHEDULE_TTL_MS = 60 * 60_000;
 const scheduleCache = new Map<string, { at: number; programs: ProgramEntry[] }>();
 
-/** 一个台过去 7 天 + 之后几天的节目表（和播放页同一个接口）；5 分钟内重复打开不再取。 */
+/** 一个台过去 7 天 + 之后几天的节目表（和播放页同一个接口）；一小时内重复打开不再取。 */
 export async function stationWeek(stationId: string): Promise<ProgramEntry[]> {
   const hit = scheduleCache.get(stationId);
   if (hit != null && Date.now() - hit.at < SCHEDULE_TTL_MS) return hit.programs;

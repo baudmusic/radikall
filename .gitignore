@@ -16,6 +16,8 @@ webApp/vite.config.js
 webApp/vite.config.d.ts
 # 字幕音乐检测的 MediaPipe WASM（每版约 13 MB），dev / build 前由 scripts/copy-mediapipe.mjs 从 node_modules 拷过来
 webApp/public/subtitles/mediapipe/
+# 启动资料的静态文件，dev / build 前由 scripts/copy-bootstrap.mjs 生成
+webApp/public/bootstrap.json
 # 日志、崩溃转储
 *.log
 *.hprof

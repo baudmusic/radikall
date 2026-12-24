@@ -1,8 +1,8 @@
 import { authenticate, currentEpochMillis } from "./auth";
 import { encryptPlaybackToken, decryptPlaybackToken } from "./crypto";
 import { allowedUpstreamHostSuffixes, bootstrapData, prefectureIds, stationById } from "./data";
+import { buildAreaNowPlayingResponse } from "../../src/radiko/programXml";
 import {
-  buildAreaNowPlayingResponse,
   buildNowPlayingResponse,
   buildScheduleResponse,
   fetchProgramDetail,
@@ -67,6 +67,11 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
     return jsonResponse({ ...bootstrapData, stations });
   }
 
+  // 普通的站这是静态文件，不经过这里；特供版（run_worker_first）多一个台，由这里回。
+  if (special && path === "/bootstrap.json" && request.method === "GET") {
+    return jsonResponse({ ...bootstrapData, stations });
+  }
+
   if (special && path.startsWith(SHONAN_IMAGE_PATH) && request.method === "GET") {
     return shonanImage(path);
   }
@@ -86,7 +91,7 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
     return jsonResponse(await findSongIds(title, (url.searchParams.get("artist") ?? "").trim().slice(0, 200)), 200, "public, max-age=86400");
   }
 
-  // 节目搜索：原样转给 radiko 官方的搜索接口（浏览器直接请求会被跨域挡住）。换写、合并在前端做（search/understand.ts）。
+  // 节目搜索：原样转给 radiko 官方的搜索接口。平时浏览器直接问（src/radiko/programSearch.ts），连不上 radiko 时才走这里。
   if (path === "/api/search" && request.method === "GET") {
     const key = url.searchParams.get("key")?.trim() ?? "";
     if (!key) {
@@ -155,7 +160,7 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
     if (!prefectureIds.has(areaId)) {
       throw new HttpError(404, `Unknown area: ${areaId}`);
     }
-    // 允许浏览器缓存 60 秒：快速来回切地区时不必重复请求。
+    // 平时浏览器直接取（src/radiko/areaNow.ts），连不上时、特供版多一个台的地区才走这里。允许浏览器缓存 60 秒。
     return jsonResponse(buildAreaNowPlayingResponse(await getAreaNowFeed(areaId, special)), 200, "public, max-age=60");
   }
 
@@ -163,7 +168,8 @@ async function routeRequest(request: Request, env: Env): Promise<Response> {
   if (scheduleMatch && request.method === "GET") {
     const stationId = decodeURIComponent(scheduleMatch[1]);
     assertKnownStation(stationId);
-    return jsonResponse(await buildScheduleResponse(stationId));
+    // 节目表一天里很少变：让浏览器存半小时，来回看几档节目不重复取。
+    return jsonResponse(await buildScheduleResponse(stationId), 200, "public, max-age=1800");
   }
 
   // 某一档的完整信息（回听页的「关于本节目」）：节目表里只有一小段简介。

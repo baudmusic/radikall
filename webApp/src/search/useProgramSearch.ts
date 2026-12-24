@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
+import { searchPrograms } from "../radiko/programSearch";
 import {
   combineResults,
   parsePopular,
@@ -35,7 +36,7 @@ function searchPages(key: string, areaId: string, pages: number): Promise<Search
   const cacheKey = `${areaId}|${pages}|${key}`;
   const cached = cache.get(cacheKey);
   if (cached && Date.now() - cached.at < CACHE_MS) return cached.hits;
-  const hits = api.searchPrograms(key, areaId, pages).then(parseSearchHits);
+  const hits = searchPrograms(key, areaId, pages).then(parseSearchHits);
   cache.set(cacheKey, { at: Date.now(), hits });
   hits.catch(() => cache.delete(cacheKey));
   return hits;
@@ -115,33 +116,39 @@ export function useProgramSearch(query: string, areaId: string, preferredStation
   };
 }
 
-const popularCache = new Map<string, PopularProgram[]>();
+/**
+ * 「大家在回听」：radiko 的回听人气排行，只能经 Worker 取。排的是过去一周，变得很慢：
+ * 进了发现页（enabled）才取，取到的存在本机，几小时内不再取；再取时先显示存着的，新的到了再换（一样就不动）。
+ */
+const POPULAR_STORAGE_PREFIX = "radikall.popular.v2.";
+const POPULAR_FRESH_MS = 6 * 60 * 60_000;
 
-/** 「大家在回听」：radiko 的回听人气排行。enabled 为 false 时不请求（不在搜索页时）。 */
-const POPULAR_STORAGE_PREFIX = "radikall.popular.v1.";
+interface StoredPopular {
+  at: number;
+  list: PopularProgram[];
+}
 
-/** 上次取到的「大家在回听」存在本机：下次打开时先显示它，网络上的到了再换（一样就不动）。 */
-function storedPopular(areaId: string): PopularProgram[] {
+const popularCache = new Map<string, StoredPopular>();
+
+function storedPopular(areaId: string): StoredPopular {
+  const known = popularCache.get(areaId);
+  if (known != null) return known;
   try {
-    const raw = window.localStorage.getItem(POPULAR_STORAGE_PREFIX + areaId);
-    const parsed = raw ? (JSON.parse(raw) as PopularProgram[]) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    const parsed = JSON.parse(window.localStorage.getItem(POPULAR_STORAGE_PREFIX + areaId) ?? "null") as StoredPopular | null;
+    if (parsed != null && Array.isArray(parsed.list) && typeof parsed.at === "number") return parsed;
   } catch {
-    return [];
+    // 读不出来就当没有。
   }
+  return { at: 0, list: [] };
 }
 
 export function usePopular(areaId: string, enabled: boolean): PopularProgram[] {
-  const [list, setList] = useState<PopularProgram[]>(() => popularCache.get(areaId) ?? storedPopular(areaId));
+  const [list, setList] = useState<PopularProgram[]>(() => storedPopular(areaId).list);
   useEffect(() => {
-    if (!enabled) return;
-    const cached = popularCache.get(areaId);
-    if (cached) {
-      setList(cached);
-      return;
-    }
     const stored = storedPopular(areaId);
-    setList(stored);
+    setList(stored.list);
+    const age = Date.now() - stored.at;
+    if (!enabled || (stored.list.length > 0 && age >= 0 && age < POPULAR_FRESH_MS)) return;
     let cancelled = false;
     api
       .getPopular(areaId)
@@ -149,13 +156,14 @@ export function usePopular(areaId: string, enabled: boolean): PopularProgram[] {
         // 界面上最多列 10 档：只留前 12 档。
         const fresh = parsePopular(json).slice(0, 12);
         if (fresh.length === 0) return;
-        popularCache.set(areaId, fresh);
+        const next: StoredPopular = { at: Date.now(), list: fresh };
+        popularCache.set(areaId, next);
         try {
-          window.localStorage.setItem(POPULAR_STORAGE_PREFIX + areaId, JSON.stringify(fresh));
+          window.localStorage.setItem(POPULAR_STORAGE_PREFIX + areaId, JSON.stringify(next));
         } catch {
           // 存不进去也没关系。
         }
-        if (!cancelled && JSON.stringify(fresh) !== JSON.stringify(stored)) setList(fresh);
+        if (!cancelled && JSON.stringify(fresh) !== JSON.stringify(stored.list)) setList(fresh);
       })
       .catch(() => undefined);
     return () => {

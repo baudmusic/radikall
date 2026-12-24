@@ -1,6 +1,5 @@
 import { isGreyCover } from "../../src/covers/greyCover";
 import type {
-  AreaNowPlayingResponse,
   NowPlayingResponse,
   OnAirSong,
   ProgramEntry,
@@ -14,22 +13,11 @@ import {
   tokyoIsoTimestamp,
 } from "../../src/broadcastDay";
 import { SHONAN_AREA, SHONAN_ID, shonanLatestSongs, shonanNowPrograms, shonanSongs, shonanWeeklyPrograms } from "./shonan";
-import { narrowAlphanumerics, plainTextSummary } from "./text";
-
-const programRegex = /<prog\b([^>]*)>([\s\S]*?)<\/prog>/gu;
-const attributeRegex = /(\w+)="([^"]*)"/gu;
-const stationBlockRegex = /<station id="([^"]+)">([\s\S]*?)<\/station>/gu;
+import { decodeXmlText, parseAreaNowFeed, parsePrograms, type AreaNowFeed } from "../../src/radiko/programXml";
+import { narrowAlphanumerics, plainTextSummary } from "../../src/radiko/text";
 
 /** 同一地区的 now 数据在这个 isolate 里复用多久。radiko 建议 300 秒，这里取短一些，节目切换时更新更及时。 */
 const AREA_NOW_CACHE_MS = 60_000;
-
-export interface AreaNowFeed {
-  areaId: string;
-  /** radiko 建议的刷新间隔（<ttl>，秒）。 */
-  ttlSeconds: number;
-  /** 每个电台按开始时间排好的「当前 + 下一档」节目，字段完整。 */
-  programsByStation: Map<string, ProgramEntry[]>;
-}
 
 // workers.dev 上 Cache API 不保证可用，所以用 isolate 内存缓存：同一实例里并发和连续请求共用一次上游请求。
 const areaNowCache = new Map<string, { expiresAt: number; feed: Promise<AreaNowFeed> }>();
@@ -54,21 +42,6 @@ function getRadikoAreaNowFeed(areaId: string): Promise<AreaNowFeed> {
   return feed;
 }
 
-/** 给首页卡片用的精简版：只留标题、主持人、封面和起止时间，不带大段简介。 */
-export function buildAreaNowPlayingResponse(feed: AreaNowFeed): AreaNowPlayingResponse {
-  const stations: AreaNowPlayingResponse["stations"] = {};
-  for (const [stationId, programs] of feed.programsByStation) {
-    stations[stationId] = programs.map((program) => ({
-      title: program.title,
-      performer: program.performer,
-      imageUrl: program.imageUrl,
-      startAt: program.startAt,
-      endAt: program.endAt,
-    }));
-  }
-  return { areaId: feed.areaId, ttlSeconds: feed.ttlSeconds, stations };
-}
-
 async function fetchAreaNowFeed(areaId: string): Promise<AreaNowFeed> {
   // cf.cacheTtl 让 Cloudflare 边缘也缓存这个上游请求（对非 Cloudflare 的源站有效），不同实例之间也能复用。
   const init: RequestInit & { cf?: { cacheTtl: number; cacheEverything: boolean } } = {
@@ -79,22 +52,6 @@ async function fetchAreaNowFeed(areaId: string): Promise<AreaNowFeed> {
     throw new Error(`Failed to fetch now programs for ${areaId}: ${response.status}`);
   }
   return parseAreaNowFeed(areaId, await response.text());
-}
-
-export function parseAreaNowFeed(areaId: string, xml: string): AreaNowFeed {
-  const ttlSeconds = Number.parseInt(xml.match(/<ttl>(\d+)<\/ttl>/u)?.[1] ?? "", 10);
-  const programsByStation = new Map<string, ProgramEntry[]>();
-  for (const [, stationId, body] of xml.matchAll(stationBlockRegex)) {
-    programsByStation.set(
-      stationId,
-      parsePrograms(stationId, body).sort((left, right) => left.startAt.localeCompare(right.startAt)),
-    );
-  }
-  return {
-    areaId,
-    ttlSeconds: Number.isFinite(ttlSeconds) && ttlSeconds > 0 ? ttlSeconds : 300,
-    programsByStation,
-  };
 }
 
 export async function buildNowPlayingResponse(stationId: string): Promise<NowPlayingResponse> {
@@ -176,43 +133,6 @@ async function fetchWeeklyPrograms(stationId: string): Promise<ProgramEntry[]> {
   }
 
   return parsePrograms(stationId, await response.text());
-}
-
-function parsePrograms(stationId: string, xml: string): ProgramEntry[] {
-  return [...xml.matchAll(programRegex)].map((match) => {
-    const attributes = Object.fromEntries(
-      [...match[1].matchAll(attributeRegex)].map((attribute) => [attribute[1], attribute[2]]),
-    );
-    const payload = match[2];
-    const performer = extractTag(payload, "pfm");
-
-    return {
-      stationId,
-      title: narrowAlphanumerics(decodeXmlText(extractTag(payload, "title") ?? "")),
-      description: extractTag(payload, "desc") ?? "",
-      performer: performer == null ? null : narrowAlphanumerics(decodeXmlText(performer)),
-      startAt: attributes.ft ?? "",
-      endAt: attributes.to ?? "",
-      info: extractTag(payload, "info"),
-      imageUrl: extractTag(payload, "img"),
-      url: extractTag(payload, "url"),
-      // 0 = 可以回听；1、2 是 radiko 标记的「不能回听」（例如部分艺人出演的节目、NHK）。缺省按可以。
-      timefreeAvailable: (extractTag(payload, "ts_in_ng") ?? "0") === "0",
-    } satisfies ProgramEntry;
-  }).filter((program) => program.startAt !== "" && program.endAt !== "");
-}
-
-/**
- * 节目标题、主持人、歌名、艺人名是纯文本，但 radiko 会转义 & 和 '（如 `&amp;`、`&apos;`），这里还原。
- * 简介和 info 本身是转义过的 HTML，交给前端的描述处理逻辑，不在这里动。
- */
-function decodeXmlText(value: string): string {
-  return value.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/giu, (entity, body: string) => {
-    const lower = body.toLowerCase();
-    if (lower.startsWith("#x")) return String.fromCodePoint(Number.parseInt(lower.slice(2), 16));
-    if (lower.startsWith("#")) return String.fromCodePoint(Number.parseInt(lower.slice(1), 10));
-    return { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'" }[lower] ?? entity;
-  });
 }
 
 async function fetchOnAirSongs(stationId: string, size: number): Promise<OnAirSong[]> {
@@ -313,11 +233,6 @@ function parseOnAirSongs(payload: NoasPayload): OnAirSong[] {
     })
     .filter((song): song is OnAirSong => song != null)
     .sort((left, right) => toSongSortKey(right.stampDate).localeCompare(toSongSortKey(left.stampDate)));
-}
-
-function extractTag(payload: string, tag: string): string | null {
-  const match = payload.match(new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, "u"));
-  return match?.[1]?.trim() ?? null;
 }
 
 function filterSongsForProgram(songs: OnAirSong[], currentProgram: ProgramEntry | null): OnAirSong[] {

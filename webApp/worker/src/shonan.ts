@@ -1,7 +1,7 @@
 import { tokyoCompactTimestamp, tokyoIsoTimestamp } from "../../src/broadcastDay";
 import type { OnAirSong, ProgramEntry, StationSummary } from "../../src/types";
 import { findSongCover } from "./songCover";
-import { narrowAlphanumerics } from "./text";
+import { narrowAlphanumerics } from "../../src/radiko/text";
 
 /*
  * 湘南ビーチFM（78.9MHz，逗子・葉山）。不是 radiko 的台，只有特供版站点（SPECIAL_EDITION=1）才有。

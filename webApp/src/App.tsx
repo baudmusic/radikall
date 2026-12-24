@@ -18,6 +18,9 @@ import { REPLAY_UI_ENABLED } from "./features";
 import { APP_VERSION } from "./version";
 import { chainPoint, chainStep, chainTimeline, playableTalks, plays, talkProgram, type Chain } from "./discover/chain";
 import { discoverCopy } from "./discover/copy";
+import { loadBootstrapData } from "./radiko/bootstrap";
+import { fetchAreaNow } from "./radiko/areaNow";
+import { nextSongCheck } from "./nowPlaying/songCheck";
 import { hasEventToday, sectionsWithEvents, withEvents } from "./eventStation";
 import { Discover, DiscoverAside, DiscoverFull, discoverPageTitle, RecentSearches, type DiscoverPage, type DiscoverProps, type DiscoverSide } from "./discover/Discover";
 import type { ChartTab } from "./discover/ProgramChart";
@@ -231,11 +234,13 @@ const TOPICS_AHEAD_MS = 6_000;
 /** 一连这么多档都放不了，就不再往下跳了。 */
 const CHAIN_MAX_FAILURES = 2;
 
-const DETAILS_REFRESH_MS = 60_000;
+/** 播放页的资料每隔这么久看一次要不要取；真的取多少次见 loadDetails。 */
+const DETAILS_LOOK_MS = 30_000;
+const DETAILS_RETRY_MS = 55_000;
 /** 点分享以后最多等节目表这么久。 */
 const SHARE_WAIT_MS = 400;
 /** 节目表一周才改几次。 */
-const SCHEDULE_REFRESH_MS = 30 * 60_000;
+const SCHEDULE_REFRESH_MS = 60 * 60_000;
 const EMPTY_PROGRAMS: ProgramEntry[] = [];
 /** 直播字幕要一档节目当背景；节目表还没到时只知道是哪个台。 */
 const emptyProgram = (stationId: string): ProgramEntry => ({
@@ -387,7 +392,12 @@ export default function App() {
     window.scrollTo({ top: 0 });
   }, [selectedAreaId]);
   // 卡片上的当前节目：按地区批量取、有效期内复用（见 nowOnAir.ts），时钟每 30 秒走一格，整点自动切到下一档。
-  const nowOnAirStore = useMemo(() => (stationCatalog == null ? null : new NowOnAirStore(stationCatalog)), [stationCatalog]);
+  const nowOnAirStore = useMemo(() => {
+    if (stationCatalog == null) return null;
+    // 特供版多出来的台不在 radiko 的数据里，它那个地区照旧经 Worker 取。
+    const extraAreas = new Set((bootstrap?.stations ?? []).filter((station) => station.liveOnly).flatMap((station) => station.areaIds));
+    return new NowOnAirStore(stationCatalog, (areaId) => (extraAreas.has(areaId) ? api.getAreaNowPlaying(areaId) : fetchAreaNow(areaId)));
+  }, [bootstrap, stationCatalog]);
   const nowOnAir = useNowOnAirPrograms(nowOnAirStore);
   const clockNow = useClock(30_000);
   // 活动频道平时不列，有活动的那天才出现。
@@ -421,7 +431,7 @@ export default function App() {
     async function loadBootstrap(): Promise<void> {
       try {
         setBootstrapError(null);
-        const response = await api.getBootstrap();
+        const response = await loadBootstrapData();
         if (cancelled) {
           return;
         }
@@ -750,24 +760,26 @@ export default function App() {
     const stationId = detailRequestStation.id;
     let cancelled = false;
     let loading = false;
-    let nowPlayingAt = 0;
+    /** 什么时候再问在放什么歌（见 songCheck.ts）；没取到时，过多久再试。 */
+    let songCheckAt = 0;
+    let retryAt = 0;
     let scheduleAt = 0;
     let programEndsAt = 0;
     const timerId = window.setInterval(() => {
       void loadDetails();
-    }, DETAILS_REFRESH_MS);
+    }, DETAILS_LOOK_MS);
 
     /**
-     * 每分钟看一次要不要取，不是每次都取（Worker 每天的请求次数有上限；以前每个听众每小时固定 120 次）：
-     * 「正在播出」只在看着直播时每分钟取，因为只有歌在变；锁屏、切到后台、回听旧节目时等这一档播完再取，锁屏上的标题照样会换。
+     * 每半分钟看一次要不要取，不是每次都取（Worker 每天的请求次数有上限；以前每个听众每小时固定 120 次）：
+     * 「正在播出」只在看着直播时取，因为只有歌在变，多久一次看这个台放不放歌；锁屏、切到后台、回听旧节目时等这一档播完再取，锁屏上的标题照样会换。
      */
     async function loadDetails(): Promise<void> {
       const now = Date.now();
       const replayed = replayRef.current?.program.endAt;
       const watchingLive = !document.hidden && (replayed == null || (parseTokyoCompactTimestamp(replayed) ?? 0) > now);
-      const wantsNowPlaying = now >= programEndsAt || (watchingLive && now - nowPlayingAt >= DETAILS_REFRESH_MS - 5_000);
+      const wantsNowPlaying = now >= programEndsAt || (watchingLive && now >= songCheckAt);
       const wantsSchedule = now - scheduleAt >= SCHEDULE_REFRESH_MS;
-      if (loading || (!wantsNowPlaying && !wantsSchedule)) {
+      if (loading || now < retryAt || (!wantsNowPlaying && !wantsSchedule)) {
         return;
       }
       loading = true;
@@ -792,9 +804,9 @@ export default function App() {
         if (nowPlayingResponse == null) {
           return;
         }
-        nowPlayingAt = now;
+        songCheckAt = nextSongCheck(nowPlayingResponse.recentSongs, Date.now());
         // 停播的时段没有节目，过几分钟再看。
-        programEndsAt = parseTokyoCompactTimestamp(nowPlayingResponse.currentProgram?.endAt ?? "") ?? now + 5 * DETAILS_REFRESH_MS;
+        programEndsAt = parseTokyoCompactTimestamp(nowPlayingResponse.currentProgram?.endAt ?? "") ?? now + 5 * 60_000;
         setNowPlaying(nowPlayingResponse);
         if (currentStationRef.current?.id === stationId) {
           setPlayback((previous) => ({
@@ -803,6 +815,7 @@ export default function App() {
           }));
         }
       } catch (error) {
+        retryAt = Date.now() + DETAILS_RETRY_MS;
         if (!cancelled) {
           setDetailsError(getErrorMessage(error));
         }
@@ -814,7 +827,10 @@ export default function App() {
       }
     }
 
-    const refresh = () => void loadDetails();
+    const refresh = () => {
+      retryAt = 0;
+      void loadDetails();
+    };
     refresh();
     refreshDetailsRef.current = refresh;
     document.addEventListener("visibilitychange", refresh);
@@ -1580,9 +1596,8 @@ export default function App() {
     [bootstrap, browsingAreaId],
   );
   const programSearch = useProgramSearch(programQuery, browsingAreaId, preferredStations);
-  // 一打开就预先取好「大家在回听」，切到搜索页时整块直接出现。
-  const popular = usePopular(popularAreaId, bootstrap != null);
   const discoverActive = bootstrap != null && tab === "search";
+  const popular = usePopular(popularAreaId, discoverActive);
   const trend = useTrend(bootstrap != null, discoverActive);
   // 话题一天要取一次，几十个请求（都直接问 radiko）：打开发现页才取。以前打开过的，打开网页过几秒先在后台取好，点过去就是齐的。
   const [topicsAhead, setTopicsAhead] = useState(false);

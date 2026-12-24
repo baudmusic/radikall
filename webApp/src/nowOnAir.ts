@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { api } from "./api/client";
+import { fetchAreaNow } from "./radiko/areaNow";
 import { parseTokyoCompactTimestamp, tokyoCompactTimestamp } from "./broadcastDay";
 import type { StationCatalog } from "./stationCatalog";
 import type { AreaNowPlayingResponse, StationProgramSlot, StationSummary } from "./types";
@@ -17,7 +17,7 @@ const EMPTY_SNAPSHOT: NowOnAirSnapshot = { programs: new Map(), settled: new Set
 const RETRY_AFTER_FAILURE_MS = 30_000;
 
 /**
- * 各电台「正在播 / 下一档」节目的缓存。数据来自 Worker 的 /api/areas/:areaId/now-playing：
+ * 各电台「正在播 / 下一档」节目的缓存。数据直接取自 radiko（radiko/areaNow.ts）：
  * 一次请求拿到一个地区所有电台的两档节目；有效期（radiko 给的 ttl，通常 300 秒）内不重复请求，
  * 同一地区的并发请求合并成一次。过期后旧数据继续显示，直到新数据回来。
  * 原生端的 shared/.../program/NowOnAirRepository.kt 是同一套规则。
@@ -32,7 +32,7 @@ export class NowOnAirStore {
   constructor(
     private readonly catalog: Pick<StationCatalog, "coveringAreas">,
     private readonly fetchArea: (areaId: string) => Promise<AreaNowPlayingResponse> = (areaId) =>
-      api.getAreaNowPlaying(areaId),
+      fetchAreaNow(areaId),
     private readonly now: () => number = () => Date.now(),
   ) {}
 
