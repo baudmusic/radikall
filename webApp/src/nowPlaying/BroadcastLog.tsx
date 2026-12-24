@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { parseTokyoCompactTimestamp, programStatusAt, tokyoCompactTimestamp } from "../broadcastDay";
 import { buildTimeline } from "../chapters/radikoContent";
 import { useChapters, type ProgramChapters } from "../chapters/useChapters";
@@ -14,6 +14,7 @@ import { ChevronIcon, PlayIcon } from "./icons";
 import { LogPart } from "./LogPart";
 import { Reveal } from "../Reveal";
 import { useReady } from "../useReady";
+import { moveRows, RowList, useHeld, type RowPhoto } from "./rowMotion";
 import { SongArt } from "./RecentSongStrip";
 import { clockOf, dayLabel, songStamp } from "./time";
 import { useSongsBetween } from "./useSongsBetween";
@@ -41,6 +42,9 @@ export type PlayAtHandler = ((program: ProgramEntry, atMillis: number) => void) 
 
 type TimelineFilter = "all" | "talk" | "songs";
 
+/** 换了一档时，日志先留着原来的样子等歌和章节，最多这么久，齐了一次滑过去，不分几次跳。 */
+const SWAP_WAIT_MS = 1_000;
+
 /** 节目播完这么久以内还没有章节：多半只是还没生成，提一句。 */
 const CHAPTERS_SOON_MS = 12 * 60 * 60_000;
 
@@ -52,7 +56,8 @@ export type PlayProgramHandler = ((program: ProgramEntry) => void) | null;
  *
  * - 直播：上一档（歌收起来，写「9 首歌」）、正在播的这一档和它播过的歌、「现在」红线、之后两档
  *   （桌面宽屏时按中间一栏的高度多列几档，见 FILL_LAYOUT）。
- * - 回听：正在回听的这一档（「回听中」，歌全部展开，正在放的那首加粗）和之后几档；
+ * - 回听正在播的那一档：和直播一样，往回拖一下再回到直播，日志不变。
+ * - 回听播完的：正在回听的这一档（「回听中」，歌全部展开，正在放的那首加粗）和之后几档；
  *   之后的节目已经播完的，歌收起来；轮到正在播的那一档时画「现在」红线。
  *
  * 每首歌右边的 ▶ 跳到那首开始回听；已经播完、还能回听的节目右边也有 ▶，点节目本身也一样，从这一档开头回听。
@@ -83,6 +88,7 @@ export function BroadcastLog({
   content = null,
   positionMillis = null,
   loading = false,
+  songsLoading = false,
   head = null,
   columns = false,
 }: {
@@ -112,6 +118,8 @@ export function BroadcastLog({
   positionMillis?: number | null;
   /** 节目表还在取：先只有标题，到了整块进来，不先放一行再重来。 */
   loading?: boolean;
+  /** 回听的这一档的歌还在取。 */
+  songsLoading?: boolean;
   /** 桌面上代替标题的「时间轴 / 字幕」切换。 */
   head?: ReactNode;
   columns?: boolean;
@@ -124,15 +132,6 @@ export function BroadcastLog({
   const following = fill && logHeight > 0
     ? Math.min(MAX_FOLLOWING, Math.max(MIN_FOLLOWING, Math.ceil(logHeight / PROGRAM_ROW_ESTIMATE)))
     : MIN_FOLLOWING;
-  // 桌面宽屏里日志占满中间一栏、在里面滚动：直播时打开就滚到「现在」那条线（放在可见区域靠下，前面的歌也看得到）。
-  useLayoutEffect(() => {
-    const rows = rowsRef.current;
-    const now = rows?.querySelector<HTMLElement>(".log-now");
-    if (rows == null || now == null || replaying || rows.scrollHeight <= rows.clientHeight) {
-      return;
-    }
-    rows.scrollTop = Math.max(0, now.offsetTop - rows.offsetTop - (rows.clientHeight * 2) / 3);
-  }, [anchor.startAt, replaying, following]);
   const [filter, setFilter] = useState<TimelineFilter>("all");
   /** 手动展开、收起过的段；没动过的，正在听的那段展开。 */
   const [toggled, setToggled] = useState<ReadonlyMap<string, boolean>>(() => new Map());
@@ -145,18 +144,7 @@ export function BroadcastLog({
     });
   }
   const activeItem = timeline?.[activeIndex] ?? null;
-  // 桌面上日志在自己那一栏里滚：章节取到、换了一档时，滚到正在听的那段（放在靠上三分之一）。
-  const timelineKey = timeline == null ? null : anchor.startAt;
-  useLayoutEffect(() => {
-    const list = rowsRef.current;
-    const row = list?.querySelector<HTMLElement>("[aria-current=true], .log-song.active");
-    if (timelineKey == null || list == null || row == null || list.scrollHeight <= list.clientHeight) {
-      return;
-    }
-    list.scrollTop = Math.max(0, row.offsetTop - list.offsetTop - list.clientHeight / 3);
-  }, [timelineKey]);
   const index = programs.findIndex((program) => program.startAt === anchor.startAt);
-  const before = !replaying && index > 0 ? [programs[index - 1]] : [];
   const after = index >= 0 ? programs.slice(index + 1, index + 1 + following) : [];
   const nowStamp = tokyoCompactTimestamp(new Date(nowMillis));
   const today = nowStamp.slice(0, 8);
@@ -173,6 +161,9 @@ export function BroadcastLog({
   // 整档从头回听：只给已经播完、还能回听的节目。
   const programHandlerFor = (program: ProgramEntry): (() => void) | null =>
     onPlayProgram != null && programStatusAt(program, nowMillis) === "replayable" ? () => onPlayProgram(program) : null;
+
+  const anchorState = stateOf(anchor);
+  const before = (!replaying || anchorState === "current") && index > 0 ? [programs[index - 1]] : [];
 
   /** 展开别的节目时，也按上面选的「全部 / 谈话 / 歌曲」来。 */
   const others = (program: ProgramEntry) => ({
@@ -191,7 +182,7 @@ export function BroadcastLog({
     if (day !== "" && day !== lastDay) {
       lastDay = day;
       rows.push(
-        <div key={`date-${day}-${rows.length}`} className="log-row log-date">
+        <div key={`date-${day}`} className="log-row log-date" data-row={`d:${day}`}>
           <div className="log-time" />
           <div className="log-rail" />
           <div className="log-body">{dayLabel(day, language)}</div>
@@ -206,7 +197,7 @@ export function BroadcastLog({
     nowDrawn = true;
     dateDivider(nowStamp);
     rows.push(
-      <div key="now" className="log-row log-now future">
+      <div key="now" className="log-row log-now future" data-row="now">
         <div className="log-time tnum">
           <span className="log-now-pill">{clockOf(nowStamp)}</span>
         </div>
@@ -239,7 +230,6 @@ export function BroadcastLog({
     );
   }
 
-  const anchorState = stateOf(anchor);
   dateDivider(anchor.startAt);
   rows.push(
     <LogProgram
@@ -342,11 +332,40 @@ export function BroadcastLog({
   const chaptersSoon = replaying && content != null && !content.loading && chapters == null && anchorEnd != null
     && nowMillis >= anchorEnd && nowMillis - anchorEnd < CHAPTERS_SOON_MS;
 
+  // 换了一档：先留着原来的样子，歌和章节齐了一次滑过去。
+  const view = useHeld(`${anchor.startAt}|${replaying}`, !songsLoading && content?.loading !== true, SWAP_WAIT_MS, {
+    rows, timeline: timeline != null, anchor: anchor.startAt, replaying, first: before.length === 0,
+  });
+  const signature = view.rows.map((row) => (row as ReactElement).key).join("\n");
+  const photoRef = useRef<RowPhoto | null>(null);
+  // 桌面宽屏里日志占满中间一栏、在里面滚动：直播时打开就滚到「现在」那条线（放在可见区域靠下，前面的歌也看得到）；
+  // 章节取到、换了一档时，滚到正在听的那段（放在靠上三分之一）；没有章节就停在回听的那一档（最上面）。
+  // 往回拖正在播的这一档时日志不变，也就不滚。
+  const place = view.timeline || (view.replaying && view.first) ? `replay|${view.anchor}|${view.timeline}` : view.replaying ? null : `live|${view.anchor}|${following}`;
+  useLayoutEffect(() => {
+    const list = rowsRef.current;
+    if (list == null || place == null || list.scrollHeight <= list.clientHeight) {
+      return;
+    }
+    const row = view.timeline
+      ? list.querySelector<HTMLElement>("[aria-current=true], .log-song.active")
+      : view.replaying ? null : list.querySelector<HTMLElement>(".log-now");
+    if (row != null) list.scrollTop = Math.max(0, row.offsetTop - list.offsetTop - (list.clientHeight * (view.timeline ? 1 : 2)) / 3);
+    else if (view.replaying && !view.timeline) list.scrollTop = 0;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [place]);
+  // 滚动位置定了以后再量：每一行从原来的位置滑过去。
+  useLayoutEffect(() => {
+    const photo = photoRef.current;
+    photoRef.current = null;
+    if (photo != null && rowsRef.current != null) moveRows(rowsRef.current, photo);
+  }, [signature]);
+
   return (
     <section ref={logRef} className={`log ${columns ? "columns" : ""}`}>
       <div className="log-head">
-        {head ?? <h2 className="section-title">{timeline != null ? copy.timelineTitle : copy.logTitle}</h2>}
-        {timeline != null ? (
+        {head ?? <h2 key={String(view.timeline)} className="section-title appear">{view.timeline ? copy.timelineTitle : copy.logTitle}</h2>}
+        {view.timeline ? (
           <div className="log-head-tools appear">
           {content != null ? <TranslateButton translate={content.translate} kind="timeline" /> : null}
           <div className="log-filter" role="group" aria-label={copy.timelineFilter}>
@@ -358,15 +377,15 @@ export function BroadcastLog({
           </div>
           </div>
         ) : (
-          <span className="tnum log-head-day">
+          <span className="tnum log-head-day appear">
             {copy.today} {dayLabel(today, language)}
           </span>
         )}
       </div>
-      {chaptersSoon ? <p className="log-note appear">{copy.chaptersSoon}</p> : null}
-      {/* 第一次有内容、换了一档时整块浮上来；同一档里章节、节目表谁晚到都不再重来一遍。 */}
+      <Reveal show={chaptersSoon}><p className="log-note">{copy.chaptersSoon}</p></Reveal>
+      {/* 第一次有内容时整块浮上来；以后换了一档、章节到了、换了筛选，每一行滑到新的位置。 */}
       {loading && programs.length === 0 && timeline == null ? <div className="log-rows" /> : (
-        <div key={`${stationId}|${anchor.startAt}`} ref={rowsRef} className="log-rows arrive">{rows}</div>
+        <RowList signature={signature} list={rowsRef} photo={photoRef} className="log-rows arrive">{view.rows}</RowList>
       )}
       <button type="button" className="log-schedule-link" onClick={onOpenSchedule}>
         <span>{copy.fullSchedule(todayProgramCount)}</span>
@@ -549,7 +568,7 @@ function LogProgram({
       </>
     );
     return (
-      <div className={`log-row log-program ${state} ${future ? "future" : ""} ${onPlay != null ? "replayable" : ""}`}>
+      <div className={`log-row log-program ${state} ${future ? "future" : ""} ${onPlay != null ? "replayable" : ""}`} data-row={`p:${program.startAt}`}>
         <div className="log-time tnum">{clockOf(program.startAt)}</div>
         <div className="log-rail">
           <span className="log-dot" />
@@ -571,11 +590,11 @@ function LogProgram({
     <>
       <div className="clip1 log-program-title">{program.title}</div>
       {program.performer ? <div className="clip1 log-program-performer">{program.performer}</div> : null}
-      {badge ? <span className="log-badge">{badge}</span> : null}
+      <Reveal show={badge != null}><span className="log-badge">{badge}</span></Reveal>
     </>
   );
   return (
-    <div className={`log-row log-program ${state} ${future ? "future" : ""} ${onPlay != null ? "replayable" : ""}`}>
+    <div className={`log-row log-program ${state} ${future ? "future" : ""} ${onPlay != null ? "replayable" : ""}`} data-row={`p:${program.startAt}`}>
       <div className="log-time tnum">{clockOf(program.startAt)}</div>
       <div className="log-rail">
         <span className="log-dot" />
@@ -653,7 +672,7 @@ function LogSong({
     </button>
   ));
   return (
-    <div className={`log-row log-song ${active ? "active" : ""} ${future ? "future" : ""}`} {...(moments == null ? {} : press)}>
+    <div className={`log-row log-song ${active ? "active" : ""} ${future ? "future" : ""}`} data-row={`s:${stamp}:${song.title}`} {...(moments == null ? {} : press)}>
       <div className="log-time tnum">{time}</div>
       <div className="log-rail">
         <span className="log-dot" />

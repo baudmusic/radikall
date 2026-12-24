@@ -16,6 +16,7 @@ import { Face } from "../people/Face";
 import type { StationCatalog } from "../stationCatalog";
 import { subtitleCopy } from "../subtitles/copy";
 import type { SubtitleSource } from "../subtitles/SubtitleBoard";
+import { SlideSwap } from "../SlideSwap";
 import { SubtitlePage, SubtitlePanel, SubtitleWide, type SubtitleTopic } from "../subtitles/SubtitlePanel";
 import { prefetchHome } from "../program/prefetch";
 import { haptic } from "../touchMotion";
@@ -433,7 +434,7 @@ export function NowPlayingPage({
       onSeek={handleSeek}
       describe={describe}
       demo={tourDemo}
-      program={`${station.id}|${program.startAt}`}
+      program={`${station.id}|${program.startAt}|${replay != null ? "replay" : "live"}`}
     />
   ) : null;
 
@@ -520,11 +521,15 @@ export function NowPlayingPage({
       <p>{moments.copy.sharedIntro}</p>
     </section>
   ) : null;
-  const subtitlePanel = upNext ?? sharedSection ?? (subtitleSource != null
-    ? showWide || (wideScreen && !tallLayout && !chained)
-      ? null
-      : <SubtitlePanel source={subtitleSource} topic={topic} onExpand={wideScreen && chained ? null : () => (wideScreen ? setRightTab("subtitles") : subtitles?.setPageOpen(true))} />
-    : subtitlePrompt);
+  // 字幕、直播时的「打开字幕」、接下来放什么：出现、收起、互相换时高度滑过去，下面的慢慢让开。
+  const panelHere = subtitleSource != null && !showWide && (!wideScreen || tallLayout || chained);
+  const subtitlePanel = (
+    <SlideSwap id={upNext != null ? "next" : sharedSection != null ? "shared" : panelHere ? "panel" : subtitleSource == null && subtitlePrompt != null ? "prompt" : ""}>
+      {upNext ?? sharedSection ?? (subtitleSource == null ? subtitlePrompt : panelHere ? (
+        <SubtitlePanel source={subtitleSource} topic={topic} onExpand={wideScreen && chained ? null : () => (wideScreen ? setRightTab("subtitles") : subtitles?.setPageOpen(true))} />
+      ) : null)}
+    </SlideSwap>
+  );
   const tabs = wideScreen && subtitles != null && !chained ? (
     <div className="log-tabs" role="tablist">
       {(["timeline", "subtitles"] as const).map((value) => (
@@ -550,6 +555,7 @@ export function NowPlayingPage({
     <>
       {program != null ? (
         <BroadcastLog
+          key={station.id}
           copy={copy}
           language={language}
           stationId={station.id}
@@ -590,6 +596,7 @@ export function NowPlayingPage({
           content={replay != null && !replayOnAir ? content : null}
           positionMillis={replay != null ? playMillis : null}
           loading={waiting}
+          songsLoading={replay != null && !replayOnAir && fetchedReplaySongs == null}
           head={tabs}
         />
       ) : detailsLoading ? (

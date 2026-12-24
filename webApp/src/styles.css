@@ -2216,7 +2216,7 @@ a {
 
 .scrubber-hit.draggable {
   cursor: grab;
-  touch-action: none;
+  touch-action: pan-y;
 }
 
 .scrubber-hit.dragging {
@@ -2586,6 +2586,7 @@ a {
 
 /* 播出日志：时间一列、轨道一列、内容一列；「现在」之后的轨道是虚线。 */
 .log {
+  position: relative;
   margin-top: 14px;
   padding-top: 20px;
   border-top: 1px solid var(--line);
@@ -2605,6 +2606,26 @@ a {
 
 .log-rows {
   margin-top: 6px;
+}
+
+/* 换了一档（rowMotion.tsx）：新来的行淡入；走掉的行盖在列表上淡出，不占地方。 */
+.log-row[data-entering] {
+  opacity: var(--fade);
+  animation: appear 280ms var(--ease) 90ms both;
+}
+
+.log-ghosts {
+  position: absolute;
+  inset-inline: 0;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: var(--fade);
+  animation: vanish 160ms ease both;
+}
+
+.log-ghosts > div {
+  position: absolute;
+  inset-inline: 0;
 }
 
 .log-row {
@@ -4786,7 +4807,7 @@ button.schedule-row:hover .schedule-play {
     transition: transform 240ms var(--ease);
   }
 
-  .scrubber-hit.dragging .scrubber-thumb {
+  .scrubber-hit:is(.dragging, .pressing) .scrubber-thumb {
     transform: scale(1.5);
   }
 
@@ -4996,6 +5017,29 @@ button.schedule-row:hover .schedule-play {
   }
 }
 
+/* 一块换成另一块（SlideSwap.tsx）：旧的盖在上面淡出，新的淡入。外边距算在里面，高度才对得上。 */
+.slide-swap {
+  position: relative;
+  flex: none;
+}
+
+.slide-swap > div {
+  display: flow-root;
+}
+
+.slide-swap-old {
+  position: absolute;
+  inset: 0 0 auto;
+  pointer-events: none;
+  opacity: var(--fade);
+  animation: vanish 200ms ease both;
+}
+
+.slide-swap[data-swapping] > .slide-swap-new {
+  opacity: var(--fade);
+  animation: appear 300ms var(--ease) 100ms both;
+}
+
 /* 晚到的一块（Reveal.tsx）：外边距算在里面，撑开时才是从 0 开始。 */
 .reveal-box {
   display: flow-root;
@@ -5067,6 +5111,8 @@ img[data-still] {
   .vanish,
   .hero-swap[data-swapping] .hero-swap-new,
   .hero-swap-old,
+  .slide-swap-old,
+  .slide-swap[data-swapping] > .slide-swap-new,
   .player-cover.leaving,
   .week-tip,
   .station-card[data-enter],
@@ -8663,7 +8709,12 @@ img[data-still] {
 }
 
 /* 手机上字幕紧跟着舞台：歌名那一行不用往下滑也看得到。 */
-.player-main:has(> .subtitle-panel:first-child) {
+.player-main {
+  transition: padding-top 420ms var(--ease-slide);
+}
+
+.player-main:has(> .subtitle-panel:first-child),
+.player-main:has(> .slide-swap:first-child > .slide-swap-new > .subtitle-panel) {
   padding-top: 10px;
 }
 
@@ -9002,11 +9053,12 @@ button.lyric-line[data-current]:hover :is(.lyric-ja, .lyric-main) {
   flex: 1;
 }
 
-/* Radikall 的标志：长、短、短、长、长，依次点亮。 */
+/* Radikall 的标志：长、短、短、长、长，依次点亮。每一块的细框和自己的填充一个颜色。 */
 .logo-loader {
   display: flex;
   gap: 4px;
   height: 22px;
+  color: #fe9495;
 }
 
 .logo-loader i {
@@ -9014,7 +9066,7 @@ button.lyric-line[data-current]:hover :is(.lyric-ja, .lyric-main) {
   width: 22px;
   height: 22px;
   overflow: hidden;
-  box-shadow: inset 0 0 0 1px var(--line-hover);
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
 .logo-loader i:nth-child(2),
@@ -9026,13 +9078,21 @@ button.lyric-line[data-current]:hover :is(.lyric-ja, .lyric-main) {
   content: "";
   position: absolute;
   inset: 0;
-  background: #fe9495;
+  background: currentColor;
   transform-origin: 0 0;
   animation: logo-loader 3.2s var(--ease-slide) infinite both;
 }
 
-.logo-loader i:nth-child(1)::after {
-  background: #ef6f76;
+.logo-loader i:nth-child(1) {
+  color: #ef6f76;
+}
+
+.logo-loader i:nth-child(4) {
+  color: #ffafa2;
+}
+
+.logo-loader i:nth-child(5) {
+  color: #ffc9ae;
 }
 
 .logo-loader i:nth-child(2)::after {
@@ -9044,29 +9104,27 @@ button.lyric-line[data-current]:hover :is(.lyric-ja, .lyric-main) {
 }
 
 .logo-loader i:nth-child(4)::after {
-  background: #ffafa2;
   animation-delay: 0.66s;
 }
 
 .logo-loader i:nth-child(5)::after {
-  background: #ffc9ae;
   animation-delay: 0.88s;
 }
 
-.player-page[data-mode="live"] .logo-loader i::after {
-  background: #4072af;
+.player-page[data-mode="live"] .logo-loader {
+  color: #4072af;
 }
 
-.player-page[data-mode="live"] .logo-loader i:nth-child(1)::after {
-  background: #2b5488;
+.player-page[data-mode="live"] .logo-loader i:nth-child(1) {
+  color: #2b5488;
 }
 
-.player-page[data-mode="live"] .logo-loader i:nth-child(4)::after {
-  background: #7297c6;
+.player-page[data-mode="live"] .logo-loader i:nth-child(4) {
+  color: #7297c6;
 }
 
-.player-page[data-mode="live"] .logo-loader i:nth-child(5)::after {
-  background: #a3bbdb;
+.player-page[data-mode="live"] .logo-loader i:nth-child(5) {
+  color: #a3bbdb;
 }
 
 @keyframes logo-loader {
@@ -9247,7 +9305,8 @@ button.lyric-line[data-current]:hover :is(.lyric-ja, .lyric-main) {
     padding-bottom: 10px;
   }
 
-  .player-main > .subtitle-panel {
+  .player-main > .subtitle-panel,
+  .player-main > .slide-swap .subtitle-panel {
     margin: 0 0 14px;
   }
 
@@ -9255,7 +9314,8 @@ button.lyric-line[data-current]:hover :is(.lyric-ja, .lyric-main) {
     height: 168px;
   }
 
-  .player-main:has(> .subtitle-panel:first-child) {
+  .player-main:has(> .subtitle-panel:first-child),
+  .player-main:has(> .slide-swap:first-child > .slide-swap-new > .subtitle-panel) {
     padding-top: 0;
   }
 

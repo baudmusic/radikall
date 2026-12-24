@@ -51,8 +51,7 @@ export function useSheetDrag(
     }
 
     function begin(target: EventTarget | null, x: number, y: number, pointerId: number | null): void {
-      // 进度条自己要横着拖，不参与下拉收起。
-      if (target instanceof Element && target.closest(".scrubber-hit, [data-no-sheet-drag]") != null) {
+      if (target instanceof Element && target.closest("[data-no-sheet-drag]") != null) {
         drag = null;
         return;
       }
@@ -61,6 +60,11 @@ export function useSheetDrag(
 
     /** 返回 true 表示这次移动归下拉手势，调用方要阻止浏览器滚动。 */
     function move(x: number, y: number): boolean {
+      // 正在拖进度：不收起，也不让浏览器去滚页面。进度条分清了是横拖才算它的，竖着滑过进度条照样能收起。
+      if (panel!.querySelector(".scrubber-hit.dragging") != null) {
+        drag = null;
+        return true;
+      }
       const state = drag;
       if (state == null) {
         return false;

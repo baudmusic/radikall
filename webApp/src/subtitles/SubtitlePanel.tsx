@@ -8,6 +8,7 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useBackLayer } from "../backStack";
+import { SlideSwap } from "../SlideSwap";
 import type { LanguageCode } from "../types";
 import { subtitleCopy } from "./copy";
 import { updateSubtitleSettings, useSubtitleSettings, type SubtitleDisplay, type SubtitleTextSize } from "./settings";
@@ -57,15 +58,16 @@ export function SubtitlePage({ source, topic, stage }: { source: SubtitleSource;
     // 这一页自己滚，不要触发播放页的「下拉收起」。
     <div className="subtitle-page" data-no-sheet-drag="" role="dialog" aria-label={copy.panelTitle}>
       {stage}
-      {topic != null ? (
-        <div key={topic.title} className="subtitle-page-topic appear">
+      {/* 摘要出现、消失（放歌时没有）、换成下一段：淡过去，下面的字幕滑着让开。 */}
+      <SlideSwap id={topic?.title ?? ""} push="next" className="subtitle-page-swap">{topic == null ? null : (
+        <div className="subtitle-page-topic">
           {topic.imageUrl != null ? <span className="log-face"><img src={topic.imageUrl} alt="" referrerPolicy="no-referrer" /></span> : null}
           <div>
             <strong className="clip1">{topic.who}</strong>
             <span className="clip1">{topic.title}</span>
           </div>
         </div>
-      ) : null}
+      )}</SlideSwap>
       <SubtitleBoard source={source} size="page" />
       <footer className="subtitle-page-foot">
         <DisplayPicker language={source.language} />

@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { useMoments, type ReaderText } from "../moments";
 import { ChevronRightIcon } from "../sections/icons";
 import { Reveal } from "../Reveal";
+import { SlideSwap } from "../SlideSwap";
 import { translateCopy } from "../translate/copy";
 import { Excerpt } from "../translate/Excerpt";
 import { TranslateButton } from "../translate/TranslateButton";
@@ -41,11 +42,13 @@ export function AboutProgram({
         <h2 className="section-title">{copy.aboutTitle}</h2>
         {source !== "" ? <TranslateButton translate={translate} kind="about" /> : null}
       </div>
-      {/* 简介晚一点到：撑开着进来，下面的日志慢慢让开；换了一档就浮上来换掉。 */}
+      {/* 简介晚一点到：撑开着进来，下面的日志慢慢让开；换了一档就淡过去。 */}
       <Reveal show={source !== "" || !pending}>
-        {source === "" ? <p className="about-empty">{copy.noDescription}</p> : (
-          <Excerpt key={source} translate={translate} kind="about" context={title} lines={text.lines} className="about-text arrive" />
-        )}
+        <SlideSwap id={`about:${source}`}>
+          {source === "" ? <p className="about-empty">{copy.noDescription}</p> : (
+            <Excerpt translate={translate} kind="about" context={title} lines={text.lines} className="about-text" />
+          )}
+        </SlideSwap>
       </Reveal>
       <div className="about-actions">
         {source !== "" && moments != null ? (

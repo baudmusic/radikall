@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { imageRatio } from "../fades";
+import { useLeaving } from "../SlideSwap";
 import { useSmoothHeight } from "../translate/useSmoothHeight";
 
 const SWAP_MS = 420;
@@ -10,24 +11,11 @@ const COVER_WAIT_MS = 1_200;
  * 换了一档节目：旧的字往上淡出，新的从下面浮上来，高度平滑地变。[id] 变了才算换了一档，同一档里改字（还剩几分钟）直接改。
  */
 export function HeroSwap({ id, children }: { id: string; children: ReactNode }) {
-  const last = useRef<ReactNode>(children);
-  const [now, setNow] = useState(id);
-  const [leaving, setLeaving] = useState<{ id: string; node: ReactNode } | null>(null);
-  if (now !== id) {
-    setNow(id);
-    setLeaving({ id: now, node: last.current });
-  } else {
-    last.current = children;
-  }
-  useEffect(() => {
-    if (leaving == null) return;
-    const timer = window.setTimeout(() => setLeaving(null), SWAP_MS);
-    return () => window.clearTimeout(timer);
-  }, [leaving]);
+  const leaving = useLeaving(id, children);
   const box = useSmoothHeight<HTMLDivElement>(id);
   return (
     <div ref={box} className="hero-swap" data-swapping={leaving != null || undefined}>
-      {leaving != null && leaving.id !== id ? <div key={leaving.id} className="hero-swap-old" aria-hidden="true">{leaving.node}</div> : null}
+      {leaving != null ? <div key={leaving.id} className="hero-swap-old" aria-hidden="true">{leaving.node}</div> : null}
       <div key={id} className="hero-swap-new">{children}</div>
     </div>
   );

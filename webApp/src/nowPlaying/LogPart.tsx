@@ -132,7 +132,7 @@ export function LogPart({
     </button>
   );
   return (
-    <div className={`log-row log-part ${progress != null ? "active" : ""} ${brief ? "brief" : ""}`} aria-current={progress != null ? "true" : undefined} {...(moments == null ? {} : press)}>
+    <div className={`log-row log-part ${progress != null ? "active" : ""} ${brief ? "brief" : ""}`} data-row={`c:${chapter.id}`} aria-current={progress != null ? "true" : undefined} {...(moments == null ? {} : press)}>
       <div className="log-time tnum">{time}</div>
       <div className="log-rail">
         {progress != null ? <span className="log-part-progress" style={{ transform: `scaleY(${progress.toFixed(3)})` }} /> : null}

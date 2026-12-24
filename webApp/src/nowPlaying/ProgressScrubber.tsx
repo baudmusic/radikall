@@ -30,6 +30,10 @@ export interface ProgressScrubberProps {
 
 const GLIDE_MS = 480;
 
+/** 手指动了这么多像素才看得出方向；按住这么久没动，就当是要拖。 */
+const SLOP_PX = 7;
+const HOLD_MS = 140;
+
 /** 演示往回拖多少（占节目长度的比例）。 */
 const DEMO_DISTANCE = 0.2;
 
@@ -56,6 +60,9 @@ export function ProgressScrubber({
   }, [program, settled]);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const [dragFraction, setDragFraction] = useState<number | null>(null);
+  /** 手指按下了、还没分清是要拖进度，还是往下滑收起播放页（进度条正好在屏幕中间）。 */
+  const pressRef = useRef<{ x: number; y: number; timer: number } | null>(null);
+  const [pressing, setPressing] = useState(false);
   const shown = dragFraction ?? position;
   const demoTarget = clamp(position - DEMO_DISTANCE, Math.min(0.04, position), available);
   const showDemo = demo && onSeek != null && dragFraction == null && position - demoTarget > 0.03;
@@ -68,8 +75,25 @@ export function ProgressScrubber({
     return clamp((clientX - rect.left) / rect.width, 0, available);
   }
 
+  function endPress(): void {
+    if (pressRef.current != null) window.clearTimeout(pressRef.current.timer);
+    pressRef.current = null;
+    setPressing(false);
+  }
+  useEffect(() => () => window.clearTimeout(pressRef.current?.timer), []);
+
   function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
     if (onSeek == null) {
+      return;
+    }
+    if (event.pointerType === "touch") {
+      const { clientX, clientY } = event;
+      setPressing(true);
+      const timer = window.setTimeout(() => {
+        endPress();
+        setDragFraction(fractionAt(clientX));
+      }, HOLD_MS);
+      pressRef.current = { x: clientX, y: clientY, timer };
       return;
     }
     // 不让外层的「下拉收起播放页」手势接到这次按下。
@@ -84,6 +108,19 @@ export function ProgressScrubber({
   }
 
   function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>): void {
+    const press = pressRef.current;
+    if (press != null) {
+      const dx = Math.abs(event.clientX - press.x);
+      const dy = Math.abs(event.clientY - press.y);
+      if (dy > SLOP_PX && dy >= dx) {
+        // 竖着动了：让给页面（往下滑收起、上下翻）。
+        endPress();
+      } else if (dx > SLOP_PX) {
+        endPress();
+        setDragFraction(fractionAt(event.clientX));
+      }
+      return;
+    }
     if (dragFraction == null) {
       return;
     }
@@ -97,6 +134,12 @@ export function ProgressScrubber({
   }
 
   function handlePointerUp(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (pressRef.current != null) {
+      // 点一下：跳到点的地方。
+      endPress();
+      onSeek?.(fractionAt(event.clientX));
+      return;
+    }
     if (dragFraction == null) {
       return;
     }
@@ -121,7 +164,7 @@ export function ProgressScrubber({
     <div className="scrubber" data-gliding={settled !== program || undefined}>
       <div
         ref={trackRef}
-        className={`scrubber-hit ${onSeek != null ? "draggable" : ""} ${dragFraction != null ? "dragging" : ""}`}
+        className={`scrubber-hit ${onSeek != null ? "draggable" : ""} ${dragFraction != null ? "dragging" : ""} ${pressing ? "pressing" : ""}`}
         role="slider"
         tabIndex={onSeek != null ? 0 : -1}
         aria-label={label}
@@ -133,7 +176,10 @@ export function ProgressScrubber({
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={() => setDragFraction(null)}
+        onPointerCancel={() => {
+          endPress();
+          setDragFraction(null);
+        }}
         onKeyDown={handleKeyDown}
       >
         <div className="scrubber-bar" style={breakMask(breaks)}>
