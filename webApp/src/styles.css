@@ -10944,6 +10944,14 @@ button.lyric-line[data-current]:hover :is(.lyric-ja, .lyric-main) {
   border-bottom: 1px solid var(--line);
 }
 
+.show-hosts-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  min-width: 0;
+}
+
 .show-hosts-label {
   color: var(--ink-2);
   font-size: 13px;

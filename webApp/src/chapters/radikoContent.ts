@@ -133,6 +133,7 @@ export const peekRecord = (stationId: string, startAt: string): ProgramRecord | 
 
 /** 一档节目（不分哪一期）：radiko 网站上「放送回一覧」那一页的资料。 */
 export interface Season {
+  name: string;
   website: string | null;
   xAccount: string | null;
   summary: string;
@@ -146,11 +147,12 @@ export const peekSeason = (id: string): Season | null | undefined => knownSeason
 export function fetchSeason(id: string): Promise<Season | null> {
   const known = seasons.get(id);
   if (known != null) return known;
-  const request = getJson<{ rSeason?: { url?: string; twitterAccountId?: string; summary?: string } }>(`${CONTENT_BASE}/r_seasons/${encodeURIComponent(id)}`).then((body) => {
+  const request = getJson<{ rSeason?: { rSeasonName?: string; url?: string; twitterAccountId?: string; summary?: string } }>(`${CONTENT_BASE}/r_seasons/${encodeURIComponent(id)}`).then((body) => {
     const season = body?.rSeason;
     if (season == null) return null;
     const account = (season.twitterAccountId ?? "").trim().replace(/^@/u, "");
     return {
+      name: (season.rSeasonName ?? "").replace(/[\s\u3000]+/gu, " ").trim(),
       website: /^https?:\/\//u.test(season.url ?? "") ? season.url! : null,
       xAccount: /^\w{1,15}$/u.test(account) ? account : null,
       summary: (season.summary ?? "").trim(),

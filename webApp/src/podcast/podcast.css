@@ -822,3 +822,65 @@
     animation-duration: 2.4s;
   }
 }
+
+/* 主持、嘉宾和对应的广播节目。 */
+.show-hosts.joined {
+  border-bottom: 0;
+}
+
+.show-hosts.in-episode {
+  min-height: 0;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+}
+
+.pod-program {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pod-program > img {
+  flex: none;
+  width: 80px;
+  height: 50px;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--line);
+  object-fit: cover;
+}
+
+.pod-program .show-t {
+  transition: color 240ms var(--ease);
+}
+
+.pod-program:hover .show-t {
+  color: var(--accent);
+}
+
+.pod-side .show-hosts {
+  margin-top: 0;
+  border-top: 0;
+}
+
+.pod-about-links {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.pod-about-program {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}

@@ -18,10 +18,13 @@ import { useTranslate } from "../translate/useTranslate";
 import type { LanguageCode } from "../types";
 import { Face } from "./Face";
 import { fetchShows, findPerson, peekPerson, type Person, type PersonShow } from "./people";
+import { PersonPodcasts } from "../podcast/PersonPodcasts";
+import type { PodcastActions } from "../podcast/Rows";
 import { Reveal } from "../Reveal";
 import { useReady } from "../useReady";
 
 const PERSON_MS = 900;
+const NO_SHOWS: PersonShow[] = [];
 
 export interface PersonActions {
   onToggleSaved: (person: Person) => void;
@@ -46,6 +49,7 @@ export function PersonPage({
   preferredStations,
   reminderIds,
   now,
+  podcasts,
   actions,
 }: {
   language: LanguageCode;
@@ -58,6 +62,8 @@ export function PersonPage({
   preferredStations: Set<string>;
   reminderIds: Set<string>;
   now: number;
+  /** 点播客时做的事。 */
+  podcasts: PodcastActions;
   actions: PersonActions;
 }) {
   const [person, setPerson] = useState<Person | null>(() => peekPerson(name) ?? null);
@@ -167,6 +173,7 @@ export function PersonPage({
           {list(guests)}
         </section>
       ) : null}
+      {listed || failed ? <PersonPodcasts language={language} name={name} shows={shows ?? NO_SHOWS} now={now} actions={podcasts} /> : null}
     </div>
   );
 }

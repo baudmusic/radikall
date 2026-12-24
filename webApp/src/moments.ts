@@ -33,6 +33,9 @@ export interface Moments {
   openReader: (text: ReaderText) => void;
   /** 去设置里填翻译用的 key。 */
   openTranslateSettings: () => void;
+  stationName: (stationId: string) => string;
+  /** 这个台在哪个地区（取第一个）；不是 radiko 的台为 undefined。 */
+  areaOf: (stationId: string) => string | undefined;
   /** 底部出一条提示，几秒后自己消失。 */
   say: (text: string) => void;
 }

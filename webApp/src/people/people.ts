@@ -124,11 +124,16 @@ export function hostPart(performer: string): string {
 
 /** 主持人一栏里的一个个名字，括号里的所属、身份去掉。 */
 function names(part: string): string[] {
-  return part.normalize("NFKC").replace(/\([^()]*\)/gu, " ").split(/[/、,;・&\n]|\s{2,}/u).map(nameKey).filter((name) => name.length >= 2);
+  return splitNames(part).map(nameKey).filter((name) => name.length >= 2);
+}
+
+/** 同上，保留原来的大小写和名字中间的空格（拿去人物库里问的时候用）。 */
+export function splitNames(part: string): string[] {
+  return part.normalize("NFKC").replace(/\([^()]*\)/gu, " ").split(/[/、,;・&\n]|\s{2,}/u).map((name) => name.trim()).filter((name) => nameKey(name).length >= 2);
 }
 
 /** 这一栏里有没有这个人：单独一项，或者和别的字写在一起、名字又够长（不容易撞）。 */
-function includesName(part: string, name: string): boolean {
+export function includesName(part: string, name: string): boolean {
   const wanted = nameKey(name);
   return names(part).includes(wanted) || nameKey(part.replace(/[（(][^）)]*[）)]/gu, "")) === wanted
     || (wanted.length >= 3 && nameKey(part).includes(wanted));
@@ -164,7 +169,7 @@ const SEARCHES: ReadonlyArray<{ area: string; page: number }> = [
   { area: "JP13", page: 0 }, { area: "JP27", page: 0 }, { area: "", page: 0 }, { area: "", page: 1 },
 ];
 
-async function searchPage(name: string, area: string, page: number): Promise<SearchHit[]> {
+export async function searchPage(name: string, area: string, page: number): Promise<SearchHit[]> {
   const params = new URLSearchParams({
     key: name, filter: "", start_day: "", end_day: "", area_id: area, region_id: "", cur_area_id: area,
     uid: crypto.randomUUID().replace(/-/gu, ""), row_limit: "40", page_idx: String(page), app_id: "pc", action_id: "0",

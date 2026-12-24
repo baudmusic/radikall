@@ -27,8 +27,10 @@ import { useTranslate } from "../translate/useTranslate";
 import type { LanguageCode } from "../types";
 import type { Episode } from "./api";
 import { podcastCopy } from "./copy";
+import { creditGroups, PeopleRow, useChannelCredits, useEpisodeGuests } from "./Credits";
+import type { LinkedProgram } from "./people";
 import { elapsed, episodeName, wholeMinutes } from "./format";
-import { useChapterTexts, useEpisodeChapters, useEpisodeLines, type PodcastSubtitles } from "./hooks";
+import { useChannel, useChapterTexts, useEpisodeChapters, useEpisodeLines, type PodcastSubtitles } from "./hooks";
 import { heardFraction, podcastMemory, usePodcastMemory } from "./memory";
 import { usePodcastKeep } from "./menus";
 import { Cover, LengthLine } from "./Parts";
@@ -76,6 +78,10 @@ export function PodcastPage({ language, episode, subtitles, subtitlesOn, subtitl
   const name = episodeName(copy, language, episode, translate, true);
   const chapters = useEpisodeChapters(episode);
   const parts = useChapterTexts(translate, episode.channelTitle, chapters, position * 1000);
+  // 主持从播客来，嘉宾从这一集来：都知道了再出来，只动一次。
+  const credits = useChannelCredits(useChannel(episode.channelId));
+  const guests = useEpisodeGuests(episode, chapters);
+  const people = credits === undefined || guests === undefined ? [] : creditGroups(language, credits.hosts, guests);
   const at = position * 1000;
   const current = chapters?.find((chapter) => at >= chapter.start && at < chapter.end) ?? null;
   const next = useMemo(() => {
@@ -231,11 +237,12 @@ export function PodcastPage({ language, episode, subtitles, subtitlesOn, subtitl
             <SubtitleWide source={source} compact={false} foot={null} head={<h2 className="section-title">{subtitleCopy(language).panelTitle}</h2>} />
           ) : <SubtitlePanel source={source} topic={topic} onExpand={desktop ? null : () => setSubtitlePageOpen(true)} />}
           <div className="pod-side">
+          <Reveal show={people.length > 0}><PeopleRow groups={people} /></Reveal>
           <Reveal show={chapters != null && chapters.length > 0}>
             <Timeline language={language} chapters={chapters ?? []} parts={parts} translate={translate} at={at} episodeId={episode.id} full={threeColumns} />
           </Reveal>
           {next != null && upNext == null ? <UpNext language={language} episode={next} translate={translate} /> : null}
-          <About language={language} episode={episode} title={name.text} translate={translate} />
+          <About language={language} episode={episode} title={name.text} translate={translate} program={credits?.program ?? null} />
           </div>
         </div>
       </div>
@@ -379,28 +386,36 @@ function UpNext({ language, episode, translate }: { language: LanguageCode; epis
   );
 }
 
-function About({ language, episode, title, translate }: { language: LanguageCode; episode: Episode; title: string; translate: ReturnType<typeof useTranslate> }) {
+function About({ language, episode, title, translate, program }: { language: LanguageCode; episode: Episode; title: string; translate: ReturnType<typeof useTranslate>; program: LinkedProgram | null }) {
   const copy = podcastCopy(language);
   const tcopy = translateCopy(language);
   const moments = useMoments();
   const lines = useEpisodeLines(episode);
-  if (lines.length === 0) return null;
+  if (lines.length === 0 && program == null) return null;
   return (
     <section className="pod-about">
-      <SectionHead title={copy.about}><TranslateButton translate={translate} kind="about" /></SectionHead>
+      <SectionHead title={copy.about}>{lines.length > 0 ? <TranslateButton translate={translate} kind="about" /> : null}</SectionHead>
       <Excerpt translate={translate} kind="about" context={episode.channelTitle} lines={lines} />
-      {moments != null && lines.join("").length > 60 ? (
-        <button
-          type="button"
-          className="text-link"
-          onClick={() => moments.openReader({
-            kind: "about", title, meta: `${episode.channelTitle} · ${dayLabel(episode.day, language)}`, lines,
-            links: programLinks({ description: episode.description ?? "", info: null, url: null }, { website: tcopy.officialSite, contact: tcopy.contact }),
-          })}
-        >
-          {tcopy.readFull}
-        </button>
-      ) : null}
+      <div className="pod-about-links">
+        {moments != null && lines.join("").length > 60 ? (
+          <button
+            type="button"
+            className="text-link"
+            onClick={() => moments.openReader({
+              kind: "about", title, meta: `${episode.channelTitle} · ${dayLabel(episode.day, language)}`, lines,
+              links: programLinks({ description: episode.description ?? "", info: null, url: null }, { website: tcopy.officialSite, contact: tcopy.contact }),
+            })}
+          >
+            {tcopy.readFull}
+          </button>
+        ) : <span />}
+        {moments != null && program != null ? (
+          <button type="button" className="text-link pod-about-program appear" onClick={() => moments.openProgram(program.ref)}>
+            {tcopy.programHome}
+            <ChevronRightIcon size={14} />
+          </button>
+        ) : null}
+      </div>
     </section>
   );
 }

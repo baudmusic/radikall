@@ -19,7 +19,7 @@ import { programParagraphs } from "../nowPlaying/programText";
 import { SongArt } from "../nowPlaying/RecentSongStrip";
 import { clockOf, dayLabel, monthDay, songStamp, weekdayOf } from "../nowPlaying/time";
 import { useSongsBetween } from "../nowPlaying/useSongsBetween";
-import { Face } from "../people/Face";
+import { PeopleRow } from "../people/PeopleRow";
 import { fetchCast, guestPart, hostPart, peekCast, showTitle, type CastMember } from "../people/people";
 import type { SavedCopy } from "../savedCopy";
 import { RoundButton } from "../search/SearchView";
@@ -473,20 +473,10 @@ function useHosts(program: { stationId: string; startAt: string } | null, perfor
 
 /** 主持：有人物资料的点了看这个人；没有登记的写节目表上的名字。还在取的时候（undefined）这一行先空着，不先写一遍再换成带照片的。 */
 function Hosts({ copy, hosts, written }: { copy: SavedCopy; hosts: readonly CastMember[] | undefined; written: string }) {
-  const moments = useMoments();
   const known = useArrived(useReady(hosts !== undefined, READY_MS));
   if (written === "" && (hosts == null || hosts.length === 0)) return null;
-  return (
-    <div className="show-hosts">
-      <span className="show-hosts-label">{copy.host}</span>
-      {!known ? null : hosts == null || hosts.length === 0 ? <span className="show-hosts-text appear">{written}</span> : hosts.map((person) => (
-        <button key={person.id ?? person.name} type="button" className="show-host appear" data-press="pill" onClick={() => moments?.openPerson({ id: person.id, name: person.name, imageUrl: person.imageUrl })}>
-          {person.imageUrl != null ? <Face name={person.name} imageUrl={person.imageUrl} /> : null}
-          {person.name}
-        </button>
-      ))}
-    </div>
-  );
+  if (!known) return <div className="show-hosts"><span className="show-hosts-label">{copy.host}</span></div>;
+  return <PeopleRow className="arrived" groups={[{ label: copy.host, people: hosts ?? [], written }]} />;
 }
 
 function Episode({

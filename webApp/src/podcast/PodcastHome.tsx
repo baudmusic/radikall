@@ -22,6 +22,7 @@ import type { LanguageCode } from "../types";
 import type { Episode } from "./api";
 import { AUTO_LIMIT, useArchive, type Archive } from "./archive";
 import { podcastCopy } from "./copy";
+import { creditGroups, PeopleRow, ProgramLink, useChannelCredits, useEpisodeGuests } from "./Credits";
 import { elapsed, episodeName, shortDay, titleSource, wholeMinutes } from "./format";
 import { useChannel, useChapterTexts, useEpisodeChapters, useEpisodeLines, useEpisodes, useHeadlines } from "./hooks";
 import { heardFraction, usePodcastMemory } from "./memory";
@@ -62,9 +63,11 @@ export function PodcastHome({ language, channelId, hint, now, onPlay, onShare }:
   const translate = useTranslate(language);
   const channel = useChannel(channelId);
   const [attempt, setAttempt] = useState(0);
+  const credits = useChannelCredits(channel);
   return (
     <PodcastHomeBody
       key={attempt}
+      credits={credits}
       language={language}
       channelId={channelId}
       title={channel?.title ?? hint?.title ?? ""}
@@ -84,7 +87,8 @@ export function PodcastHome({ language, channelId, hint, now, onPlay, onShare }:
   );
 }
 
-function PodcastHomeBody({ language, channelId, title, stationName, imageUrl, total, description, failed, copy, moments, translate, now, onPlay, onShare, onRetry }: {
+function PodcastHomeBody({ credits, language, channelId, title, stationName, imageUrl, total, description, failed, copy, moments, translate, now, onPlay, onShare, onRetry }: {
+  credits: ReturnType<typeof useChannelCredits>;
   language: LanguageCode;
   channelId: string;
   title: string;
@@ -135,6 +139,7 @@ function PodcastHomeBody({ language, channelId, title, stationName, imageUrl, to
   const auto = translate.auto("episode");
   useWantTexts(translate, auto, "text", title, shown.map(titleSource).filter((source): source is string => source != null));
   const today = broadcastDayKeyAt(now);
+  const people = creditGroups(language, credits?.hosts, []);
 
   return (
     <div className="detail-body show-home pod-home">
@@ -180,6 +185,12 @@ function PodcastHomeBody({ language, channelId, title, stationName, imageUrl, to
           {copy.share}
         </button>
       </div>
+
+      {/* 主持和节目一起问完再出来，只动一次。 */}
+      <Reveal show={people.length > 0 || credits?.program != null}>
+        {people.length > 0 ? <PeopleRow groups={people} className={credits?.program != null ? "joined" : ""} /> : null}
+        {credits?.program != null ? <ProgramLink language={language} program={credits.program} /> : null}
+      </Reveal>
 
       <section className="detail-section">
         <SectionHead title={copy.everyEpisode}>
@@ -342,9 +353,12 @@ export function EpisodeParts({ language, translate, episode, chapters, onPlay }:
   const shown = all ? chapters : picked.length > 0 ? picked : chapters.slice(0, SHOWN_PARTS);
   const { texts } = useChapterTexts(translate, episode.channelTitle, shown);
   const lines = useEpisodeLines(episode, chapters.length === 0);
+  const guests = creditGroups(language, undefined, useEpisodeGuests(episode, chapters) ?? []);
+  const who = <Reveal show={guests.length > 0}><PeopleRow groups={guests} className="in-episode" /></Reveal>;
   if (chapters.length === 0) {
     return (
       <div className="pod-parts">
+        {who}
         {lines.length === 0 ? null : <Excerpt translate={translate} kind="episode" context={episode.channelTitle} lines={lines} />}
         <LaterToggle language={language} episode={episode} />
       </div>
@@ -352,6 +366,7 @@ export function EpisodeParts({ language, translate, episode, chapters, onPlay }:
   }
   return (
     <div className="pod-parts">
+      {who}
       {shown.map((chapter) => {
         const text = texts.get(chapter.id);
         const time = elapsed(chapter.start / 1000);

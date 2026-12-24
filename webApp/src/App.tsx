@@ -2307,6 +2307,8 @@ export default function App() {
       setSheets([]);
       openSubtitleSettings();
     },
+    stationName: stationNameOf,
+    areaOf: (stationId) => stationsById.get(stationId)?.areaIds[0],
     say,
   });
 
@@ -2705,6 +2707,7 @@ export default function App() {
             preferredStations={preferredStations}
             reminderIds={reminderIds}
             now={now}
+            podcasts={podcastActions(true)}
             actions={{
               onToggleSaved: (person) => library.togglePerson(person),
               onGuestAlerts: (person, on) => {

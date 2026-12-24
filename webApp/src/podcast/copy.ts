@@ -78,6 +78,12 @@ export interface PodcastCopy {
   chartFailed: string;
   earlier: string;
   asPodcast: string;
+  guestLabel: string;
+  radioShow: string;
+  /** 一个人做客的播客。 */
+  guestSpots: string;
+  /** 3 个（播客） */
+  shows: (count: number) => string;
   noExpiry: string;
   segments: string;
   segment: string;
@@ -166,6 +172,10 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     chartFailed: "没能取到，检查一下网络",
     earlier: "再早的，听播客",
     asPodcast: "也有播客",
+    guestLabel: "嘉宾",
+    radioShow: "广播节目",
+    guestSpots: "做客的播客",
+    shows: (count) => `${count} 个`,
     noExpiry: "不会过期，歌一般会剪掉",
     segments: "按环节剪开，不会过期",
     segment: "不会过期",
@@ -249,6 +259,10 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     chartFailed: "無法取得，請檢查網路",
     earlier: "更早的，聽 Podcast",
     asPodcast: "也有 Podcast",
+    guestLabel: "來賓",
+    radioShow: "廣播節目",
+    guestSpots: "作客的 Podcast",
+    shows: (count) => `${count} 個`,
     noExpiry: "不會過期，歌一般會剪掉",
     segments: "按單元剪開，不會過期",
     segment: "不會過期",
@@ -332,6 +346,10 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     chartFailed: "Couldn’t load. Check your connection",
     earlier: "Earlier shows, as a podcast",
     asPodcast: "Also a podcast",
+    guestLabel: "Guests",
+    radioShow: "Radio show",
+    guestSpots: "Guest episodes",
+    shows: (count) => `${count} ${count === 1 ? "show" : "shows"}`,
     noExpiry: "No time limit; songs are usually cut",
     segments: "Split by segment, no time limit",
     segment: "No time limit",
@@ -415,6 +433,10 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     chartFailed: "読み込めませんでした。通信状況をご確認ください",
     earlier: "それより前はポッドキャストで",
     asPodcast: "ポッドキャストでも",
+    guestLabel: "ゲスト",
+    radioShow: "ラジオ番組",
+    guestSpots: "ゲスト出演の回",
+    shows: (count) => `${count}番組`,
     noExpiry: "期限なし。曲は省かれることがほとんど",
     segments: "コーナーごと、期限なし",
     segment: "期限なし",
@@ -498,6 +520,10 @@ const copies: Record<LanguageCode, PodcastCopy> = {
     chartFailed: "불러오지 못했습니다. 연결을 확인하세요",
     earlier: "그 이전은 팟캐스트로",
     asPodcast: "팟캐스트로도",
+    guestLabel: "게스트",
+    radioShow: "라디오 프로그램",
+    guestSpots: "게스트로 나온 에피소드",
+    shows: (count) => `${count}개`,
     noExpiry: "기한 없음, 노래는 대개 빠짐",
     segments: "코너별, 기한 없음",
     segment: "기한 없음",

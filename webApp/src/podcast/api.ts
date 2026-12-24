@@ -15,6 +15,10 @@ export interface Channel {
   title: string;
   /** 哪个台出的；不是电台出的是制作方的名字。 */
   stationName: string;
+  /** 这个台的台号；不是电台出的是别的编号。 */
+  stationId: string;
+  /** 所属的节目（radiko 登记的编号），多半一个，没有时为空。 */
+  seasonIds: readonly string[];
   imageUrl: string | null;
   /** 列表里用的小图。 */
   thumbUrl: string | null;
@@ -52,6 +56,8 @@ export interface Episode {
 
 interface RawChannel {
   id?: string;
+  workspaceId?: string;
+  rSeasonIds?: string[];
   title?: string;
   description?: string;
   author?: string;
@@ -118,6 +124,8 @@ function parseChannel(raw: RawChannel | undefined): Channel | null {
     id: raw.id,
     title: (raw.title ?? "").replace(/[\s\u3000]+/gu, " ").trim(),
     stationName: raw.stationName || raw.author || "",
+    stationId: raw.workspaceId ?? "",
+    seasonIds: raw.rSeasonIds ?? [],
     imageUrl: raw.largeThumbnailImageUrl || raw.imageUrl || null,
     thumbUrl: raw.thumbnailImageUrl || raw.largeThumbnailImageUrl || raw.imageUrl || null,
     description: raw.description ?? "",
@@ -366,6 +374,19 @@ const searches = remembered<PodcastHits>(async (key) => {
     episodes: ranked(hits, (episode) => episode.rawTitle, (episode) => episode.description ?? ""),
   };
 });
+/** 按人名搜，最多的一页（各 50 个），不筛：是主持、做客还是只提到，由 people.ts 看。 */
+export async function searchNamed(name: string): Promise<{ channels: readonly Channel[]; episodes: readonly Episode[] }> {
+  const query = `keywords=${encodeURIComponent(name)}&uid=&limit=50`;
+  const [found, foundEpisodes] = await Promise.all([
+    getJson<{ channels?: RawChannel[] }>(`${BASE}/channels/search_with_keywords?${query}`),
+    getJson<{ episodes?: RawEpisode[] }>(`${BASE}/episodes/search_with_keywords?${query}`),
+  ]);
+  return {
+    channels: parseChannels(found?.channels).filter((channel) => !MOVED.test(channel.title)),
+    episodes: (foundEpisodes?.episodes ?? []).map(parseEpisode).filter((it): it is Episode => it != null && !MOVED.test(it.channelTitle)),
+  };
+}
+
 export const searchPodcasts = searches.get;
 export const peekPodcastSearch = searches.peek;
 
