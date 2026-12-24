@@ -1,5 +1,9 @@
 package com.radiko.ui.screens
 
+import kotlin.math.abs
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -16,7 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,10 +71,14 @@ internal fun ProgressScrubber(
     modifier: Modifier = Modifier,
     available: Float = progress,
     ticks: List<Float> = emptyList(),
+    /** 章节的分界（0–1）：进度条在这些地方断开 2dp，一段就是一章。 */
+    breaks: List<Float> = emptyList(),
     startLabel: String = "",
     endLabel: String = "",
     valueText: String = "",
     describe: ((Float) -> ScrubBubble)? = null,
+    /** 换了一档、直播和回听互相切换时会变：圆点和进度从原来的位置滑过去，不直接跳。 */
+    glideKey: Any? = null,
 ) {
     val strings = appStrings()
     // 新版导览：小纸条讲进度条时演示往回拖；用户真的按下去拖了，这一条就不用再教。
@@ -76,8 +87,13 @@ internal fun ProgressScrubber(
     var dragFraction by remember { mutableStateOf<Float?>(null) }
     val currentOnSeek by rememberUpdatedState(onSeek)
     val currentAvailable by rememberUpdatedState(available.coerceIn(0f, 1f))
+    /** 按下了、还没分清是不是要拖：圆点先变大，马上有反应。 */
+    var pressing by remember { mutableStateOf(false) }
     val shown = (dragFraction ?: progress).coerceIn(0f, 1f)
     val seekable = onSeek != null
+    val drawn = remember { FloatArray(2) { -1f } }
+    val glide = remember(glideKey) { ScrubGlide(drawn[0], drawn[1]) }
+    LaunchedEffect(glide) { glide.progress.animateTo(1f, tween(durationMillis = 420, easing = RadikoMotion.EaseSlide)) }
 
     var trackWidth by remember { mutableStateOf(0) }
     // 手机上拖过一首歌的开头时轻轻一震（canvas「手机端动效」第 8 条）。
@@ -88,7 +104,7 @@ internal fun ProgressScrubber(
     val trackHovered by trackInteraction.collectIsHoveredAsState()
     val thumbRadius by animateDpAsState(
         targetValue = when {
-            dragFraction != null -> if (touchMotion) 12.dp else 10.dp
+            dragFraction != null || pressing -> if (touchMotion) 12.dp else 10.dp
             trackHovered && seekable -> 9.dp
             else -> 8.dp
         },
@@ -120,9 +136,21 @@ internal fun ProgressScrubber(
                         Modifier.pointerInput(Unit) {
                             awaitEachGesture {
                                 val down = awaitFirstDown()
-                                currentTour?.done(TipId.Scrub)
                                 fun fractionAt(x: Float) = (x / size.width).coerceIn(0f, currentAvailable)
-                                dragFraction = fractionAt(down.position.x)
+                                // 进度条正好在屏幕中间，竖着划过去多半是要收起播放页、翻页面：手指先分清楚再说。鼠标按下就算。
+                                pressing = true
+                                val intent = try {
+                                    if (down.type == PointerType.Mouse) ScrubIntent.Drag else awaitScrubIntent(down)
+                                } finally {
+                                    pressing = false
+                                }
+                                if (intent == ScrubIntent.Leave) return@awaitEachGesture
+                                currentTour?.done(TipId.Scrub)
+                                if (intent == ScrubIntent.Tap) {
+                                    currentOnSeek?.invoke(fractionAt(down.position.x))
+                                    return@awaitEachGesture
+                                }
+                                dragFraction = fractionAt(currentEvent.changes.firstOrNull { it.id == down.id }?.position?.x ?: down.position.x)
                                 down.consume()
                                 while (true) {
                                     val event = awaitPointerEvent()
@@ -160,8 +188,17 @@ internal fun ProgressScrubber(
                         )
                     }
                     track(1f, colors.trackUnavailable)
-                    track(available, colors.trackAvailable)
-                    track(shown, colors.ink)
+                    val at = if (dragFraction != null) shown else glide.between(glide.from, shown)
+                    val aired = glide.between(glide.available, available)
+                    drawn[0] = at
+                    drawn[1] = aired
+                    track(aired, colors.trackAvailable)
+                    track(at, colors.ink)
+                    // 舞台是纯色的，用底色盖住就是断开。
+                    val gap = 2.dp.toPx()
+                    breaks.forEach { split ->
+                        drawRect(colors.background, Offset(size.width * split - gap / 2f, trackTop - 1f), Size(gap, trackHeight + 2f))
+                    }
 
                     val tickWidth = 2.dp.toPx()
                     ticks.forEach { tick ->
@@ -176,7 +213,7 @@ internal fun ProgressScrubber(
                         drawCircle(
                             color = colors.ink,
                             radius = thumbRadius.toPx(),
-                            center = Offset(size.width * shown, trackTop + trackHeight / 2f),
+                            center = Offset(size.width * at, trackTop + trackHeight / 2f),
                         )
                     }
                 },
@@ -205,6 +242,38 @@ internal fun ProgressScrubber(
         }
     }
 }
+
+/** 圆点、已播出的部分从哪里滑过来；第一次画时没有原来的位置（-1），直接在那儿。 */
+private class ScrubGlide(val from: Float, val available: Float) {
+    val progress = Animatable(if (from < 0f) 1f else 0f)
+
+    fun between(start: Float, end: Float): Float = if (start < 0f) end else start + (end - start) * progress.value
+}
+
+private enum class ScrubIntent { Tap, Drag, Leave }
+
+/** 按住这么久没动，就当是要拖。 */
+private const val HOLD_MS = 140L
+
+/** 手指按下以后：横着动了、或者按住不放是拖；马上抬起是点一下；竖着动了就让给页面。 */
+private suspend fun AwaitPointerEventScope.awaitScrubIntent(down: PointerInputChange): ScrubIntent = withTimeoutOrNull(HOLD_MS) {
+    var intent: ScrubIntent? = null
+    while (intent == null) {
+        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+        val moved = (change?.position ?: down.position) - down.position
+        intent = when {
+            change == null || change.isConsumed -> ScrubIntent.Leave
+            !change.pressed -> ScrubIntent.Tap
+            abs(moved.y) > viewConfiguration.touchSlop && abs(moved.y) >= abs(moved.x) -> ScrubIntent.Leave
+            abs(moved.x) > viewConfiguration.touchSlop -> {
+                change.consume()
+                ScrubIntent.Drag
+            }
+            else -> null
+        }
+    }
+    intent
+} ?: ScrubIntent.Drag
 
 /** 拖动进度条时气泡里的三行：那一刻（HH:mm:ss）、当时在放的歌、比直播晚多少（或者哪一天）。 */
 internal data class ScrubBubble(

@@ -38,6 +38,24 @@ class SubtitleSettingsTest {
     }
 
     @Test
+    fun settingsFromOlderAndNewerVersionsKeepTheKey() {
+        val old = decodeSubtitleSettings("""{"enabled":true,"apiKey":"$key","showJapanese":false}""")!!
+        assertEquals(listOf(true, key, SubtitleDisplay.Zh), listOf(old.enabled, old.apiKey, old.display))
+        assertEquals(SubtitleDisplay.Both, decodeSubtitleSettings("""{"apiKey":"$key","showJapanese":true}""")!!.display)
+        val newer = decodeSubtitleSettings("""{"apiKey":"$key","display":"Romaji","textSize":"Large","somethingNew":1}""")!!
+        assertEquals(listOf(key, SubtitleDisplay.Both, SubtitleTextSize.Large), listOf(newer.apiKey, newer.display, newer.textSize))
+    }
+
+    @Test
+    fun translationFollowsSubtitlesUntilTheUserDecides() {
+        val on = SubtitleSettings(enabled = true)
+        assertTrue(on.autoTranslates(TranslateKind.Timeline))
+        assertFalse(on.autoTranslates(TranslateKind.Episode))
+        assertFalse(SubtitleSettings().autoTranslates(TranslateKind.Timeline))
+        assertFalse(on.copy(auto = mapOf(TranslateKind.Timeline to false)).autoTranslates(TranslateKind.Timeline))
+    }
+
+    @Test
     fun keysNeverShowUpInText() {
         val settings = SubtitleSettings(apiKey = key, customMt = CustomEndpoint("https://x.test/v1", "secret-key", "m"))
         assertFalse(key in settings.toString())

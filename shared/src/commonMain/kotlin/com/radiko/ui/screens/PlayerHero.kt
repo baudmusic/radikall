@@ -12,6 +12,20 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import coil3.SingletonImageLoader
+import coil3.compose.LocalPlatformContext
+import coil3.request.ImageRequest
+import kotlin.math.roundToInt
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import com.radiko.ui.components.LocalWindowChrome
 import com.radiko.ui.components.WindowControls
@@ -25,7 +39,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -165,6 +178,8 @@ internal fun RadikoPalette.heroColors(replay: Boolean, followPageColor: Boolean)
 /** 播放页上半部分要显示的内容，由 NowPlayingSheet 按直播状态算好。 */
 @Immutable
 internal data class HeroModel(
+    /** 哪一档、直播还是回听。 */
+    val key: String = "",
     /** 「直播 · 14:00 – 15:00 · 还剩 22 分钟」。 */
     val meta: String,
     val title: String,
@@ -182,6 +197,8 @@ internal data class HeroModel(
     val recentSong: OnAirSong?,
     /** 那一条的第二行；为 null 时写「YOASOBI · 14:34 播出」。回听时是「luv · 14:14 起」。 */
     val recentSongSubtitle: String? = null,
+    /** 章节的分界（0–1），进度条在这些地方断开。 */
+    val breaks: List<Float> = emptyList(),
 )
 
 /**
@@ -295,7 +312,17 @@ private fun BackToLivePill(colors: HeroColors, onClick: (() -> Unit)?, wide: Boo
     }
 }
 
-/** 整宽封面，按原图比例完整显示，不裁切；没有节目图时放台标。 */
+/** 看过的节目图的宽高比：换节目时先按它占好地方。 */
+private val coverRatios = mutableMapOf<String, Float>()
+private const val COVER_RATIO = 16f / 7f
+
+/** 换节目时，新封面最多等这么久，还没下载好也先换过去。 */
+private const val COVER_WAIT_MS = 1_200L
+
+/**
+ * 整宽封面，按原图比例完整显示，不裁切；没有节目图时放台标。
+ * 换了一档节目：旧的留着，等新的下载好再淡过去，外框的高度一起滑到新图的比例。
+ */
 @Composable
 internal fun ProgramCover(
     imageUrl: String?,
@@ -303,50 +330,76 @@ internal fun ProgramCover(
     panelColor: Color,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(12.dp)
     var failedUrl by remember { mutableStateOf<String?>(null) }
     val url = imageUrl?.takeIf { it.isNotBlank() && it != failedUrl }
-    var ratio by remember(url) { mutableStateOf<Float?>(null) }
+    var shown by remember { mutableStateOf(url) }
+    var swapped by remember { mutableStateOf(false) }
+    val context = LocalPlatformContext.current
+    LaunchedEffect(url) {
+        if (url == shown) return@LaunchedEffect
+        if (url != null) {
+            withTimeoutOrNull(COVER_WAIT_MS) {
+                val image = SingletonImageLoader.get(context).execute(ImageRequest.Builder(context).data(url).build()).image
+                if (image != null && image.width > 0 && image.height > 0) coverRatios[url] = image.width.toFloat() / image.height
+            }
+        }
+        swapped = true
+        shown = url
+    }
+    // 第一次打开时图到了就直接是那个比例；后来换图才滑过去。
+    var loaded by remember { mutableIntStateOf(0) }
+    val ratio = remember { Animatable(shown?.let { coverRatios[it] } ?: COVER_RATIO) }
+    LaunchedEffect(shown, loaded) {
+        val target = shown?.let { coverRatios[it] } ?: COVER_RATIO
+        if (swapped) ratio.animateTo(target, tween(durationMillis = 420, easing = RadikoMotion.EaseSlide)) else ratio.snapTo(target)
+    }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(panelColor),
-        contentAlignment = Alignment.Center,
+            .clip(RoundedCornerShape(12.dp))
+            .background(panelColor)
+            .layout { measurable, constraints ->
+                val height = (constraints.maxWidth / ratio.value).roundToInt()
+                val placeable = measurable.measure(Constraints.fixed(constraints.maxWidth, height))
+                layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+            },
     ) {
-        if (url != null) {
-            val painter = rememberAsyncImagePainter(
-                model = url,
-                onState = { state ->
-                    when (state) {
-                        is AsyncImagePainter.State.Success -> {
-                            val size = state.painter.intrinsicSize
-                            if (size.width > 0f && size.height > 0f) ratio = size.width / size.height
+        AnimatedContent(
+            targetState = shown,
+            transitionSpec = { (fadeIn(tween(durationMillis = 420)) togetherWith fadeOut(tween(durationMillis = 420))).using(null) },
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxSize(),
+            label = "program_cover",
+        ) { cover ->
+            if (cover != null) {
+                val painter = rememberAsyncImagePainter(
+                    model = cover,
+                    onState = { state ->
+                        when (state) {
+                            is AsyncImagePainter.State.Success -> {
+                                val size = state.painter.intrinsicSize
+                                if (size.width > 0f && size.height > 0f && cover !in coverRatios) {
+                                    coverRatios[cover] = size.width / size.height
+                                    loaded++
+                                }
+                            }
+                            is AsyncImagePainter.State.Error -> failedUrl = cover
+                            else -> Unit
                         }
-                        is AsyncImagePainter.State.Error -> failedUrl = url
-                        else -> Unit
-                    }
-                },
-            )
-            Image(
-                painter = painter,
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth().aspectRatio(ratio ?: (16f / 7f)),
-            )
-        } else {
-            Box(
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 7f),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (station != null) {
-                    Box(
-                        modifier = Modifier
-                            .background(radikoPalette().plate, RoundedCornerShape(10.dp))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                    ) {
-                        CroppedStationLogo(station = station, size = LogoSize.Solo)
+                    },
+                )
+                Image(painter = painter, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            } else {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (station != null) {
+                        Box(
+                            modifier = Modifier
+                                .background(radikoPalette().plate, RoundedCornerShape(10.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        ) {
+                            CroppedStationLogo(station = station, size = LogoSize.Solo)
+                        }
                     }
                 }
             }
@@ -468,6 +521,25 @@ private fun LookedUpSongCover(ref: String, size: Dp, shape: RoundedCornerShape) 
     }
 }
 
+/** 舞台上的进度条；整页字幕顶上那一条也用它。 */
+@Composable
+internal fun HeroScrubber(model: HeroModel, colors: HeroColors, onSeek: ((Float) -> Unit)?, describe: ((Float) -> ScrubBubble)?, modifier: Modifier = Modifier) {
+    ProgressScrubber(
+        progress = model.progress,
+        onSeek = onSeek,
+        available = model.available,
+        ticks = model.ticks,
+        breaks = model.breaks,
+        startLabel = model.startLabel,
+        endLabel = model.endLabel,
+        valueText = model.valueText,
+        colors = colors,
+        describe = describe,
+        glideKey = model.key,
+        modifier = modifier,
+    )
+}
+
 /** 封面、文字、进度条、按钮、最近一首歌；手机放在舞台上，桌面宽屏放进左边的舞台卡片。 */
 @Composable
 internal fun HeroBody(
@@ -485,29 +557,27 @@ internal fun HeroBody(
     replay: Boolean = false,
     /** 拖动进度条时气泡里写什么。 */
     describe: ((Float) -> ScrubBubble)? = null,
+    /** 字幕开着时，歌名在下面那一块里，这里不写第二遍。 */
+    showSong: Boolean = true,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
         ProgramCover(imageUrl = model.imageUrl, station = station, panelColor = colors.panel)
-        ProgramHeading(
-            model = model,
-            colors = colors,
-            wide = wide,
-            modifier = Modifier
-                .padding(top = if (wide) 18.dp else 16.dp)
-                .fadeInOnChange(model.title to model.performer),
-        )
-        ProgressScrubber(
-            progress = model.progress,
-            onSeek = onSeek,
-            available = model.available,
-            ticks = model.ticks,
-            startLabel = model.startLabel,
-            endLabel = model.endLabel,
-            valueText = model.valueText,
-            colors = colors,
-            describe = describe,
-            modifier = Modifier.padding(top = 14.dp),
-        )
+        // 换了一档：旧的往上淡出，新的从下面浮上来，高度滑过去。同一档里改字（还剩几分钟）直接改。
+        val rise = with(LocalDensity.current) { 10.dp.roundToPx() }
+        AnimatedContent(
+            targetState = model,
+            contentKey = { it.title to it.performer },
+            transitionSpec = {
+                val move = tween<IntOffset>(durationMillis = 420, easing = RadikoMotion.EaseSlide)
+                (fadeIn(tween(durationMillis = 320, delayMillis = 80)) + slideInVertically(move) { rise })
+                    .togetherWith(fadeOut(tween(durationMillis = 200)) + slideOutVertically(move) { -rise })
+                    .using(SizeTransform(clip = false) { _, _ -> tween(durationMillis = 420, easing = RadikoMotion.EaseSlide) })
+            },
+            contentAlignment = Alignment.TopStart,
+            modifier = Modifier.padding(top = if (wide) 18.dp else 16.dp),
+            label = "program_heading",
+        ) { shown -> ProgramHeading(model = shown, colors = colors, wide = wide) }
+        HeroScrubber(model, colors, onSeek, describe, Modifier.padding(top = 14.dp))
         TransportRow(
             replay = replay,
             isPlaying = isPlaying,
@@ -526,7 +596,7 @@ internal fun HeroBody(
             lastSubtitle = model.recentSongSubtitle
         }
         AnimatedVisibility(
-            visible = model.recentSong != null,
+            visible = model.recentSong != null && showSong,
             enter = expandVertically(tween(durationMillis = 320, easing = RadikoMotion.Ease)) + fadeIn(tween(durationMillis = 320, delayMillis = 60)),
             exit = shrinkVertically(tween(durationMillis = 280, easing = RadikoMotion.Ease)) + fadeOut(tween(durationMillis = 160)),
         ) {

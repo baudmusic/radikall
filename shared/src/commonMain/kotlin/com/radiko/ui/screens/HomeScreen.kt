@@ -118,6 +118,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import com.radiko.tour.TipId
+import com.radiko.translate.translateStrings
 
 @Composable
 fun HomeScreen(
@@ -422,7 +423,21 @@ fun HomeScreen(
         color = MaterialTheme.colorScheme.background,
     ) {
         var rootOffset by remember { mutableStateOf(Offset.Zero) }
-        CompositionLocalProvider(LocalTour provides tour, LocalHomeCovered provides homeCovered) {
+        var notice by remember { mutableStateOf<Notice?>(null) }
+        val openSettings by rememberUpdatedState(onOpenSettings)
+        val appActions = remember {
+            AppActions(
+                say = { text -> notice = Notice(Clock.System.now().toEpochMilliseconds(), text) },
+                openTranslateSettings = {
+                    SettingsJump.toSubtitles = true
+                    openSettings()
+                },
+            )
+        }
+        // 用户点了翻译、没翻成：说明原因。
+        val translateCopy = translateStrings()
+        LaunchedEffect(translateCopy) { RadikoAppGraph.textTranslator.problems.collect { appActions.say(translateCopy.failed(it)) } }
+        CompositionLocalProvider(LocalTour provides tour, LocalHomeCovered provides homeCovered, LocalAppActions provides appActions) {
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
@@ -822,6 +837,8 @@ fun HomeScreen(
                     undo = null
                 },
             )
+
+            NoticeToast(notice = notice, bottom = if (nowPlayingState.isVisible || !wide) 40.dp else 112.dp, onDone = { notice = null })
 
             playerState.pendingMobileDataStationId?.let { stationId ->
                 val stationName = StationRegistry.getStation(stationId)?.name ?: stationId

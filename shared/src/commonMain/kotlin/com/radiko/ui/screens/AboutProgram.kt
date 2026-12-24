@@ -4,7 +4,12 @@ import com.radiko.ui.viewmodel.RadikoAppGraph
 import com.radiko.library.FavoriteProgram
 import androidx.compose.runtime.collectAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.draw.alpha
@@ -61,27 +66,40 @@ internal fun AboutProgram(
     val palette = radikoPalette()
     val about = remember(program) { programAboutText(program) }
     var expanded by remember(program?.stationId, program?.startAt) { mutableStateOf(false) }
-    var overflows by remember(about) { mutableStateOf(false) }
+    var overflows by remember { mutableStateOf(false) }
     val textScroll = rememberScrollState()
     val url = program?.url?.takeIf { it.isNotBlank() }
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (showTitle) Text(strings.aboutProgramTitle, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink)
-        Text(
-            text = about.ifBlank { if (pending) "" else strings.noProgramDetails },
-            style = playerTextStyle(14, lineHeight = 1.8f),
-            color = if (about.isBlank()) palette.ink2 else palette.ink,
-            maxLines = if (expanded) Int.MAX_VALUE else 3,
-            overflow = TextOverflow.Ellipsis,
-            onTextLayout = { layout -> if (!expanded) overflows = layout.hasVisualOverflow },
+        val body = about.ifBlank { if (pending) "" else strings.noProgramDetails }
+        // 简介取到（或者换了一档）时淡过去，高度一起滑。
+        AnimatedContent(
+            targetState = body,
+            transitionSpec = {
+                (fadeIn(tween(durationMillis = 280, delayMillis = 80)) togetherWith fadeOut(tween(durationMillis = 160)))
+                    .using(SizeTransform(clip = true) { _, _ -> tween(durationMillis = 420, easing = RadikoMotion.EaseSlide) })
+            },
+            contentAlignment = Alignment.TopStart,
             modifier = Modifier
                 .padding(top = if (wide) 8.dp else 10.dp)
-                // 简介取到（或者换了一档）时淡入。
-                .fadeInOnChange(about)
-                // 展开 / 收起时高度 0.32 秒过渡，不再一下子跳开。
-                .animateContentSize(animationSpec = tween(durationMillis = 320, easing = RadikoMotion.Ease))
-                .then(if (scrollable) Modifier.weight(1f, fill = false).verticalScroll(textScroll) else Modifier),
-        )
+                .then(if (scrollable) Modifier.weight(1f, fill = false) else Modifier),
+            label = "about_program",
+        ) { shown ->
+            Text(
+                text = shown,
+                style = playerTextStyle(14, lineHeight = 1.8f),
+                color = if (about.isBlank()) palette.ink2 else palette.ink,
+                maxLines = if (expanded) Int.MAX_VALUE else 3,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { layout -> if (!expanded && shown == body) overflows = layout.hasVisualOverflow },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    // 展开 / 收起时高度 0.32 秒过渡，不再一下子跳开。
+                    .animateContentSize(animationSpec = tween(durationMillis = 320, easing = RadikoMotion.Ease))
+                    .then(if (scrollable) Modifier.verticalScroll(textScroll) else Modifier),
+            )
+        }
         if (overflows || expanded || url != null || (showFavorite && program != null)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

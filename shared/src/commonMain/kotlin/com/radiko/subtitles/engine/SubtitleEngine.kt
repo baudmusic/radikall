@@ -1,5 +1,6 @@
 package com.radiko.subtitles.engine
 
+import com.radiko.content.TranscriptChunk
 import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.program.tokyoCompactTimestamp
 import com.radiko.station.OnAirSong
@@ -17,6 +18,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -49,15 +51,24 @@ internal data class Cue(
     val zhTries: Int = 0,
 )
 
-internal enum class ZhState { Pending, Streaming, Done, Failed }
+/** Off：没有翻译服务，只显示日文。 */
+internal enum class ZhState { Pending, Streaming, Done, Failed, Off }
+
+/** 一段连着的音乐（毫秒）。 */
+internal class MusicSpan(
+    val start: Long,
+    val end: Long,
+    /** 从歌的中间开始听的：[start] 只是开始处理的那一刻，歌其实更早就响了。 */
+    val cutStart: Boolean = false,
+)
 
 /** 切出来的一段：说话、音乐，或者转写服务不收。[speechStart]..[speechEnd] 是两头修剪后剩下的说话部分。 */
 internal class ChunkSpan(val start: Long, val end: Long, val speechStart: Long, val speechEnd: Long, val kind: ChunkKind)
 
 internal enum class ChunkKind { Speech, Music, Failed }
 
-/** key 无效 / 余额不足 / 限流 / 服务拒绝（模型名填错之类，重试也没用）/ 网络 / 其他。 */
-internal enum class ProblemKind { Key, Balance, Limit, Rejected, Network, Other }
+/** 没填 key 又没有官方逐字稿 / key 无效 / 余额不足 / 限流 / 服务拒绝（模型名填错之类，重试也没用）/ 网络 / 其他。 */
+internal enum class ProblemKind { NoKey, Key, Balance, Limit, Rejected, Network, Other }
 
 internal data class SubtitleProblem(val kind: ProblemKind, val detail: String)
 
@@ -92,12 +103,27 @@ internal class SubtitleSnapshot(
     val status: EngineStatus = EngineStatus.Starting,
     /** 翻译出了问题、字幕只剩日文时有。 */
     val translateProblem: SubtitleProblem? = null,
-    private val cues: List<Cue> = emptyList(),
+    val cues: List<Cue> = emptyList(),
     private val chunks: List<ChunkSpan> = emptyList(),
     private val covered: List<LongRange> = emptyList(),
+    private val spans: List<MusicSpan> = emptyList(),
+    /** 音乐段里的音，按时间排好；有新的时换一个列表。 */
+    val onsets: List<Onset> = emptyList(),
+    /** 有没有在翻译（没填 key 时只有日文）。 */
+    val translating: Boolean = true,
 ) {
+    /** 开始得不晚于 [position] 的最后一句；一句都没有时是 -1。 */
+    fun indexAt(position: Long): Int = cues.binarySearch { if (it.start <= position) -1 else 1 }.let { -it - 2 }
+
+    /** 播放位置所在（或者 [aheadMs] 以内就要开始）的那段音乐。 */
+    fun musicAt(position: Long, aheadMs: Long = 0): MusicSpan? = spans.firstOrNull { position + aheadMs >= it.start && position < it.end }
+
+    /** 这段时间里还有没翻好的。 */
+    fun awaitsChinese(from: Long, to: Long): Boolean =
+        cues.any { (it.zhState == ZhState.Pending || it.zhState == ZhState.Streaming) && it.end >= from && it.start <= to }
+
     fun lookup(position: Long): CueLookup {
-        val next = cues.binarySearch { if (it.start <= position) -1 else 1 }.let { -it - 1 }
+        val next = indexAt(position) + 1
         val last = cues.getOrNull(next - 1)
         val current = last?.takeIf { position < it.end }
         // 「上一句」只留最近的：拖动以后不要把半小时前那句显示出来。
@@ -109,7 +135,8 @@ internal class SubtitleSnapshot(
             cue = current,
             previous = previous,
             music = chunk?.kind == ChunkKind.Music || trimmed,
-            covered = covered.any { position in it },
+            // 播放器跳过去以后常常停在目标前面一点点：引擎也把这点差距当成同一段（见 runFor）。
+            covered = covered.any { position >= it.first - 1_500 && position <= it.last },
             failed = chunk?.kind == ChunkKind.Failed,
         )
     }
@@ -134,9 +161,9 @@ private val ProblemKind.isTransient: Boolean
     get() = this == ProblemKind.Network || this == ProblemKind.Limit || this == ProblemKind.Other
 
 internal class EngineOptions(
-    /** 转写、翻译各用哪家（默认都是硅基流动国内站）。 */
-    val asr: Provider,
-    val mt: Provider,
+    /** 转写、翻译各用哪家（默认都是硅基流动国内站）。没填 key 时是 null：只有官方逐字稿的日文。 */
+    val asr: Provider?,
+    val mt: Provider?,
     /** 回听的那一档；直播时是打开字幕那一刻的节目，换档以后按 [liveProgramAt]。 */
     val program: ProgramEntry,
     val stationName: String,
@@ -146,6 +173,10 @@ internal class EngineOptions(
     val fetchSongs: suspend (ProgramEntry) -> List<OnAirSong>,
     /** 直播时：某一刻（毫秒）在播的节目，还不知道时为 null。 */
     val liveProgramAt: (Long) -> ProgramEntry? = { null },
+    /** radiko 官方的逐字稿；没有时为 null。直播没有。 */
+    val fetchTranscript: suspend (ProgramEntry) -> List<TranscriptChunk>? = { null },
+    /** 「只看日文」时先不翻译。 */
+    val wantsChinese: Boolean = true,
 )
 
 /**
@@ -153,7 +184,8 @@ internal class EngineOptions(
  *
  * 一轮循环处理播放位置往后的一个窗口（第一窗 24 s，之后 60 s）：
  *   拉分片 → 解码成 16 kHz → 找停顿切 8–15 s 的段 → 音乐识别（唱歌、纯音乐跳过）
- *   → 其余的段换成 m4a 并发送转写 → 按顺序：非日语丢弃、硬切处去重、分句、按字数估时间 → 进翻译队列（约 40 s 一批）。
+ *   → 说话的段：回听先用 radiko 官方的逐字稿（Transcript.kt，时间准、不花钱），稿子里没有的才换成 m4a 并发送转写 → 按顺序：非日语丢弃、硬切处去重、分句、按字数估时间 → 进翻译队列（约 40 s 一批）。
+ * 唱歌、放音乐的段顺手算出每个音什么时候响（Onsets.kt），播放页上的「五音谱」照它画。没填 key 时也能开：官方逐字稿显示日文，不翻译。
  * 只提前处理到播放位置往后 1.5–5 分钟；暂停、App 看不见时停下，回来再补。拖动到没处理过的地方，从新位置开一段新的。
  *
  * 直播（[source] 是 [LiveSource]）：播放器晚 30 秒播，新分片一到、攒够一段就处理，每段单独翻译；换节目就换一份术语表。
@@ -190,6 +222,12 @@ internal class SubtitleEngine(
         var overlapsPrevious = plan.forcedStart && sendStart == origin + plan.start * 1000
             private set
         var text = ""
+
+        /** 用官方逐字稿，不送转写。 */
+        var scripted = false
+
+        /** 没人说话，也不是音乐：什么都不出。 */
+        var quiet = false
         var rejected = false
         var failure: ApiError? = null
 
@@ -238,6 +276,22 @@ internal class SubtitleEngine(
     private val runs = mutableListOf<Run>()
     private var cues = listOf<Cue>()
     private var chunks = listOf<ChunkSpan>()
+    private var spans = listOf<MusicSpan>()
+    private var onsets = listOf<Onset>()
+
+    /** 官方逐字稿；没有、还没取到时是 null。 */
+    private var script: CleanScript? = null
+
+    /** 逐字稿重新断好的一行行。 */
+    private var scriptText = listOf<ScriptLine>()
+    private var scriptLoading: Job? = null
+
+    /** 已经放进字幕的那几行（[scriptText] 里第几行）。 */
+    private val scriptUsed = mutableSetOf<Int>()
+
+    /** 分过类的窗口，按时间排好，[YamnetWindow.t] 是绝对时刻（秒）：看前面是不是一直在放歌、哪里没人说话。 */
+    private var heard = listOf<YamnetWindow>()
+    private var wantsChinese = options.wantsChinese
     private var status: EngineStatus = EngineStatus.Starting
     private var translateProblem: SubtitleProblem? = null
     private var model: Yamnet? = null
@@ -267,9 +321,26 @@ internal class SubtitleEngine(
         scope.launch {
             diag.event("start", "${options.program.stationId} ${if (live != null) "直播 " else ""}${options.program.startAt}「${options.program.title}」")
             launch { addSongs(scenes.first()) }
+            if (live == null) scriptLoading = launch { loadScript() }
             loadModel()
             loop()
         }
+    }
+
+    private suspend fun loadScript() {
+        val started = now()
+        try {
+            val found = options.fetchTranscript(options.program)?.let(::cleanScript)
+            script = found
+            scriptText = withContext(Dispatchers.Default) { segmentScript(found?.chunks.orEmpty()) }
+            val stuck = if (found == null || found.stuck.isEmpty()) "" else "，卡住 ${found.stuck.size} 处"
+            diag.event("script", if (found == null) "没有官方逐字稿，全部送转写" else "官方逐字稿 ${found.chunks.size} 小段$stuck，${now() - started} ms")
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            diag.event("script", "取官方逐字稿失败：${error.message}")
+        }
+        wake.trySend(Unit)
     }
 
     fun stop() = scope.cancel()
@@ -281,6 +352,26 @@ internal class SubtitleEngine(
             if (next != active) diag.event("player", if (next) "继续" else if (!playing) "暂停" else "App 在后台或窗口收起")
             active = next
             wake.trySend(Unit)
+        }
+    }
+
+    /** 「只看日文」时不翻译，不花钱；切回来再从现在这一句翻起。 */
+    fun setWantsChinese(on: Boolean) {
+        scope.launch {
+            if (wantsChinese == on) return@launch
+            wantsChinese = on
+            diag.event(SubtitleDiagnostics.TRANSLATE, if (on) "显示中文，开始翻译" else "只看日文，不翻译")
+            pumpTranslation()
+        }
+    }
+
+    /** 翻译出了问题时，用户点了「重试」：不等间隔，马上再试；被拒绝过的也重来。 */
+    fun retryTranslation() {
+        scope.launch {
+            val position = position() ?: 0
+            cues = cues.map { if (it.zhState == ZhState.Failed && it.zh == null && it.end >= position - 5_000) it.copy(zhState = ZhState.Pending, zhTries = 0) else it }
+            translateRetryAt = 0
+            pumpTranslation()
         }
     }
 
@@ -302,6 +393,12 @@ internal class SubtitleEngine(
             cues = cues,
             chunks = chunks,
             covered = runs.map { it.start.toLong() until it.end.toLong() },
+            spans = spans.map { span ->
+                // 音乐从处理范围的最开头就在响，说明是从歌的中间开始听的。
+                MusicSpan(span.start, span.end, cutStart = runs.any { span.start >= it.start - 1_000 && span.start <= it.start + CUT_START_MS })
+            },
+            onsets = onsets,
+            translating = options.mt != null,
         )
     }
 
@@ -377,6 +474,15 @@ internal class SubtitleEngine(
             }
 
     private suspend fun loop() {
+        // 没填 key 时字幕全靠官方逐字稿，等它有了结果再开始。
+        if (options.asr == null) {
+            scriptLoading?.join()
+            if (script == null) {
+                halted = true
+                setStatus(EngineStatus.Failed(SubtitleProblem(ProblemKind.NoKey, "没有官方逐字稿")))
+                return
+            }
+        }
         while (!halted) {
             if (!active) {
                 listening.pause()
@@ -484,6 +590,36 @@ internal class SubtitleEngine(
         cues = cues.filter { it.end >= oldest }
         chunks = chunks.filter { it.end >= oldest }
         runs.removeAll { it.end < oldest }
+        spans = spans.filter { it.end >= oldest }
+        onsets = onsets.filter { it.at >= oldest }
+        heard = heard.filter { it.t * 1000 >= oldest }
+    }
+
+    /** 隔得很近的几段音乐当成同一首。 */
+    private fun joinMusic(ranges: List<MusicSpan>): List<MusicSpan> {
+        val joined = mutableListOf<MusicSpan>()
+        ranges.filter { it.end > it.start }.sortedBy { it.start }.forEach { range ->
+            val last = joined.lastOrNull()
+            if (last != null && range.start - last.end < MUSIC_JOIN_MS) joined[joined.lastIndex] = MusicSpan(last.start, max(last.end, range.end))
+            else joined += range
+        }
+        return joined
+    }
+
+    /** 记下几段音乐，并算出里面的音。[pcm] 从 [origin] 开始。不等它算完，字幕照常往下走。 */
+    private fun addMusic(ranges: List<MusicSpan>, pcm: FloatArray, origin: Double) {
+        // 先并成一整段一整段再算：一首歌里各段的强弱才是同一把尺子。
+        val joined = joinMusic(ranges)
+        if (joined.isEmpty()) return
+        spans = joinMusic(spans + joined)
+        publish()
+        scope.launch {
+            for (range in joined) {
+                val found = withContext(Dispatchers.Default) { detectOnsets(pcm, (range.start - origin) / 1000, (range.end - origin) / 1000, origin) }
+                onsets = (onsets.filter { it.at < range.start || it.at >= range.end } + found).sortedBy { it.at }
+                publish()
+            }
+        }
     }
 
     private suspend fun processWindow(run: Run) {
@@ -519,14 +655,25 @@ internal class SubtitleEngine(
                 planned = planned.dropLast(1)
             }
 
-            val works = screenMusic(planned, classify(pcm, duration, from = if (live != null) planned.first().start else 0.0), origin)
-            transcribe(works.filterNot { it.music }, range)
+            remember(classify(pcm, duration, from = if (live != null) planned.first().start else 0.0), origin)
+            val works = screenMusic(planned, origin)
+            // 歌的段，加上被两头剪掉的那几截。
+            addMusic(
+                works.flatMap { work ->
+                    if (work.music) listOf(musicSpan(work.ownStart, work.ownEnd))
+                    else listOf(musicSpan(work.ownStart, work.speechStart), musicSpan(work.speechEnd, work.ownEnd)).filter { it.end - it.start > 1_500 }
+                },
+                pcm,
+                origin,
+            )
+            chooseScripted(works)
+            transcribe(works.filterNot { it.music || it.scripted || it.quiet }, range)
 
             // 有一段没转成（断网、限流、服务出错）：从那一段起整个退回去，过一会从那里重来，不留空档。
             // 它后面已经转好的也不要了（最多多转几十秒，约 1 分钱），免得和重来的重复。
             val failedAt = works.indexOfFirst { it.failure != null }
             val finished = if (failedAt >= 0) works.take(failedAt) else works
-            finish(run, finished)
+            addMusic(finish(run, finished), pcm, origin)
 
             val last = finished.lastOrNull()
             if (last != null) {
@@ -579,13 +726,24 @@ internal class SubtitleEngine(
         }
     }
 
+    /** 这一窗分好类的窗口接到 [heard] 上；重叠的那截以新的为准。 */
+    private fun remember(windows: List<YamnetWindow>?, origin: Double) {
+        if (windows.isNullOrEmpty()) return
+        val fresh = windows.map { YamnetWindow(it.t + origin / 1000, it.speech, it.music) }
+        val from = fresh.first().t - 0.01
+        val to = fresh.last().t + 0.01
+        heard = (heard.filter { it.t < from || it.t > to } + fresh).sortedBy { it.t }
+    }
+
     /** 每段是不是音乐；说话的段两头要不要剪（DJ 压着前奏说完、歌就开始了的段，只送说话那一截）。 */
-    private fun screenMusic(planned: List<PlannedChunk>, windows: List<YamnetWindow>?, origin: Double): List<Work> = planned.map { plan ->
+    private fun screenMusic(planned: List<PlannedChunk>, origin: Double): List<Work> = planned.map { plan ->
         fun at(sec: Double) = origin + sec * 1000
+        val zero = origin / 1000
+        val windows = heard.filter { it.t > zero + plan.ownStart - SONG_WINDOWS * 2 && it.t < zero + plan.ownEnd }.takeIf { it.isNotEmpty() }
         val kept = when {
             windows == null -> plan.ownStart to plan.ownEnd
-            isMusic(windows, plan.ownStart, plan.ownEnd) -> null
-            else -> trimMusicEdges(windows, plan.ownStart, plan.ownEnd)
+            isMusic(windows, zero + plan.ownStart, zero + plan.ownEnd) -> null
+            else -> trimMusicEdges(windows, zero + plan.ownStart, zero + plan.ownEnd)?.let { (from, to) -> from - zero to to - zero }
         }
         if (kept == null) {
             diag.musicSkipped++
@@ -601,7 +759,25 @@ internal class SubtitleEngine(
             speechStart = at(kept.first),
             speechEnd = at(kept.second),
             origin = origin,
-        )
+        ).also { work ->
+            if (windows != null && isQuiet(windows, zero + kept.first, zero + kept.second)) {
+                work.quiet = true
+                diag.quietSkipped++
+            }
+        }
+    }
+
+    private fun musicSpan(start: Double, end: Double) = MusicSpan(start.toLong(), end.toLong())
+
+    /** 官方逐字稿写到的段不送转写。能转写时最多等它几秒；等不到这一窗先转写，下一窗再看。 */
+    private suspend fun chooseScripted(works: List<Work>) {
+        if (options.asr == null) scriptLoading?.join() else withTimeoutOrNull(SCRIPT_WAIT_MS) { scriptLoading?.join() }
+        val script = script ?: return
+        for (work in works) {
+            if (work.music || work.quiet) continue
+            val missed = script.stuck.any { (from, to) -> min(to, work.speechEnd) - max(from, work.speechStart) > STUCK_WORTH_MS }
+            work.scripted = options.asr == null || (!missed && scriptCoverage(script.chunks, work.speechStart, work.speechEnd) >= SCRIPT_MIN_COVERAGE)
+        }
     }
 
     private suspend fun transcribe(works: List<Work>, range: RangeAudio) {
@@ -633,7 +809,7 @@ internal class SubtitleEngine(
             Result.failure(error)
         }
         val whole = async { ask(work.sendStart, work.sendEnd) }
-        val prompt = if (options.asr.custom) whole.await() else withTimeoutOrNull(SPLIT_AFTER_MS) { whole.await() }
+        val prompt = if (options.asr?.custom == true) whole.await() else withTimeoutOrNull(SPLIT_AFTER_MS) { whole.await() }
         if (prompt != null) {
             work.text = prompt.getOrThrow()
             return@coroutineScope
@@ -670,37 +846,56 @@ internal class SubtitleEngine(
     }
 
     private suspend fun request(range: RangeAudio, from: Double, to: Double): String {
+        val asr = checkNotNull(options.asr) { "没有转写服务" }
         val m4a = muxM4a(range.config, range.frames.filter { it.t >= from - 1 && it.t < to })
         val seconds = (to - from) / 1000
         val result = try {
-            api.transcribe(options.asr, m4a)
+            api.transcribe(asr, m4a)
         } catch (error: CancellationException) {
             // 不等了，但服务那边多半照样算钱。
-            usage.recordAsr(options.asr.custom, seconds)
+            usage.recordAsr(asr.custom, seconds)
             throw error
         }
         diag.asrDone += SubtitleDiagnostics.Asr(result.ms, m4a.size, seconds)
-        usage.recordAsr(options.asr.custom, seconds)
-        return result.text
+        usage.recordAsr(asr.custom, seconds)
+        return squashRepeats(result.text)
     }
 
-    /** 按顺序收尾：非日语丢弃、硬切处去重、分句、估时间。 */
-    private fun finish(run: Run, works: List<Work>) {
+    /** 按顺序收尾：非日语丢弃、硬切处去重、分句、估时间。返回转写以后才知道是歌的几段。 */
+    private fun finish(run: Run, works: List<Work>): List<MusicSpan> {
         val spans = mutableListOf<ChunkSpan>()
+        val songs = mutableListOf<MusicSpan>()
+        val scripted = if (works.any { it.scripted }) scriptLinesFor(works) else emptyMap()
         for (work in works) {
             if (work.music || work.rejected) {
                 spans += work.spans(if (work.music) ChunkKind.Music else ChunkKind.Failed)
                 run.lastText = ""
                 continue
             }
-            var text = work.text
+            if (work.quiet) {
+                spans += work.spans(ChunkKind.Speech)
+                run.lastText = ""
+                continue
+            }
+            val lines = if (work.scripted) scripted[work].orEmpty() else null
+            var text = lines?.joinToString("") { it.text } ?: work.text
             if (isNonJapanese(text)) {
                 spans += work.spans(ChunkKind.Music)
+                songs += musicSpan(work.ownStart, work.ownEnd)
                 diag.nonJapanese++
                 run.lastText = ""
                 continue
             }
             spans += work.spans(ChunkKind.Speech)
+            if (lines != null) {
+                run.lastText = ""
+                val kept = lines.filterNot { HALLUCINATIONS.containsMatchIn(it.text) }
+                diag.scriptViews++
+                diag.scriptSec += (work.speechEnd - work.speechStart) / 1000
+                if (kept.isNotEmpty()) diag.speech++
+                pushCues(kept)
+                continue
+            }
             if (work.overlapsPrevious && run.lastText.isNotEmpty()) {
                 val repeated = seamMatchLen(run.lastText.takeLast(80), text)
                 if (repeated > 0) text = text.substring(cutNormalized(text, repeated))
@@ -712,6 +907,31 @@ internal class SubtitleEngine(
             addCues(work, sentences)
         }
         chunks = (chunks + spans).sortedBy { it.start }
+        return songs
+    }
+
+    /**
+     * 逐字稿的哪几行归哪一段。先按声音对一遍时间（见 [fitToVoice]），再看每行的中点落在哪段的说话里；每行只用一次。
+     * 对时间时用到后面的声音，上一窗还没听到，所以同一行在两窗里算出来的位置会差一点：上一窗没收的，这一窗开头补上。
+     */
+    private fun scriptLinesFor(works: List<Work>): Map<Work, List<ScriptLine>> {
+        val from = works.first().ownStart
+        val to = works.last().ownEnd
+        val chunks = script?.chunks.orEmpty()
+        val near = scriptText.indices.filter { scriptText[it].end > from - SCRIPT_REACH_MS && scriptText[it].start < to + SCRIPT_REACH_MS && it !in scriptUsed }
+        val gaps = musicGaps(heard.filter { it.t * 1000 > from - 2 * SCRIPT_REACH_MS && it.t * 1000 < to + SCRIPT_REACH_MS }).map { (a, b) -> a * 1000 to b * 1000 }
+        val fitted = fitToVoice(near.map { scriptText[it] }, chunks, gaps)
+        val result = LinkedHashMap<Work, MutableList<ScriptLine>>()
+        near.forEachIndexed { i, index ->
+            val line = fitted[i]
+            val middle = (line.start + line.end) / 2
+            val work = works.firstOrNull { it.scripted && middle >= it.speechStart && middle < it.speechEnd }
+                ?: works.first().takeIf { it.scripted && middle < it.speechStart && middle > it.speechStart - LATE_LINE_MS && scriptText[index].end > from }
+                ?: return@forEachIndexed
+            scriptUsed += index
+            result.getOrPut(work) { mutableListOf() } += if (line.start < work.speechStart && middle < work.speechStart) ScriptLine(work.speechStart, max(work.speechStart + 500, line.end), line.text) else line
+        }
+        return result
     }
 
     /** 一段的句子按字数比例分到这段说话的时间范围里（Qwen3-ASR 没有时间戳；两头剪过的段只分到剩下的那一截）。 */
@@ -720,12 +940,27 @@ internal class SubtitleEngine(
         val total = weights.sum()
         val span = work.speechEnd - work.speechStart
         var from = work.speechStart
-        val added = mutableListOf<Cue>()
-        sentences.forEachIndexed { i, sentence ->
-            val to = if (i == sentences.lastIndex) work.speechEnd else from + span * weights[i] / total
-            val ja = sceneAt(from.toLong()).glossary.applyCorrections(cleanFillers(sentence))
-            if (ja.isNotEmpty()) added += Cue(id = nextCueId++, start = from.toLong(), end = to.toLong(), jaRaw = sentence, ja = ja)
-            from = to
+        pushCues(
+            sentences.mapIndexed { i, sentence ->
+                val to = if (i == sentences.lastIndex) work.speechEnd else from + span * weights[i] / total
+                ScriptLine(from, to, sentence).also { from = to }
+            },
+        )
+    }
+
+    /** 时间已经定好的几句，加进字幕。 */
+    private fun pushCues(lines: List<ScriptLine>) {
+        val added = lines.mapNotNull { line ->
+            val ja = sceneAt(line.start.toLong()).glossary.applyCorrections(cleanFillers(line.text))
+            if (ja.isEmpty()) return@mapNotNull null
+            Cue(
+                id = nextCueId++,
+                start = line.start.toLong(),
+                end = line.end.toLong(),
+                jaRaw = line.text,
+                ja = ja,
+                zhState = if (options.mt == null) ZhState.Off else ZhState.Pending,
+            )
         }
         if (added.isEmpty()) return
         cues = (cues + added).sortedBy { it.start }
@@ -739,7 +974,7 @@ internal class SubtitleEngine(
      * 播放位置附近又出现没翻的句子（刚拖动过、或者刚开字幕），另开一个请求先翻它们，不排队。
      */
     private fun pumpTranslation() {
-        if (now() < translateRetryAt) return
+        if (options.mt == null || !wantsChinese || now() < translateRetryAt) return
         while (inflight < 2) {
             val position = position() ?: 0
             val pending = cues.filter { it.zhState == ZhState.Pending && it.end >= position - 5_000 }
@@ -769,6 +1004,7 @@ internal class SubtitleEngine(
     }
 
     private suspend fun translate(batch: List<Cue>, scene: Scene) {
+        val mt = options.mt ?: return
         val ids = batch.map { it.id }
         val lines = batch.map { it.jaRaw }
         // 上一档节目的话对这一档没有帮助。
@@ -789,8 +1025,8 @@ internal class SubtitleEngine(
             publish()
         }
         try {
-            val result = api.chat(options.mt, prompt, min(2000, 400 + 2 * chars)) { apply(it, complete = false) }
-            usage.recordChat(options.mt.custom, result.usage)
+            val result = api.chat(mt, prompt, min(2000, 400 + 2 * chars)) { apply(it, complete = false) }
+            usage.recordChat(mt.custom, result.usage)
             translateFailures = 0
             translateProblem = null
             apply(result.content, complete = true)
@@ -842,6 +1078,27 @@ internal class SubtitleEngine(
         /** 连着这么多段被转写服务拒绝（4xx），就当是设置不对，停下来提示。 */
         const val MAX_REJECTED = 3
         const val POSITION_MARGIN_MS = 10 * 60_000L
+
+        /** 一段说话里官方逐字稿写到的不到这么多，就当稿子缺了，照旧送转写。 */
+        const val SCRIPT_MIN_COVERAGE = 0.4
+
+        /** 能转写时，官方逐字稿最多等这么久。 */
+        const val SCRIPT_WAIT_MS = 4_000L
+
+        /** 官方稿卡住的地方在一段说话里超过这么久，这一段改送转写。 */
+        const val STUCK_WORTH_MS = 1_500.0
+
+        /** 对时间时往前往后各多看这么远的逐字稿和声音。 */
+        const val SCRIPT_REACH_MS = 60_000.0
+
+        /** 上一窗没收、这一窗算出来又早了一点的行，差这么多以内补在开头。 */
+        const val LATE_LINE_MS = 6_000.0
+
+        /** 两段音乐隔得这么近就当是同一首。 */
+        const val MUSIC_JOIN_MS = 2_500L
+
+        /** 音乐在处理范围开头的这么久以内就响了，算是从歌的中间开始听的。 */
+        const val CUT_START_MS = 4_000
 
         /** 转写一般不到 1 秒。超过这么久还没回应，就当是卡住了，切成两半重发。断网时第三次重试在第 3 秒，要比它晚，免得白切。 */
         const val SPLIT_AFTER_MS = 3_500L

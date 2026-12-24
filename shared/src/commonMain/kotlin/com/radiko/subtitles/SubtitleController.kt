@@ -2,6 +2,7 @@ package com.radiko.subtitles
 
 import com.radiko.auth.AuthSession
 import com.radiko.auth.TokenManager
+import com.radiko.content.RadikoContentRepository
 import com.radiko.platform.PlatformEnvironment
 import com.radiko.platform.PlatformType
 import com.radiko.program.ProgramRepository
@@ -16,6 +17,7 @@ import com.radiko.subtitles.engine.KeyCheck
 import com.radiko.subtitles.engine.LiveMaster
 import com.radiko.subtitles.engine.LiveSource
 import com.radiko.subtitles.engine.MasterRequest
+import com.radiko.subtitles.engine.ProblemKind
 import com.radiko.subtitles.engine.SelfTestResult
 import com.radiko.subtitles.engine.SubtitleApi
 import com.radiko.subtitles.engine.SubtitleDiagnostics
@@ -60,9 +62,9 @@ import radiko_app.shared.generated.resources.Res
 val subtitlesSupported: Boolean = PlatformEnvironment.platformType != PlatformType.IOS
 
 /**
- * 什么时候开字幕引擎：打开了字幕、转写和翻译都有能用的服务时，
- * - 回听：自动开，按「这一档节目 + 服务设置」建一个；
- * - 直播：在播放页上点了才开（[setLive]），按「这个台 + 服务设置」建一个。
+ * 什么时候开字幕引擎：打开了字幕时，
+ * - 回听：自动开，按「这一档节目 + 服务设置」建一个。没有转写、翻译服务也开：用 radiko 的官方逐字稿，只显示日文；
+ * - 直播：转写和翻译都有能用的服务、在播放页上点了才开（[setLive]），按「这个台 + 服务设置」建一个。
  * 任何一项不满足就停掉，换节目（直播是换台）或改设置就换一个（术语表也随之重来）。
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -78,10 +80,11 @@ class SubtitleController internal constructor(
     private val nowOnAir: NowOnAirRepository,
     private val master: (Station) -> TimefreeMaster,
     private val liveMaster: (Station) -> LiveMaster,
+    private val content: RadikoContentRepository,
     private val main: CoroutineDispatcher = Dispatchers.Main,
 ) {
     /** [program] 是回听的那一档；直播是 null。 */
-    private data class Target(val station: Station, val program: ProgramEntry?, val asr: Provider, val mt: Provider)
+    private data class Target(val station: Station, val program: ProgramEntry?, val asr: Provider?, val mt: Provider?)
 
     private val scope = CoroutineScope(SupervisorJob() + main)
     private val api by lazy { SubtitleApi(http) }
@@ -118,11 +121,30 @@ class SubtitleController internal constructor(
         scope.launch {
             combine(playerState.map { it.listening() }.distinctUntilChanged(), settings.state, _live) { listening, current, liveOn ->
                 val providers = current.providers()
-                if (listening == null || !current.enabled || providers.asr == null || providers.mt == null) null
-                else if (listening.second == null && !liveOn) null
+                if (listening == null || !current.enabled) null
+                else if (listening.second == null && (!liveOn || !providers.ready)) null
                 else Target(listening.first, listening.second, providers.asr, providers.mt)
             }.distinctUntilChanged().collectLatest { target -> if (target != null) run(target) }
         }
+        scope.launch {
+            settings.state.map { it.display != SubtitleDisplay.Ja }.distinctUntilChanged().collect { engine.value?.setWantsChinese(it) }
+        }
+    }
+
+    /** 播放位置往后这么久以内还有没翻好的字幕：页面上别的翻译先等一等，字幕永远先走。 */
+    fun needsTurn(withinMs: Long): Boolean {
+        val current = snapshot.value ?: return false
+        if (!current.translating || settings.state.value.display == SubtitleDisplay.Ja || !playerState.value.isPlaying) return false
+        if (current.translateProblem?.kind == ProblemKind.Limit) return true
+        val position = position() ?: return false
+        return current.awaitsChinese(position, position + withinMs)
+    }
+
+    /** 字幕开着：它自己最多同时发两个翻译请求，页面文字少发一个。 */
+    val isRunning: Boolean get() = engine.value != null
+
+    fun retryTranslation() {
+        engine.value?.retryTranslation()
     }
 
     /** 打开、关闭直播字幕。正在听直播时会重新接流：打开时退回去一点，关掉时回到平时的位置。 */
@@ -166,6 +188,8 @@ class SubtitleController internal constructor(
                     if (from == null || to == null) emptyList() else programs.fetchSongs(current.stationId, from, to)
                 },
                 liveProgramAt = { ms -> liveProgramAt(station, Instant.fromEpochMilliseconds(ms)) },
+                fetchTranscript = { current -> content.transcript(current.stationId, current.startAt) },
+                wantsChinese = settings.state.value.display != SubtitleDisplay.Ja,
             ),
             api = api,
             source = if (isLive) LiveSource(http, liveMaster(station), diag) else TimefreeSource(program, http, master(station), diag),
@@ -219,7 +243,7 @@ class SubtitleController internal constructor(
     }.also { model = it }
 }
 
-/** 字幕打开了，转写和翻译也都有能用的服务。 */
+/** 字幕打开了，转写和翻译也都有能用的服务：直播字幕要这样才能开。 */
 internal val SubtitleSettings.isReady: Boolean get() = enabled && providers().ready
 
 /** 有没有直播字幕。不经 radiko 的台（一条不断的 MP3 流）没有时间信息，做不了。 */

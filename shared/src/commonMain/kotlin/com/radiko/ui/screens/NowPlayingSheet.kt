@@ -30,6 +30,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import com.radiko.subtitles.isReady
 import com.radiko.subtitles.subtitlesSupported
@@ -44,9 +45,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import com.radiko.content.ChapterKind
 import com.radiko.i18n.AppStrings
 import com.radiko.i18n.appStrings
 import com.radiko.program.ProgramStatus
@@ -152,8 +155,12 @@ fun NowPlayingSheet(
         // 不经 radiko 的台没有回听：入口照画，点了没反应。
         val actions = replayActions.activeReplayActions()?.takeIf { station?.liveUrl == null }
         val colors = palette.heroColors(replay = replay, followPageColor = followPageColor).animated()
+        // 回听已经播完的节目：官方章节（谈话、嘉宾、栏目），日志升级成时间轴，进度条按它分段。
+        val position by rememberUpdatedState(timefree?.position?.toEpochMilliseconds())
+        val content = rememberProgramChapters(timefree?.program?.takeIf { !replayOnAir }) { position }
+        val breaks = remember(content.chapters, timefree?.program?.startAt) { timefree?.program?.let { chapterBreaks(it, content.chapters) }.orEmpty() }
         val hero = if (timefree != null) {
-            replayHeroModel(timefree.program, songs, timefree.position, now, strings)
+            replayHeroModel(timefree.program, songs, timefree.position, now, strings).copy(breaks = breaks)
         } else {
             liveHeroModel(program, songs, now, strings)
         }
@@ -194,11 +201,12 @@ fun NowPlayingSheet(
         val describe: ((Float) -> ScrubBubble)? = onSeek?.let {
             { fraction ->
                 val at = instantAt(fraction) ?: now
+                val chapter = content.chapterAt(at.toEpochMilliseconds())?.takeIf { it.kind != ChapterKind.Music }
                 val song = program?.let { songAt(songsIn(it, songs, now), at) }
                 val behind = if (!replay || replayOnAir) ((now - at).inWholeMinutes).coerceAtLeast(0) else null
                 ScrubBubble(
                     time = calendarClockWithSeconds(at),
-                    song = song?.let { "${it.title} · ${it.artist}" },
+                    song = if (chapter != null) chapterTitle(strings, chapter, content.text(chapter)) else song?.let { "${it.title} · ${it.artist}" },
                     note = when {
                         behind == null -> hero.meta.substringBefore(" · ")
                         behind == 0L -> strings.liveLabel
@@ -218,19 +226,60 @@ fun NowPlayingSheet(
             { logProgram -> parseTokyoCompactTimestamp(logProgram.startAt)?.let { replayActions.playFrom(logProgram, it) } }
         }
         val onBackToLive = actions?.backToLive
-        val subtitleSettings by remember { RadikoAppGraph.subtitleSettings }.state.collectAsState()
+        val subtitleRepository = remember { RadikoAppGraph.subtitleSettings }
+        val subtitleSettings by subtitleRepository.state.collectAsState()
         val liveSubtitles by subtitleController.live.collectAsState()
+        // 从某一档的某个时刻开始回听：时间轴里的一段谈话。
+        val onPlayAt: ((ProgramEntry, Instant) -> Unit)? = actions?.let { replayActions -> { logProgram, at -> replayActions.playFrom(logProgram, at) } }
         // 回听：打开了字幕就有。直播：先是一行「打开字幕」，点了才变成字幕。
-        val subtitles: @Composable (Modifier) -> Unit = { subtitlesModifier ->
-            when {
-                !subtitlesSupported -> Unit
-                replay -> if (subtitleSettings.enabled) SubtitlePanel(playerState.isPlaying, subtitlesModifier)
-                !subtitleSettings.isReady || station?.supportsLiveSubtitles != true -> Unit
-                liveSubtitles -> SubtitlePanel(playerState.isPlaying, subtitlesModifier, onClose = { subtitleController.setLive(false) })
-                else -> LiveSubtitlePrompt(subtitlesModifier) { subtitleController.setLive(true) }
+        val canSubtitle = subtitlesSupported && station?.supportsLiveSubtitles == true
+        val subtitlesOn = canSubtitle && if (replay) subtitleSettings.enabled else subtitleSettings.isReady && liveSubtitles
+        val programSongs = remember(program?.startAt, songs) {
+            program?.let { songsIn(it, songs) }.orEmpty().mapNotNull { song -> song.startInstant?.let { SongAt(song, it.toEpochMilliseconds()) } }
+        }
+        val songsLoading = if (replay && !replayOnAir) program?.startAt !in nowPlayingState.programSongs || program?.startAt in nowPlayingState.loadingSongs else nowPlayingState.isLoadingSongs
+        val latestActions by rememberUpdatedState(actions)
+        val subtitleSource = if (!subtitlesOn) null else remember(program?.startAt, replay, programSongs, content.chapters, songsLoading, start, end) {
+            SubtitleSource(
+                snapshot = subtitleController.snapshot,
+                position = subtitleController::position,
+                live = !replay,
+                songs = if (programSongs.isNotEmpty()) SongList.Some else if (songsLoading) SongList.Loading else SongList.None,
+                songFor = { music, at -> songOfMusic(programSongs, content.chapters, music, at) },
+                onSeek = if (!replay || start == null || end == null) null else { at ->
+                    latestActions?.seekTo?.invoke(Instant.fromEpochMilliseconds(at).coerceIn(start, end - 10.seconds))
+                },
+                onClose = { if (replay) subtitleRepository.update { it.copy(enabled = false) } else subtitleController.setLive(false) },
+                onRetryTranslation = subtitleController::retryTranslation,
+                summary = subtitleController::diagnosticsSummary,
+                report = subtitleController::diagnosticsReport,
+            )
+        }
+        val topicChapter = timefree?.let { content.chapterAt(it.position.toEpochMilliseconds()) }?.takeIf { it.kind != ChapterKind.Music }
+        val topic = topicChapter?.let { SubtitleTopic(chapterWho(strings, it), chapterTitle(strings, it, content.text(it)), it.guestImageUrl) }
+        // 手机上放大的整页字幕；桌面上右边（中间）一栏切到「时间轴」还是「字幕」。
+        var subtitlePageOpen by remember { mutableStateOf(false) }
+        LaunchedEffect(subtitlesOn) { if (!subtitlesOn) subtitlePageOpen = false }
+        var pickedTab by remember { mutableStateOf<Int?>(null) }
+        val subtitlePrompt = canSubtitle && !replay && subtitleSettings.isReady && !liveSubtitles
+        val scrollState = rememberScrollState()
+        /** 播放页里的那一小块，出现、收起时高度滑过去。第三个参数：字幕放不放在这里；最后一个为 null 时不出现放大。 */
+        val subtitles: @Composable (Modifier, Boolean, Boolean, (() -> Unit)?) -> Unit = { subtitlesModifier, wide, panel, onExpand ->
+            // 收起的动画放完之前内容还在。
+            var last by remember { mutableStateOf(subtitleSource) }
+            if (subtitleSource != null) last = subtitleSource
+            val slot = when {
+                subtitleSource != null -> SubtitleSlot.Panel.takeIf { panel }
+                subtitlePrompt -> SubtitleSlot.Prompt
+                else -> null
+            }
+            SlideSwap(slot, Modifier.holdBelow(scrollState)) { kind ->
+                when (kind) {
+                    SubtitleSlot.Panel -> last?.let { SubtitlePanel(it, topic, playerState.isPlaying, playerState.isLoading, onExpand, subtitlesModifier, wide) }
+                    SubtitleSlot.Prompt -> LiveSubtitlePrompt(subtitlesModifier) { subtitleController.setLive(true) }
+                }
             }
         }
-        val scrollState = rememberScrollState()
         LaunchedEffect(scrollToTopRequest) {
             if (scrollToTopRequest > 0) scrollState.scrollTo(0)
         }
@@ -271,7 +320,9 @@ fun NowPlayingSheet(
                             Modifier
                         },
                     )
-                    .background(palette.page),
+                    .background(palette.page)
+                    // 点在空白的地方不要漏到底下的主页去（会点中那里的电台，直接换台）。
+                    .pointerInput(Unit) {},
             ) {
                 val wide = maxWidth >= WideLayoutBreakpoint
                 val threeColumns = maxWidth >= ThreeColumnBreakpoint
@@ -290,12 +341,35 @@ fun NowPlayingSheet(
                         wide = wide,
                         replay = replay,
                         describe = describe,
+                        showSong = !subtitlesOn,
                         modifier = modifier,
                     )
                 }
+                // 桌面上开着字幕时，日志那一栏可以切到大字幕。窗口高时左边另有一小块字幕，这里先放时间轴；
+                // 窗口矮（笔记本）时没有地方放那一小块，字幕只在这里，所以先放字幕。
+                var tall by remember { mutableStateOf(false) }
+                val tab = pickedTab ?: if (tall) 0 else 1
+                val tabs: (@Composable () -> Unit)? = if (!wide || subtitleSource == null) null else {
+                    {
+                        LogTabs(
+                            labels = listOf(if (content.chapters != null && replay) strings.timelineTab else strings.broadcastLogTitle, strings.subtitlesTab),
+                            selected = tab,
+                            onSelect = { pickedTab = it },
+                        )
+                    }
+                }
+                val showWide = tabs != null && tab == 1
                 // fillHeight：占满给它的高度、在里面滚动；columns：宽栏里排成对齐的几列（方案 C）。
                 val log: @Composable (Modifier, Boolean, Boolean) -> Unit = { modifier, fillHeight, columns ->
-                    BroadcastLog(
+                    if (showWide && subtitleSource != null && tabs != null) SubtitleWide(
+                        source = subtitleSource,
+                        isPlaying = playerState.isPlaying,
+                        isLoading = playerState.isLoading,
+                        compact = !tall,
+                        head = tabs,
+                        foot = { FullScheduleLink(todayCount, onOpenSchedule) },
+                        modifier = modifier,
+                    ) else BroadcastLog(
                         entries = logEntries,
                         now = now,
                         isLoading = nowPlayingState.isLoadingSchedule,
@@ -303,6 +377,11 @@ fun NowPlayingSheet(
                         onOpenSchedule = onOpenSchedule,
                         onPlaySong = onPlaySong,
                         onPlayProgram = onPlayProgram,
+                        onPlayAt = onPlayAt,
+                        content = content.takeIf { replay && !replayOnAir },
+                        position = timefree?.position?.toEpochMilliseconds(),
+                        songsLoading = songsLoading && replay,
+                        head = tabs,
                         wide = wide,
                         replayingStartAt = timefree?.program?.startAt,
                         activeSongStart = hero.recentSong?.startCompact?.takeIf { replay },
@@ -365,7 +444,9 @@ fun NowPlayingSheet(
                                 .widthIn(max = WideContentMaxWidth)
                                 .fillMaxWidth(),
                         ) {
-                            if (threeColumns && maxHeight >= TallLayoutMinHeight) {
+                            val tallLayout = threeColumns && maxHeight >= TallLayoutMinHeight
+                            SideEffect { tall = tallLayout }
+                            if (tallLayout) {
                                 // 方案 C：左边舞台卡片 + 关于本节目，一起滚动；右边日志占满、排成对齐的几列，地区横排在最底下。
                                 Row(
                                     modifier = Modifier
@@ -380,7 +461,7 @@ fun NowPlayingSheet(
                                             .verticalScroll(heroScroll),
                                     ) {
                                         heroCard()
-                                        subtitles(Modifier.padding(top = 24.dp))
+                                        subtitles(Modifier.padding(top = 14.dp), true, !showWide) { pickedTab = 1 }
                                         AboutProgram(program = program, pending = aboutPending, wide = true, modifier = Modifier.padding(top = 24.dp, bottom = 8.dp))
                                     }
                                     Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -414,7 +495,8 @@ fun NowPlayingSheet(
                                         // 展开全文后简介最多占这一栏的 45%，在自己里面滚动，日志一直留在下面。
                                         val aboutMaxHeight = maxHeight * 0.45f
                                         Column(modifier = Modifier.fillMaxSize()) {
-                                            subtitles(Modifier.padding(bottom = 18.dp))
+                                            // 这里没有地方放那一小块：字幕只在下面的标签里。直播时「打开字幕」照旧放这里。
+                                            subtitles(Modifier.padding(bottom = 18.dp), true, false, null)
                                             AboutProgram(
                                                 program = program,
                                                 wide = true,
@@ -441,70 +523,95 @@ fun NowPlayingSheet(
                         }
                     }
                 } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(scrollState)
-                            .edgeSwipeAction(
-                                // 手机上用跟手的下拉（外层的 nestedScroll）；桌面窄窗口用鼠标拖照旧。
-                                enabled = isVisible && !sheetStyle,
-                                direction = EdgeSwipeDirection.Down,
-                                canTrigger = { scrollState.value == 0 },
-                                onTrigger = onDismiss,
-                            )
-                            .navigationBarsPadding()
-                            .padding(bottom = 32.dp),
-                    ) {
+                    NoStretch {
                         Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .background(colors.background)
-                                .statusBarsPadding()
-                                .padding(bottom = 22.dp),
-                        ) {
-                            if (sheetStyle) {
-                                // 顶上的小横条：提示可以往下拖。
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterHorizontally)
-                                        .padding(top = 6.dp)
-                                        .size(width = 36.dp, height = 5.dp)
-                                        .background(colors.ink.copy(alpha = 0.5f), RoundedCornerShape(3.dp)),
+                                .fillMaxSize()
+                                .verticalScroll(scrollState)
+                                .edgeSwipeAction(
+                                    // 手机上用跟手的下拉（外层的 nestedScroll）；桌面窄窗口用鼠标拖照旧。
+                                    enabled = isVisible && !sheetStyle,
+                                    direction = EdgeSwipeDirection.Down,
+                                    canTrigger = { scrollState.value == 0 },
+                                    onTrigger = onDismiss,
                                 )
+                                .navigationBarsPadding()
+                                .padding(bottom = 32.dp),
+                        ) {
+                            // 三块各有自己的图层：上面的高度在动时，下面只是跟着挪，不用每一帧重画。
+                            Column(
+                                modifier = Modifier
+                                    .holdBelow(scrollState)
+                                    .fillMaxWidth()
+                                    .background(colors.background)
+                                    .statusBarsPadding()
+                                    .padding(bottom = 22.dp),
+                            ) {
+                                if (sheetStyle) {
+                                    // 顶上的小横条：提示可以往下拖。
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.CenterHorizontally)
+                                            .padding(top = 6.dp)
+                                            .size(width = 36.dp, height = 5.dp)
+                                            .background(colors.ink.copy(alpha = 0.5f), RoundedCornerShape(3.dp)),
+                                    )
+                                }
+                                PlayerTopBar(
+                                    station = station,
+                                    subtitle = subtitle,
+                                    colors = colors,
+                                    replay = replay,
+                                    onDismiss = onDismiss,
+                                    onBackToLive = onBackToLive,
+                                    modifier = Modifier.padding(start = 8.dp, end = 20.dp, top = 10.dp, bottom = 6.dp),
+                                )
+                                heroBody(Modifier.padding(horizontal = 20.dp))
                             }
-                            PlayerTopBar(
-                                station = station,
-                                subtitle = subtitle,
-                                colors = colors,
-                                replay = replay,
-                                onDismiss = onDismiss,
-                                onBackToLive = onBackToLive,
-                                modifier = Modifier.padding(start = 8.dp, end = 20.dp, top = 10.dp, bottom = 6.dp),
-                            )
-                            heroBody(Modifier.padding(horizontal = 20.dp))
-                        }
-                        subtitles(Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp))
-                        AboutProgram(program = program, pending = aboutPending, modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp))
-                        HorizontalDivider(
-                            thickness = 1.dp,
-                            color = palette.line,
-                            modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp),
-                        )
-                        log(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp), false, false)
-                        if (station != null) {
+                            subtitles(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp), false, true) { subtitlePageOpen = true }
+                            AboutProgram(program = program, pending = aboutPending, modifier = Modifier.holdBelow(scrollState).graphicsLayer {}.padding(start = 20.dp, end = 20.dp, top = 22.dp))
                             HorizontalDivider(
                                 thickness = 1.dp,
                                 color = palette.line,
-                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
+                                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp),
                             )
-                            areas(Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp), false)
+                            log(Modifier.graphicsLayer {}.padding(start = 20.dp, end = 20.dp, top = 20.dp), false, false)
+                            if (station != null) {
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = palette.line,
+                                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp),
+                                )
+                                areas(Modifier.graphicsLayer {}.padding(start = 20.dp, end = 20.dp, top = 22.dp), false)
+                            }
                         }
                     }
                 }
             }
+            // 放在播放页外面：在这一页里滑动，不要触发播放页的「下拉收起」。
+            SubtitlePage(
+                visible = subtitlePageOpen && maxWidth < WideLayoutBreakpoint,
+                source = subtitleSource,
+                topic = topic,
+                stage = SubtitleStage(
+                    title = hero.title,
+                    subtitle = listOfNotNull(station?.name, if (replay) hero.meta.substringBefore(" · ") + " " + strings.replayLabel else strings.liveLabel).joinToString(" · "),
+                    imageUrl = hero.imageUrl,
+                    colors = colors,
+                    replay = replay,
+                    onTogglePlayback = onTogglePlayback,
+                    scrubber = { HeroScrubber(hero, colors, onSeek, describe, it) },
+                ),
+                isPlaying = playerState.isPlaying,
+                isLoading = playerState.isLoading,
+                onDismiss = { subtitlePageOpen = false },
+            )
         }
     }
 }
+
+/** 播放页里字幕那个位置放什么：字幕，或者直播时的「打开字幕」。 */
+private enum class SubtitleSlot { Panel, Prompt }
 
 /** 顶栏「台名 · 地区」里的地区：正在浏览的地区在这个台的范围里就写它，否则写认证用的地区，再不行写覆盖范围。 */
 @Composable
@@ -536,6 +643,7 @@ internal fun liveHeroModel(
         program?.let { minutesUntil(it.endAt, now) }?.let { add(strings.timeLeft(it)) }
     }.joinToString(" · ")
     return HeroModel(
+        key = "live:${program?.startAt}",
         meta = meta,
         title = program?.title?.takeIf { it.isNotBlank() } ?: strings.programTitleUnavailable,
         performer = program?.performer,

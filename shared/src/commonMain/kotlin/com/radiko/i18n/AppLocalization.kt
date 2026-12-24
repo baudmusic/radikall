@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.radiko.content.ChapterKind
 import com.radiko.settings.AppLanguage
 import com.radiko.station.ALL_AREAS_ID
 import com.radiko.station.PrefectureData
@@ -58,6 +59,15 @@ fun appStrings(): AppStrings = LocalAppStrings.current
 
 @Composable
 fun currentAppLanguage(): AppLanguage = LocalAppLanguage.current
+
+/** 五种语言里挑一种。 */
+internal fun AppLanguage.pick(simplifiedChinese: String, traditionalChinese: String, english: String, japanese: String, korean: String): String = when (this) {
+    AppLanguage.SIMPLIFIED_CHINESE -> simplifiedChinese
+    AppLanguage.TRADITIONAL_CHINESE -> traditionalChinese
+    AppLanguage.ENGLISH -> english
+    AppLanguage.JAPANESE -> japanese
+    AppLanguage.KOREAN -> korean
+}
 
 private data class LocalizedText(
     val simplifiedChinese: String,
@@ -366,6 +376,42 @@ class AppStrings internal constructor(
 
     /** 「9 首歌」。 */
     fun songCount(count: Int): String = text("$count 首歌", "$count 首歌", if (count == 1) "1 song" else "$count songs", "$count 曲", "${count}곡")
+
+    // 节目时间轴（回听、有官方章节时），和 Web 端 nowPlaying/copy.ts 一致。
+    val timelineTitle: String get() = text("节目时间轴", "節目時間軸", "Timeline", "番組タイムライン", "방송 타임라인")
+    val timelineFilter: String get() = text("只看", "只看", "Show only", "絞り込み", "보기")
+    val filterTalk: String get() = text("谈话", "談話", "Talk", "トーク", "토크")
+    val filterSongs: String get() = text("歌曲", "歌曲", "Songs", "曲", "노래")
+    fun partKind(kind: ChapterKind): String = when (kind) {
+        ChapterKind.Talk, ChapterKind.Music -> text("谈话", "談話", "Talk", "トーク", "토크")
+        ChapterKind.Guest -> text("嘉宾", "來賓", "Guest", "ゲスト", "게스트")
+        ChapterKind.Feature -> text("栏目", "單元", "Feature", "コーナー", "코너")
+        ChapterKind.News -> text("新闻和天气", "新聞和天氣", "News and weather", "ニュース・天気", "뉴스와 날씨")
+        ChapterKind.Traffic -> text("路况", "路況", "Traffic", "交通情報", "교통 정보")
+        ChapterKind.Other -> text("其他", "其他", "Other", "その他", "기타")
+    }
+    fun playFromPart(time: String): String = text("从 $time 这段开始听", "從 $time 這段開始聽", "Listen from the part at $time", "$time から聴く", "${time}부터 듣기")
+    val chaptersSoon: String get() = text(
+        "谈话章节通常在播完几小时后出现",
+        "談話章節通常在播完幾小時後出現",
+        "Talk chapters usually appear a few hours after the programme ends",
+        "トークのチャプターは放送終了の数時間後に表示されます",
+        "토크 챕터는 보통 방송이 끝나고 몇 시간 뒤에 나타납니다",
+    )
+    val timelineTab: String get() = text("时间轴", "時間軸", "Timeline", "タイムライン", "타임라인")
+    val subtitlesTab: String get() = text("字幕", "字幕", "Subtitles", "字幕", "자막")
+    fun talkCount(count: Int): String = text("$count 段谈话", "$count 段談話", if (count == 1) "1 talk" else "$count talks", "トーク $count", "토크 $count")
+    val noTalk: String get() = text("这一档没有谈话章节", "這一檔沒有談話章節", "No talk chapters for this program", "この番組にトークのチャプターはありません", "이 프로그램에는 토크 챕터가 없습니다")
+    /** 「12 分钟」「1 小时 5 分钟」。 */
+    fun duration(minutes: Int): String {
+        val h = minutes / 60
+        val m = minutes % 60
+        return when {
+            h == 0 -> text("$m 分钟", "$m 分鐘", "$m min", "${m}分", "${m}분")
+            m == 0 -> text("$h 小时", "$h 小時", "$h h", "${h}時間", "${h}시간")
+            else -> text("$h 小时 $m 分钟", "$h 小時 $m 分鐘", "$h h $m min", "${h}時間${m}分", "${h}시간 ${m}분")
+        }
+    }
 
     /** 播放页底部的入口：「完整节目表 · 今天共 18 个节目」。 */
     fun fullScheduleEntry(todayCount: Int): String = if (todayCount > 0) {

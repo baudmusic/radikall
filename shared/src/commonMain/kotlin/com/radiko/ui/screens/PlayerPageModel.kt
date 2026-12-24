@@ -2,6 +2,8 @@ package com.radiko.ui.screens
 
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.radiko.content.Chapter
+import com.radiko.content.ChapterKind
 import com.radiko.program.ProgramStatus
 import com.radiko.program.broadcastClock
 import com.radiko.program.broadcastDayKey
@@ -11,6 +13,7 @@ import com.radiko.program.statusAt
 import com.radiko.program.tokyoCompactTimestamp
 import com.radiko.station.OnAirSong
 import com.radiko.station.ProgramEntry
+import com.radiko.subtitles.engine.MusicSpan
 import com.radiko.text.stripHtml
 import kotlin.math.ceil
 import kotlinx.datetime.Instant
@@ -91,6 +94,45 @@ internal fun programAboutText(program: ProgramEntry?): String =
         .distinct()
         .joinToString("\n\n")
 
+// ---------------------------------------------------------------- 时间轴和字幕
+
+/** 进度条在哪里断开（0–1）：章节的开头，太靠两端的不算。 */
+internal fun chapterBreaks(program: ProgramEntry, chapters: List<Chapter>?): List<Float> {
+    val start = parseTokyoCompactTimestamp(program.startAt)?.toEpochMilliseconds() ?: return emptyList()
+    val end = parseTokyoCompactTimestamp(program.endAt)?.toEpochMilliseconds() ?: return emptyList()
+    if (end <= start) return emptyList()
+    return chapters.orEmpty().map { (it.start - start).toFloat() / (end - start) }.filter { it > 0.004f && it < 0.996f }
+}
+
+/** 章节里歌的时刻和播出日志能差这么多：音乐开始前后这么久以内登记的歌，就当是这一首。 */
+private const val SONG_BEFORE_MS = 120_000L
+private const val SONG_AFTER_MS = 30_000L
+
+/** 没有章节可以对照时，一首歌登记了这么久以内，才当作「这一刻在放的歌」。 */
+internal const val SONG_LENGTH_MS = 5 * 60_000L
+
+/** 谈话章节的开头常常比歌真正放完早一点（量到过 23 秒）：这么久以内，响着的还是前面那首歌。再长就会把栏目的片头音乐也认成它。 */
+private const val SONG_TAIL_MS = 30_000L
+
+/**
+ * 从歌的中间开始听时，音乐真正的开头不知道在哪：从 [at] 往前找多久以内登记的歌，才算正在响的这首。
+ * - 正在音乐章节里，或者它刚过去（点了紧挨着歌的那段谈话，歌还没放完）：找到那个章节的开头为止；
+ * - 没有章节、或者谈话刚开头：一首歌的长度；
+ * - 谈话已经说了一会儿：多半是垫乐，不往前认，免得把早就放完的歌当成现在的。
+ */
+private fun reachBack(chapters: List<Chapter>?, at: Long): Long {
+    val song = chapters?.lastOrNull { it.kind == ChapterKind.Music && it.start <= at && at < it.end + SONG_TAIL_MS }
+    if (song != null) return at - song.start + SONG_BEFORE_MS
+    val talk = chapters?.firstOrNull { at >= it.start && at < it.end }
+    return if (talk != null && at - talk.start > SONG_TAIL_MS) SONG_BEFORE_MS else SONG_LENGTH_MS
+}
+
+/** 正在响的这段音乐是播出日志里的哪首歌；没有登记时为 null。[songs] 从早到晚。 */
+internal fun songOfMusic(songs: List<SongAt>, chapters: List<Chapter>?, music: MusicSpan, position: Long): SongAt? {
+    val before = if (music.cutStart) reachBack(chapters, music.start) else SONG_BEFORE_MS
+    return songs.lastOrNull { it.startAt >= music.start - before && it.startAt <= minOf(music.end, position + SONG_AFTER_MS) }
+}
+
 // ---------------------------------------------------------------- 播出日志
 
 /** 播出日志里的一档节目，以及这档里已经播过的歌（从早到晚）。 */
@@ -105,6 +147,7 @@ internal data class LogProgram(
  * 现在正好没有节目（节目表有空档）时，以现在之前最近的一档为准。
  *
  * 回听时传 [replayingStartAt]：从正在回听的那一档开始，往后 [after] 档（不再往前看）。
+ * 回听的就是正在播的那一档时和直播一样：往回拖一下再回到直播，日志不变。
  */
 internal fun broadcastLogPrograms(
     programs: List<ProgramEntry>,
@@ -119,7 +162,7 @@ internal fun broadcastLogPrograms(
     val nowCompact = tokyoCompactTimestamp(now)
     val replayIndex = replayingStartAt?.let { start -> sorted.indexOfFirst { it.startAt == start } } ?: -1
     val anchor = sorted.indexOfLast { it.startAt <= nowCompact }
-    val window = if (replayIndex >= 0) {
+    val window = if (replayIndex >= 0 && (replayIndex != anchor || nowCompact >= sorted[anchor].endAt)) {
         sorted.subList(replayIndex, (replayIndex + after + 1).coerceAtMost(sorted.size))
     } else if (anchor < 0) {
         sorted.take(after)
@@ -291,6 +334,7 @@ internal fun replayHeroModel(
     val positionLabel = calendarClockWithSeconds(position)
     val song = songAt(programSongs, position)
     return HeroModel(
+        key = "replay:${program.startAt}",
         meta = meta,
         title = program.title.takeIf { it.isNotBlank() } ?: strings.programTitleUnavailable,
         performer = program.performer,

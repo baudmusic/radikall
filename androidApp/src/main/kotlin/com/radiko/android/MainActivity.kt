@@ -8,6 +8,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import com.radiko.ui.screens.BackLayers
 import com.radiko.ui.screens.HomeBackNavigation
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
@@ -58,9 +59,12 @@ class MainActivity : ComponentActivity() {
             }
 
             val homeCanGoBack by HomeBackNavigation.canGoBack.collectAsState()
-            BackHandler(enabled = isSettingsVisible || nowPlayingState.isVisible || homeCanGoBack) {
+            val layersCanGoBack by BackLayers.canGoBack.collectAsState()
+            BackHandler(enabled = isSettingsVisible || nowPlayingState.isVisible || homeCanGoBack || layersCanGoBack) {
                 when {
                     isSettingsVisible -> isSettingsVisible = false
+                    // 一次退一层：整页字幕这些开在播放页上面的先关。
+                    layersCanGoBack -> BackLayers.goBack()
                     // 完整节目表叠在播放页上：先关节目表，回到播放页。
                     nowPlayingState.isScheduleVisible -> nowPlayingViewModel.hideSchedule()
                     nowPlayingState.isVisible -> nowPlayingViewModel.hide()

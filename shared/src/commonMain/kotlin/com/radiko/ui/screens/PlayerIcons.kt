@@ -75,6 +75,14 @@ internal object PlayerIcons {
         "ExternalLink",
         "M14 5h5v5M19 5l-8 8M18 14v4a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h4",
     )
+    /** 放大字幕。 */
+    val Expand = strokeIcon("Expand", "M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6", strokeWidth = 1.8f)
+    val More = fillIcon(
+        "More",
+        "M5.5 10.3a1.7 1.7 0 1 1 0 3.4a1.7 1.7 0 0 1 0-3.4z",
+        "M12 10.3a1.7 1.7 0 1 1 0 3.4a1.7 1.7 0 0 1 0-3.4z",
+        "M18.5 10.3a1.7 1.7 0 1 1 0 3.4a1.7 1.7 0 0 1 0-3.4z",
+    )
     val MusicNote = strokeIcon(
         "MusicNote",
         "M9 18V5l12-2v13",

@@ -1,22 +1,37 @@
 package com.radiko.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -28,140 +43,432 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import com.radiko.platform.KeepScreenOn
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import coil3.compose.AsyncImage
+import com.radiko.i18n.appStrings
+import com.radiko.subtitles.SubtitleDisplay
 import com.radiko.subtitles.SubtitleStrings
-import com.radiko.subtitles.engine.Cue
 import com.radiko.subtitles.engine.EngineStatus
-import com.radiko.subtitles.engine.SubtitleSnapshot
-import com.radiko.subtitles.engine.ZhState
 import com.radiko.subtitles.subtitleStrings
 import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.viewmodel.RadikoAppGraph
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** 一句结束后、下一句还没到时，最多再留这么久（不闪）。 */
-private const val HOLD_MS = 1500L
-
-/** 每隔这么久看一次播放位置。 */
-private const val TICK_MS = 200L
-
-/** 字幕区域现在显示什么。只有它变了才重组，不跟着播放位置每 0.2 秒重组一次。 */
-private data class SubtitleView(
-    val cue: Cue? = null,
-    val previous: Cue? = null,
-    val note: Note? = null,
-) {
-    enum class Note { Music, Waiting, Failed }
-}
-
-private fun SubtitleSnapshot.viewAt(position: Long): SubtitleView {
-    val found = lookup(position)
-    var cue = found.cue
-    var previous = found.previous
-    if (cue == null && previous != null && position - previous.end < HOLD_MS && !found.music) {
-        cue = previous
-        previous = null
-    }
-    val note = when {
-        cue != null -> null
-        found.music -> SubtitleView.Note.Music
-        !found.covered && status !is EngineStatus.Failed -> SubtitleView.Note.Waiting
-        found.failed -> SubtitleView.Note.Failed
-        else -> null
-    }
-    return SubtitleView(cue, previous, note)
-}
-
-/**
- * 播放页上的字幕（回听、打开了字幕时才有；直播时要在播放页上另外打开，见 [LiveSubtitlePrompt]），放在舞台下面、简介上面，和 Web 端一样：
- * 日文小字在上、中文大字在下，前一句淡一点留在上面；跳过的音乐段显示「♪」，还没转写到的地方显示「正在转写」。
- * 没有色块，和简介、日志一样用细线分隔。在屏幕上、又在播放时保持常亮。
- *
- * @param onClose 「关闭字幕」。不传就关掉设置里的开关；直播时只关这一次的直播字幕。
+/*
+ * 播放页上的字幕（canvas 第八轮）：
+ * - SubtitlePanel：播放页里的一块。标题行写这一段在聊什么，右边放大和 ⋯。
+ * - SubtitlePage：手机上放大以后占满一页，舞台收成一条。
+ * - SubtitleWide：桌面右栏切到「字幕」。
+ * - LiveSubtitlePrompt：直播时要自己打开。
+ * 显示日文、中文还是都看，在 ⋯、整页字幕底下和设置里都能换，是同一个设置。
  */
+
+/** 这一段是谁、在聊什么（来自章节）；没有章节时标题行只写「字幕」。 */
+internal data class SubtitleTopic(val who: String, val title: String, val imageUrl: String? = null)
+
+/** @param onExpand 放大：手机上是整页，桌面上切到右栏。为 null 时不出现。 */
 @Composable
-internal fun SubtitlePanel(isPlaying: Boolean, modifier: Modifier = Modifier, onClose: (() -> Unit)? = null) {
-    val controller = remember { RadikoAppGraph.subtitleController }
-    val repository = remember { RadikoAppGraph.subtitleSettings }
-    val settings by repository.state.collectAsState()
-    val snapshot by controller.snapshot.collectAsState()
+internal fun SubtitlePanel(
+    source: SubtitleSource,
+    topic: SubtitleTopic?,
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    onExpand: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    wide: Boolean = false,
+) {
     val copy = subtitleStrings()
     val palette = radikoPalette()
-    var view by remember { mutableStateOf(SubtitleView()) }
-    var diagnosticsOpen by remember { mutableStateOf(false) }
-
-    LaunchedEffect(snapshot) {
-        val current = snapshot
-        while (current != null) {
-            controller.position()?.let { view = current.viewAt(it) }
-            delay(TICK_MS)
-        }
-        view = SubtitleView()
-    }
-    val visible by controller.visible.collectAsState()
-    KeepScreenOn(enabled = isPlaying && visible)
-
-    val status = snapshot?.status
-    val failed = status as? EngineStatus.Failed
-    // 转写正常、只是翻译出了问题：状态那一行改说这个，字幕先显示日文。
-    val translateProblem = snapshot?.translateProblem.takeIf { failed == null }
-
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PanelTitle(copy.panelTitle)
-            Text(
-                text = translateProblem?.let { copy.translateProblem(copy.problem(it)) } ?: status.label(copy),
-                style = playerTextStyle(12),
-                color = if (failed != null || translateProblem != null) palette.accent else palette.ink2,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
+        Row(modifier = Modifier.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            AnimatedContent(
+                targetState = topic,
+                contentKey = { it?.title },
+                transitionSpec = { fadeIn(tween(durationMillis = 280, delayMillis = 80)) togetherWith fadeOut(tween(durationMillis = 160)) },
+                contentAlignment = Alignment.CenterStart,
                 modifier = Modifier.weight(1f),
-            )
-            PanelLink(copy.diagnostics, highlighted = diagnosticsOpen) { diagnosticsOpen = !diagnosticsOpen }
-            PanelLink(copy.close) { if (onClose != null) onClose() else repository.update { it.copy(enabled = false) } }
-        }
-
-        // 高度留够两行，换句时下面的内容不跳。
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 104.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
-        ) {
-            view.previous?.let {
-                Text(it.zh ?: it.ja, style = playerTextStyle(13, lineHeight = 1.6f), color = palette.ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                label = "subtitle_topic",
+            ) { shown ->
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(color = palette.ink, fontWeight = FontWeight.SemiBold)) { append(shown?.who ?: copy.panelTitle) }
+                        shown?.let { append(if (it.who.isEmpty()) it.title else "  ${it.title}") }
+                    },
+                    style = playerTextStyle(13),
+                    color = palette.ink2,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
-            val cue = view.cue
-            if (cue != null) {
-                Column(modifier = Modifier.fadeInOnChange(cue.id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (settings.showJapanese) Text(cue.ja, style = playerTextStyle(13, lineHeight = 1.6f), color = palette.ink2)
-                    // 只看中文、中文又没翻出来时，先用日文顶着。
-                    val zh = cue.zh ?: if (!settings.showJapanese) cue.ja else if (cue.zhState == ZhState.Failed) null else "…"
-                    zh?.let { Text(it, style = playerTextStyle(19, FontWeight.Medium, lineHeight = 1.5f), color = palette.ink) }
+            onExpand?.let { SubtitleIconButton(PlayerIcons.Expand, copy.expand, onClick = it) }
+            SubtitleMenu(source)
+        }
+        SubtitleBoard(source, BoardSize.Inline, isPlaying, isLoading, Modifier.fillMaxWidth().height(if (wide) 168.dp else 212.dp))
+        HorizontalDivider(thickness = 1.dp, color = palette.line, modifier = Modifier.padding(top = 14.dp))
+    }
+}
+
+/** 整页字幕顶上那一条舞台：收起、节目图、节目名、播放键。 */
+internal class SubtitleStage(
+    val title: String,
+    val subtitle: String,
+    val imageUrl: String?,
+    val colors: HeroColors,
+    val replay: Boolean,
+    val onTogglePlayback: () -> Unit,
+    val scrubber: @Composable (Modifier) -> Unit,
+)
+
+/** 手机上放大的一页：盖满屏幕，从下面浮上来。 */
+@Composable
+internal fun SubtitlePage(
+    visible: Boolean,
+    source: SubtitleSource?,
+    topic: SubtitleTopic?,
+    stage: SubtitleStage,
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    onDismiss: () -> Unit,
+) {
+    BackLayer(open = visible && source != null, onClose = onDismiss)
+    val rise = with(LocalDensity.current) { 40.dp.roundToPx() }
+    AnimatedVisibility(
+        visible = visible && source != null,
+        enter = fadeIn(tween(420, easing = RadikoMotion.EaseSlide)) + slideInVertically(tween(420, easing = RadikoMotion.EaseSlide)) { rise },
+        exit = fadeOut(tween(240, easing = RadikoMotion.Ease)) + slideOutVertically(tween(280, easing = RadikoMotion.EaseSlide)) { rise * 3 / 5 },
+    ) {
+        val copy = subtitleStrings()
+        val palette = radikoPalette()
+        // 收起的动画放完之前内容还在。
+        var last by remember { mutableStateOf(source) }
+        if (source != null) last = source
+        val shown = last ?: return@AnimatedVisibility
+        var music by remember { mutableStateOf(false) }
+        val page by animateColorAsState(if (music && shown.live && !palette.isDark) LiveMusicPage else palette.page, tween(700, easing = RadikoMotion.Ease), label = "subtitle_page")
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(page)
+                // 这一页盖在播放页上：点空白的地方不要点到下面去。
+                .pointerInput(Unit) {},
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().background(stage.colors.background).statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 12.dp)) {
+                StageRow(copy, stage, isPlaying, isLoading, onDismiss)
+                stage.scrubber(Modifier.padding(top = 6.dp))
+            }
+            // 摘要出现、消失（放歌时没有）、换成下一段：淡过去，字幕跟着慢慢让开。
+            SlideSwap(topic, kind = { it.title }) {
+                Row(
+                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    it.imageUrl?.let { url -> FaceCircle(url, 38.dp) }
+                    Column {
+                        if (it.who.isNotEmpty()) Text(it.who, style = playerTextStyle(13, FontWeight.SemiBold), color = palette.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(it.title, style = playerTextStyle(13), color = palette.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
-            val note = when (view.note) {
-                SubtitleView.Note.Music -> copy.music
-                SubtitleView.Note.Waiting -> copy.waiting.takeIf { snapshot != null }
-                SubtitleView.Note.Failed -> copy.chunkFailed
-                null -> null
+            SubtitleBoard(shown, BoardSize.Page, isPlaying, isLoading, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp), onMusic = { music = it })
+            Row(
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DisplayPicker(copy)
+                TextSizePill(copy)
+                Spacer(Modifier.weight(1f))
+                SubtitleMenu(shown, up = true, brief = true)
             }
-            note?.let { Text(it, style = playerTextStyle(14), color = palette.ink2, modifier = Modifier.fadeInOnChange(it)) }
         }
+    }
+}
 
-        AnimatedVisibility(
-            visible = diagnosticsOpen,
-            enter = expandVertically(tween(durationMillis = 320, easing = RadikoMotion.Ease)) + fadeIn(tween(durationMillis = 240)),
-            exit = shrinkVertically(tween(durationMillis = 320, easing = RadikoMotion.Ease)) + fadeOut(tween(durationMillis = 160)),
-        ) {
-            Diagnostics(copy, problemDetail = failed?.problem?.detail ?: translateProblem?.detail)
+@Composable
+private fun StageRow(copy: SubtitleStrings, stage: SubtitleStage, isPlaying: Boolean, isLoading: Boolean, onDismiss: () -> Unit) {
+    val strings = appStrings()
+    val colors = stage.colors
+    val haptic = rememberTouchHaptic()
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        HeaderIconButton(
+            icon = PlayerIcons.ChevronDown,
+            contentDescription = copy.collapse,
+            onClick = onDismiss,
+            tint = colors.ink,
+            iconSize = 24.dp,
+            hoverTint = colors.ink,
+        )
+        stage.imageUrl?.takeIf { it.isNotBlank() }?.let {
+            AsyncImage(model = it, contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.height(48.dp).widthIn(max = 84.dp).clip(RoundedCornerShape(6.dp)))
         }
-        HorizontalDivider(thickness = 1.dp, color = palette.line, modifier = Modifier.padding(top = 18.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(stage.title, style = playerTextStyle(14, FontWeight.SemiBold), color = colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stage.subtitle, style = playerTextStyle(12), color = colors.ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        val interaction = remember { MutableInteractionSource() }
+        val label = if (isLoading) strings.loading else if (!isPlaying) strings.play else if (stage.replay) strings.pause else strings.stop
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .scaled(animatedPressScale(interaction, hoverScale = 1.06f, pressScale = 0.94f, enabled = !isLoading))
+                .clip(CircleShape)
+                .background(colors.playBackground)
+                .hoverIfSupported(interaction)
+                .clickable(interactionSource = interaction, indication = null, enabled = !isLoading, role = Role.Button) {
+                    haptic()
+                    stage.onTogglePlayback()
+                }
+                .semantics { contentDescription = label },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(color = colors.playContent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+            } else {
+                Icon(if (!isPlaying) PlayerIcons.Play else if (stage.replay) PlayerIcons.Pause else PlayerIcons.Stop, contentDescription = null, tint = colors.playContent, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+/** 桌面右栏：放在「时间轴 / 字幕」切换的下面，右上角是选项。[compact]：窗口矮、栏又窄时，字小一点，选项收进 ⋯。 */
+@Composable
+internal fun SubtitleWide(
+    source: SubtitleSource,
+    isPlaying: Boolean,
+    isLoading: Boolean,
+    compact: Boolean,
+    head: @Composable () -> Unit,
+    foot: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val copy = subtitleStrings()
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { head() }
+            if (!compact) {
+                DisplayPicker(copy)
+                TextSizePill(copy)
+            }
+            SubtitleMenu(source, brief = !compact)
+        }
+        SubtitleBoard(source, if (compact) BoardSize.Column else BoardSize.Wide, isPlaying, isLoading, Modifier.weight(1f).fillMaxWidth().padding(top = 6.dp))
+        HorizontalDivider(thickness = 1.dp, color = radikoPalette().line, modifier = Modifier.padding(top = 4.dp))
+        foot()
+    }
+}
+
+/** 桌面右栏的「时间轴 / 字幕」：和顶栏的分区一样，红点标当前。 */
+@Composable
+internal fun LogTabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(30.dp)) {
+        labels.forEachIndexed { index, label -> LogTab(label, chosen = index == selected) { onSelect(index) } }
+    }
+}
+
+@Composable
+private fun LogTab(label: String, chosen: Boolean, onClick: () -> Unit) {
+    val palette = radikoPalette()
+    val interaction = remember { MutableInteractionSource() }
+    val dot by androidx.compose.animation.core.animateFloatAsState(if (chosen) 1f else 0f, RadikoMotion.knob(), label = "log_tab_dot")
+    Row(
+        modifier = Modifier
+            .height(32.dp)
+            .hoverIfSupported(interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Tab, onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(Modifier.size(6.dp).scaled(dot).background(palette.accent, CircleShape))
+        Text(
+            label,
+            style = playerTextStyle(17, if (chosen) FontWeight.SemiBold else FontWeight.Normal),
+            color = if (chosen) palette.ink else animatedHoverTint(interaction, rest = palette.ink2),
+            maxLines = 1,
+        )
+    }
+}
+
+/** 日文 / 中文 / 都看。 */
+@Composable
+internal fun DisplayPicker(copy: SubtitleStrings, modifier: Modifier = Modifier) {
+    val repository = remember { RadikoAppGraph.subtitleSettings }
+    val settings by repository.state.collectAsState()
+    SegmentedPills(
+        options = SubtitleDisplay.entries,
+        selected = settings.display,
+        onSelect = { value -> repository.update { it.copy(display = value) } },
+        label = copy.displayTitle,
+        text = copy::display,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun TextSizePill(copy: SubtitleStrings) {
+    val repository = remember { RadikoAppGraph.subtitleSettings }
+    val settings by repository.state.collectAsState()
+    SubtitlePill("${copy.textSize} ${copy.textSize(settings.textSize)}") { repository.update { it.copy(textSize = it.textSize.next) } }
+}
+
+@Composable
+private fun SubtitleIconButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val palette = radikoPalette()
+    val interaction = remember { MutableInteractionSource() }
+    val scale = animatedPressScale(interaction, hoverScale = 1.08f, pressScale = 0.9f)
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .scaled(scale)
+            .hoverIfSupported(interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, contentDescription = null, tint = animatedHoverTint(interaction, rest = palette.ink2, hover = palette.info), modifier = Modifier.size(20.dp)) }
+}
+
+/** ⋯：日文 / 中文 / 都看、字号、诊断、关闭字幕。平时用不到的都收在这里；旁边已经有前两个按钮时（[brief]）不再重复。 */
+@Composable
+internal fun SubtitleMenu(source: SubtitleSource, up: Boolean = false, brief: Boolean = false) {
+    val copy = subtitleStrings()
+    val palette = radikoPalette()
+    val repository = remember { RadikoAppGraph.subtitleSettings }
+    val settings by repository.state.collectAsState()
+    var open by remember { mutableStateOf(false) }
+    var diagnosing by remember { mutableStateOf(false) }
+    Box {
+        SubtitleIconButton(PlayerIcons.More, copy.options) { open = !open }
+        if (open) {
+            val gap = with(LocalDensity.current) { 40.dp.roundToPx() }
+            Popup(
+                alignment = if (up) Alignment.BottomEnd else Alignment.TopEnd,
+                offset = IntOffset(0, if (up) -gap else gap),
+                onDismissRequest = { open = false },
+                properties = PopupProperties(focusable = true),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .padding(8.dp)
+                        .appear()
+                        .shadow(12.dp, RoundedCornerShape(14.dp), ambientColor = palette.shadow, spotColor = palette.shadow)
+                        .background(palette.page, RoundedCornerShape(14.dp))
+                        .border(1.dp, palette.lineStrong, RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(14.dp))
+                        .widthIn(min = 190.dp, max = 260.dp),
+                ) {
+                    if (!brief) {
+                        SubtitleDisplay.entries.forEach { value ->
+                            MenuItem(copy.display(value), checked = settings.display == value) { repository.update { it.copy(display = value) } }
+                        }
+                        MenuItem(copy.textSize, note = copy.textSize(settings.textSize)) { repository.update { it.copy(textSize = it.textSize.next) } }
+                    }
+                    MenuItem(copy.diagnostics) {
+                        open = false
+                        diagnosing = true
+                    }
+                    MenuItem(copy.close) {
+                        open = false
+                        source.onClose()
+                    }
+                }
+            }
+        }
+    }
+    if (diagnosing) SubtitleDiagnosticsCard(copy, source) { diagnosing = false }
+}
+
+@Composable
+private fun MenuItem(text: String, checked: Boolean = false, note: String? = null, onClick: () -> Unit) {
+    val palette = radikoPalette()
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = Modifier
+            .widthIn(min = 190.dp)
+            .height(44.dp)
+            .hoverIfSupported(interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
+        Text(text, style = playerTextStyle(14), color = animatedHoverTint(interaction, rest = palette.ink), maxLines = 1, modifier = Modifier.weight(1f, fill = false).widthIn(min = 100.dp))
+        note?.let { Text(it, style = playerTextStyle(13), color = palette.ink2) }
+        if (checked) Icon(PlayerIcons.Check, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
+    }
+}
+
+/** 诊断：出问题时看、复制给开发者。 */
+@Composable
+private fun SubtitleDiagnosticsCard(copy: SubtitleStrings, source: SubtitleSource, onDismiss: () -> Unit) {
+    val palette = radikoPalette()
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val snapshot by source.snapshot.collectAsState()
+    var lines by remember { mutableStateOf(emptyList<String>()) }
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(source) {
+        while (true) {
+            lines = source.summary()
+            delay(1_000)
+        }
+    }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2_400)
+            copied = false
+        }
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 480.dp)
+                .background(palette.page, RoundedCornerShape(16.dp))
+                .border(1.dp, palette.lineStrong, RoundedCornerShape(16.dp))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(copy.diagnostics, style = playerTextStyle(16, FontWeight.SemiBold), color = palette.ink, modifier = Modifier.weight(1f))
+                SwapLink(copy.closeDiagnostics, onClick = onDismiss)
+            }
+            Column(modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                lines.forEach { Text(it, style = playerTextStyle(12, lineHeight = 1.7f), color = palette.ink2) }
+                val detail = (snapshot?.status as? EngineStatus.Failed)?.problem?.detail ?: snapshot?.translateProblem?.detail
+                detail?.let { Text(it, style = playerTextStyle(12, lineHeight = 1.7f), color = palette.accent) }
+            }
+            SettingsButton(if (copied) copy.copied else copy.copyReport) {
+                scope.launch {
+                    source.report()?.let {
+                        clipboard.setText(AnnotatedString(it))
+                        copied = true
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -173,102 +480,9 @@ internal fun LiveSubtitlePrompt(modifier: Modifier = Modifier, onOpen: () -> Uni
     val copy = subtitleStrings()
     val palette = radikoPalette()
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { PanelTitle(copy.liveTitle) }
-                Text(copy.liveNote, style = playerTextStyle(13, lineHeight = 1.6f), color = palette.ink2)
-            }
-            SettingsButton(copy.liveOpen, onOpen)
-        }
+        Text(copy.liveTitle, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink)
+        Text(copy.liveNote, style = playerTextStyle(13, lineHeight = 1.6f), color = palette.ink2, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
+        SubtitlePill(copy.liveOpen, strong = true, onClick = onOpen)
         HorizontalDivider(thickness = 1.dp, color = palette.line, modifier = Modifier.padding(top = 18.dp))
     }
-}
-
-/** 标题和旁边的「Beta」。放在调用方的 Row 里。 */
-@Composable
-private fun PanelTitle(text: String) {
-    val palette = radikoPalette()
-    Text(text, style = playerTextStyle(17, FontWeight.SemiBold), color = palette.ink)
-    Text(
-        text = "Beta",
-        style = playerTextStyle(11, FontWeight.Medium, lineHeight = 1.3f),
-        color = palette.accent,
-        modifier = Modifier.border(1.dp, palette.accent, RoundedCornerShape(9.dp)).padding(horizontal = 7.dp, vertical = 1.dp),
-    )
-}
-
-/** 几行摘要、「复制诊断报告」、要不要显示日文。 */
-@Composable
-private fun Diagnostics(copy: SubtitleStrings, problemDetail: String?) {
-    val controller = remember { RadikoAppGraph.subtitleController }
-    val repository = remember { RadikoAppGraph.subtitleSettings }
-    val settings by repository.state.collectAsState()
-    val palette = radikoPalette()
-    val clipboard = LocalClipboardManager.current
-    val scope = rememberCoroutineScope()
-    var lines by remember { mutableStateOf(emptyList<String>()) }
-    var copied by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            lines = controller.diagnosticsSummary()
-            delay(1_000)
-        }
-    }
-    LaunchedEffect(copied) {
-        if (copied) {
-            delay(2_400)
-            copied = false
-        }
-    }
-    Column(modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
-        HorizontalDivider(thickness = 1.dp, color = palette.line, modifier = Modifier.padding(bottom = 12.dp))
-        lines.forEach { Text(it, style = playerTextStyle(12, lineHeight = 1.7f), color = palette.ink2) }
-        problemDetail?.let { Text(it, style = playerTextStyle(12, lineHeight = 1.7f), color = palette.accent) }
-        Row(
-            modifier = Modifier.padding(top = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            SettingsButton(if (copied) copy.copied else copy.copyReport) {
-                scope.launch {
-                    controller.diagnosticsReport()?.let {
-                        clipboard.setText(AnnotatedString(it))
-                        copied = true
-                    }
-                }
-            }
-            Text(copy.showJapanese, style = playerTextStyle(12), color = palette.ink2)
-            SettingsSwitch(
-                checked = settings.showJapanese,
-                onCheckedChange = { on -> repository.update { it.copy(showJapanese = on) } },
-                label = copy.showJapanese,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PanelLink(text: String, highlighted: Boolean = false, onClick: () -> Unit) {
-    val palette = radikoPalette()
-    val interaction = remember { MutableInteractionSource() }
-    Text(
-        text = text,
-        style = playerTextStyle(12),
-        color = animatedHoverTint(interaction, rest = if (highlighted) palette.info else palette.ink2, hover = palette.info),
-        maxLines = 1,
-        modifier = Modifier
-            .hoverIfSupported(interaction)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-            .padding(vertical = 8.dp),
-    )
-}
-
-private fun EngineStatus?.label(copy: SubtitleStrings): String = when (this) {
-    null, EngineStatus.Starting -> copy.starting
-    EngineStatus.Working -> copy.working
-    is EngineStatus.Ahead -> copy.ahead("${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}")
-    EngineStatus.Live -> copy.live
-    EngineStatus.Paused -> copy.paused
-    EngineStatus.Done -> copy.done
-    is EngineStatus.Failed -> copy.problem(problem)
 }

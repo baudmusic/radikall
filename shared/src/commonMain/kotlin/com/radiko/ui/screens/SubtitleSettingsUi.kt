@@ -1,5 +1,19 @@
 package com.radiko.ui.screens
 
+import com.radiko.translate.translationTarget
+import com.radiko.translate.translateStrings
+import com.radiko.subtitles.autoTranslates
+import com.radiko.subtitles.TranslateKind
+import com.radiko.subtitles.SubtitleDisplay
+import com.radiko.settings.AppLanguage
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.clip
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -79,12 +93,14 @@ private const val CONSOLE_URL = "https://cloud.siliconflow.cn/"
 /** 输入框、结果这些最宽多少。 */
 private val ControlMaxWidth = 420.dp
 
-/** 设置里「字幕（Beta）」的各行，内容和顺序跟 Web 端一样（spec 第 8 节）。 */
-internal fun subtitleSettingsRows(copy: SubtitleStrings, settings: SubtitleSettings): List<@Composable () -> Unit> {
+/** 原生版里已经能翻的几类；别的跟着后面几批功能一起加。 */
+private val NATIVE_TRANSLATE_KINDS = listOf(TranslateKind.Timeline)
+
+/** 设置里「字幕与翻译（Beta）」的各行，内容和顺序跟 Web 端一样（spec 第 8 节）。 */
+internal fun subtitleSettingsRows(copy: SubtitleStrings, settings: SubtitleSettings, stacked: Boolean, language: AppLanguage): List<@Composable () -> Unit> {
     val repository = RadikoAppGraph.subtitleSettings
     val ready = settings.providers().ready
-    val custom = listOfNotNull(copy.asrName.takeIf { settings.customAsr.isReady }, copy.mtName.takeIf { settings.customMt.isReady })
-    return listOf(
+    return listOfNotNull(
         {
             SettingsRow(title = copy.switchTitle, subtitle = if (ready) copy.switchSubtitle else copy.needKey) {
                 SettingsSwitch(
@@ -94,18 +110,108 @@ internal fun subtitleSettingsRows(copy: SubtitleStrings, settings: SubtitleSetti
                 )
             }
         },
-        { SettingsRow(title = copy.keyTitle, subtitle = copy.keySubtitle, stacked = true) { KeyField(copy, settings) } },
-        { SettingsRow(title = copy.testTitle, subtitle = copy.testSubtitle, stacked = true) { SelfTest(copy, settings) } },
-        { SettingsRow(title = copy.spendTitle, subtitle = copy.spendSubtitle, stacked = true) { Spending(copy) } },
-        { SettingsRow(title = copy.modelsTitle, subtitle = copy.modelsSubtitle, stacked = true) { Models(copy, settings) } },
         {
-            SettingsRow(
-                title = copy.advancedTitle,
-                subtitle = if (custom.isEmpty()) copy.advancedSubtitle else copy.advancedInUse(custom.joinToString(" / ")),
-                stacked = true,
-            ) { Advanced(copy, settings) }
+            SettingsRow(title = copy.displayTitle, stacked = stacked) {
+                SettingsSegmented(
+                    options = SubtitleDisplay.entries.map { copy.display(it) to (settings.display == it) },
+                    onSelect = { index -> repository.update { it.copy(display = SubtitleDisplay.entries[index]) } },
+                )
+            }
         },
+        // 界面是日文时不用翻，没有这一行。
+        if (language.translationTarget == null) null else ({ AutoTranslateRow(settings) }),
+        { KeyRow(copy, settings) },
+        { MoreRow(copy, settings) },
     )
+}
+
+/** 自动翻译哪几类：一行勾选，和页面上的「译」是同一个开关。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AutoTranslateRow(settings: SubtitleSettings) {
+    val copy = translateStrings()
+    val palette = radikoPalette()
+    val haptic = rememberTouchHaptic()
+    val repository = remember { RadikoAppGraph.subtitleSettings }
+    val ready = settings.providers().mt != null
+    SettingsRow(title = copy.autoTitle, subtitle = if (ready) copy.autoHint else listOf(copy.autoHint, copy.needKey).filter { it.isNotEmpty() }.joinToString(" · "), stacked = true) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            NATIVE_TRANSLATE_KINDS.forEach { kind ->
+                val on = settings.autoTranslates(kind)
+                val interaction = remember { MutableInteractionSource() }
+                val frame = animatedFrame(interaction, restColor = palette.lineStrong, selectedColor = palette.info.takeIf { on }, hoverScale = 1.03f, pressScale = 0.96f)
+                val shape = RoundedCornerShape(17.dp)
+                Row(
+                    modifier = Modifier
+                        .height(34.dp)
+                        .scaled(frame)
+                        .clip(shape)
+                        .frameBorder(1.dp, frame, shape)
+                        .hoverIfSupported(interaction)
+                        .toggleable(value = on, interactionSource = interaction, indication = null, role = Role.Checkbox) { checked ->
+                            haptic()
+                            repository.update { it.copy(auto = it.auto + (kind to checked)) }
+                        }
+                        .padding(horizontal = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (on) Icon(PlayerIcons.Check, contentDescription = null, tint = palette.info, modifier = Modifier.size(14.dp))
+                    Text(copy.kind(kind), style = playerTextStyle(13, FontWeight.Medium), color = if (on) palette.info else palette.ink)
+                }
+            }
+        }
+    }
+}
+
+/** key 填好以后只占一行，写这个月花了多少；要换再展开。 */
+@Composable
+private fun KeyRow(copy: SubtitleStrings, settings: SubtitleSettings) {
+    var editing by remember { mutableStateOf(normalizeKey(settings.apiKey).isEmpty()) }
+    if (editing) {
+        SettingsRow(title = copy.keyTitle, subtitle = copy.keySubtitle, stacked = true) { KeyField(copy, settings) }
+    } else {
+        val usage by remember { RadikoAppGraph.subtitleUsage }.state.collectAsState()
+        SettingsRow(title = copy.keyTitle, subtitle = "${copy.keySaved} · ${copy.spendMonth(yuan(usage.month().yuan))}") {
+            SettingsButton(copy.keyChange) { editing = true }
+        }
+    }
+}
+
+/** 「更多」：平时用不到的收在一起。 */
+@Composable
+private fun MoreRow(copy: SubtitleStrings, settings: SubtitleSettings) {
+    val palette = radikoPalette()
+    var open by remember { mutableStateOf(false) }
+    val custom = listOfNotNull(copy.asrName.takeIf { settings.customAsr.isReady }, copy.mtName.takeIf { settings.customMt.isReady }).joinToString(" / ")
+    val interaction = remember { MutableInteractionSource() }
+    val turn by animateFloatAsState(if (open) 180f else 0f, RadikoMotion.scale(), label = "subtitle_more")
+    Column {
+        Box(modifier = Modifier.hoverIfSupported(interaction).clickable(interactionSource = interaction, indication = null, role = Role.Button) { open = !open }) {
+            SettingsRow(title = copy.moreTitle, subtitle = if (custom.isEmpty()) copy.moreSubtitle else copy.advancedInUse(custom)) {
+                Icon(PlayerIcons.ChevronDown, contentDescription = null, tint = palette.ink2, modifier = Modifier.size(18.dp).rotate(turn))
+            }
+        }
+        AnimatedVisibility(
+            visible = open,
+            enter = expandVertically(tween(durationMillis = 320, easing = RadikoMotion.Ease)) + fadeIn(tween(durationMillis = 240)),
+            exit = shrinkVertically(tween(durationMillis = 320, easing = RadikoMotion.Ease)) + fadeOut(tween(durationMillis = 160)),
+        ) {
+            Column {
+                SettingsRow(title = copy.testTitle, subtitle = copy.testSubtitle, stacked = true) { SelfTest(copy, settings) }
+                HorizontalDivider(thickness = 1.dp, color = palette.line)
+                SettingsRow(title = copy.spendTitle, subtitle = copy.spendSubtitle, stacked = true) { Spending(copy) }
+                HorizontalDivider(thickness = 1.dp, color = palette.line)
+                SettingsRow(title = copy.modelsTitle, subtitle = copy.modelsSubtitle, stacked = true) { Models(copy, settings) }
+                HorizontalDivider(thickness = 1.dp, color = palette.line)
+                SettingsRow(
+                    title = copy.advancedTitle,
+                    subtitle = if (custom.isEmpty()) copy.advancedSubtitle else copy.advancedInUse(custom),
+                    stacked = true,
+                ) { Advanced(copy, settings) }
+            }
+        }
+    }
 }
 
 /** 一次验证的结果：一句话，下面可能还有几行小字（服务器的原话之类）。 */

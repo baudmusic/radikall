@@ -14,6 +14,8 @@ import com.radiko.subtitles.engine.decodeAac
 import com.radiko.subtitles.engine.findPauses
 import com.radiko.subtitles.engine.frameLoudness
 import com.radiko.subtitles.engine.isMusic
+import com.radiko.subtitles.engine.isQuiet
+import com.radiko.subtitles.engine.musicGaps
 import com.radiko.subtitles.engine.leadFor
 import com.radiko.subtitles.engine.muxM4a
 import com.radiko.subtitles.engine.parseAdts
@@ -134,6 +136,36 @@ class SubtitleAudioTest {
         assertEquals(0.0, from)
         assertEquals(4.875, to, 1e-9)
         assertNull(trimMusicEdges(song, 0.0, 9.75))
+    }
+
+    @Test
+    fun talkOverLoudMusicIsNotASong() {
+        fun windows(vararg speech: Float) = speech.mapIndexed { i, value -> YamnetWindow(i * 0.975, value, 0.85f) }
+        // 提供読み（Skyrocket Company 实际的分数）：平均只有 0.04。
+        val sponsor = windows(0f, 0f, 0.02f, 0f, 0f, 0f, 0f, 0.06f, 0.02f, 0.01f, 0.15f, 0.11f, 0f)
+        assertEquals(false, isMusic(sponsor, 0.0, 12.675))
+        assertEquals(0.0 to 12.675, trimMusicEdges(sponsor, 0.0, 12.675))
+        assertEquals(false, isQuiet(sponsor, 0.0, 12.675))
+        // 前面已经连着放了半分钟歌：零星冒头是副歌。
+        val song = windows(*FloatArray(32), 0f, 0.06f, 0f, 0f, 0.1f, 0f, 0f, 0f, 0f, 0f)
+        assertTrue(isMusic(song, 31.2, 40.95))
+    }
+
+    @Test
+    fun noiseWithoutAnyoneTalkingIsQuiet() {
+        val station = listOf(0.08f, 0.26f, 0.03f, 0.11f, 0.03f, 0.08f, 0f, 0.01f, 0.02f, 0.03f, 0.02f, 0.02f).mapIndexed { i, value -> YamnetWindow(i * 0.975, value, 0.01f) }
+        assertTrue(isQuiet(station, 0.0, 11.7) && !isMusic(station, 0.0, 11.7))
+        val talk = station.map { YamnetWindow(it.t, it.speech + 0.3f, it.music) }
+        assertEquals(false, isQuiet(talk, 0.0, 11.7))
+        assertEquals(false, isQuiet(emptyList(), 0.0, 11.7))
+    }
+
+    @Test
+    fun gapsNeedAFewWindowsOfPureMusic() {
+        val speech = listOf(0.5f, 0f, 0f, 0.5f, 0f, 0f, 0f, 0f, 0.6f, 0f)
+        val windows = speech.mapIndexed { i, value -> YamnetWindow(i.toDouble(), value, 0.9f) }
+        assertEquals(listOf(4.0 to 7.975), musicGaps(windows))
+        assertEquals(emptyList(), musicGaps(emptyList()))
     }
 
     @Test

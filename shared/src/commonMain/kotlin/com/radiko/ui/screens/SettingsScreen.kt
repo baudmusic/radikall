@@ -68,6 +68,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,6 +104,8 @@ import com.radiko.ui.theme.NipponColors
 import com.radiko.ui.theme.radikoPalette
 import com.radiko.ui.viewmodel.RadikoAppGraph
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
 
@@ -110,6 +113,11 @@ private data class DropdownOption<T>(
     val label: String,
     val value: T,
 )
+
+/** 打开设置时直接到哪一节：打开前写好，设置页看过就清掉。 */
+internal object SettingsJump {
+    var toSubtitles = false
+}
 
 /** 设置的各节，按这个顺序排；左边目录也是这个顺序。 */
 private enum class SettingsSectionId { Language, Region, Playback, Timer, Network, Appearance, Subtitles, Desktop, General, About }
@@ -195,6 +203,15 @@ fun SettingsScreen(
     val sectionOffsets = remember { mutableStateMapOf<SettingsSectionId, Int>() }
     // 点了目录：一直高亮点的那一节（最后几节太短，滚不到顶上），直到用户自己再滚动（滚动位置变了）。
     var pinnedSection by remember { mutableStateOf<Pair<SettingsSectionId, Int>?>(null) }
+    // 从页面上的「译」、「填好 key」过来：直接滚到字幕那一节。
+    LaunchedEffect(Unit) {
+        if (!SettingsJump.toSubtitles) return@LaunchedEffect
+        SettingsJump.toSubtitles = false
+        val at = snapshotFlow { sectionOffsets[SettingsSectionId.Subtitles] }.filterNotNull().first()
+        pinnedSection = SettingsSectionId.Subtitles to -1
+        scroll.scrollTo(at)
+        pinnedSection = SettingsSectionId.Subtitles to scroll.value
+    }
     val currentSection = pinnedSection
         ?.takeIf { (_, at) -> at < 0 || at == scroll.value }
         ?.first
@@ -225,6 +242,7 @@ fun SettingsScreen(
                                 alarmStationOptions = alarmStationOptions,
                                 onSetSleepTimer = playerViewModel::setSleepTimer,
                                 onClearCache = {
+                                    RadikoAppGraph.textTranslator.clear()
                                     cacheClearMessage = strings.cacheClearMessage(PlatformRuntimeInfo.clearCaches())
                                 },
                                 onShowTourAgain = {
@@ -514,7 +532,7 @@ private fun SettingsSectionBlock(
         SettingsSectionId.Subtitles -> {
             val copy = subtitleStrings()
             val subtitles by remember { RadikoAppGraph.subtitleSettings }.state.collectAsState()
-            SettingsSection(title, copy.sectionDescription) { SettingsPanel(subtitleSettingsRows(copy, subtitles)) }
+            SettingsSection(title, copy.sectionDescription) { SettingsPanel(subtitleSettingsRows(copy, subtitles, stacked, settingsState.language)) }
         }
 
         SettingsSectionId.Desktop -> SettingsSection(title, strings.desktopSectionDescription) {
@@ -811,7 +829,7 @@ internal fun SettingsRow(
  * 字是墨色加粗。手机上放在标题下面时占满一行。
  */
 @Composable
-private fun SettingsSegmented(
+internal fun SettingsSegmented(
     options: List<Pair<String, Boolean>>,
     onSelect: (Int) -> Unit,
 ) {

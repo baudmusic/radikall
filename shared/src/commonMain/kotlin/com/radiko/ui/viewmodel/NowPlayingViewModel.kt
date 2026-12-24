@@ -49,6 +49,8 @@ data class NowPlayingState(
      * [onAirSongs] 只有最近几十首，几天前的节目要单独按时段取（见 [NowPlayingViewModel.loadProgramSongs]）。
      */
     val programSongs: Map<String, List<OnAirSong>> = emptyMap(),
+    /** [programSongs] 里还在取的那几档。 */
+    val loadingSongs: Set<String> = emptySet(),
 ) {
     /** 最近的歌加上按节目取过的歌，播放页按节目时段从里面挑。 */
     val allSongs: List<OnAirSong>
@@ -85,6 +87,7 @@ class NowPlayingViewModel(
                 onAirSongs = if (stationChanged) emptyList() else current.onAirSongs,
                 weeklyPrograms = if (stationChanged) emptyList() else current.weeklyPrograms,
                 programSongs = if (stationChanged) emptyMap() else current.programSongs,
+                loadingSongs = if (stationChanged) emptySet() else current.loadingSongs,
                 todayPrograms = if (stationChanged) emptyList() else current.todayPrograms,
                 scheduleDays = if (stationChanged) emptyList() else current.scheduleDays,
                 selectedDayKey = if (stationChanged) null else current.selectedDayKey,
@@ -133,12 +136,12 @@ class NowPlayingViewModel(
         val to = parseTokyoCompactTimestamp(program.endAt) ?: return
         if (to > clock.now()) return
         // 先占位，避免同一档在取的过程中被重复请求。
-        _state.update { it.copy(programSongs = it.programSongs + (program.startAt to emptyList())) }
+        _state.update { it.copy(programSongs = it.programSongs + (program.startAt to emptyList()), loadingSongs = it.loadingSongs + program.startAt) }
         scope.launch {
             val songs = programRepository.fetchSongs(stationId, from, to)
             _state.update { current ->
                 if (current.stationId != stationId) current
-                else current.copy(programSongs = current.programSongs + (program.startAt to songs))
+                else current.copy(programSongs = current.programSongs + (program.startAt to songs), loadingSongs = current.loadingSongs - program.startAt)
             }
         }
     }

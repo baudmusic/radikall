@@ -437,28 +437,84 @@ internal class TfliteModel(private val data: ByteArray) {
 // ───────────── 判断唱歌 / 纯音乐 ─────────────
 
 /**
- * 整段判定：段内平均 speech < 0.1 且平均 music ≥ 0.5 → 唱歌或纯音乐，不送转写。
- * 阈值是 12-18 人工标注（3 段 × 30 分钟）定的，见 spec 第 4 节和 Web 端 engine/yamnet.ts。
+ * 整段判定：段内平均 speech < 0.1、平均 music ≥ 0.5，而且几乎没有一个窗口像在说话 → 唱歌或纯音乐，不送转写。
+ *
+ * 口播压着很响的音乐时（提供読み、广告），平均分也只有 0.03–0.07，光看平均会当成歌；但总有几个窗口冒到 0.05 以上，
+ * 而唱歌的窗口几乎都是 0。所以冒头的窗口到了两个就算说话；只有前面已经连着放了半分钟歌时，零星冒头还是当歌（副歌、说唱）。
+ * 12-24 用 12-18 的人工标注（3 段 × 30 分钟）加 Skyrocket Company、角松敏生两档比过：
+ * 说话被当成歌的从 100 秒降到 16 秒，歌被当成说话的从 263 秒变成 338 秒（一共 4500 多秒）。和 Web 端 engine/yamnet.ts 一样。
  */
 private const val MUSIC_MAX_SPEECH = 0.1
 private const val MUSIC_MIN_MUSIC = 0.5
+private const val VOICE_HINT = 0.05f
+private const val VOICE_HINTS = 2
+
+/** 前面连着放了这么多个窗口的歌（约半分钟），零星冒头的说话分就不算数。 */
+internal const val SONG_WINDOWS = 30
+private const val SONG_MAX_HINTS = 2
+private const val SONG_MIN_MUSIC = 0.6
+
+/** 连着这么多个窗口只有音乐，才算这段时间没人说话（逐字稿对时间用，见 fitToVoice）。 */
+private const val GAP_WINDOWS = 3
 
 /**
  * 两头修剪：段保留时，开头或结尾连续 ≥ 5 个窗口（约 5 s）speech < 0.05 且 music ≥ 0.5，就把这一截剪掉再送转写（留 1 个窗口余量）。
  * DJ 压着前奏说完一句歌就开始，整段送过去歌词也会被转出来。
+ * 只有紧挨着的那个窗口明显在说话（≥ 0.2）才剪：说话分本来就弱的，多半是压着很响的音乐在念（提供読み），剪掉的那截里也有话。
  */
 private const val TRIM_MAX_SPEECH = 0.05
 private const val TRIM_WINDOWS = 5
+private const val TRIM_NEXT_SPEECH = 0.2f
 
 private fun List<YamnetWindow>.within(fromSec: Double, toSec: Double) =
     filter { it.t + WINDOW_SEC / 2 >= fromSec && it.t + WINDOW_SEC / 2 < toSec }
 
-/** 这一段是不是唱歌 / 纯音乐；段里没有窗口时当作不是。 */
+private fun List<YamnetWindow>.hints() = count { it.speech >= VOICE_HINT }
+private fun List<YamnetWindow>.meanMusic() = sumOf { it.music.toDouble() } / size
+
+/** 这一段是不是唱歌 / 纯音乐；段里没有窗口时当作不是。[windows] 里 [fromSec] 之前的也用得上（看前面是不是一直在放歌）。 */
 internal fun isMusic(windows: List<YamnetWindow>, fromSec: Double, toSec: Double): Boolean {
     val inside = windows.within(fromSec, toSec)
     if (inside.isEmpty()) return false
-    return inside.sumOf { it.speech.toDouble() } / inside.size < MUSIC_MAX_SPEECH &&
-        inside.sumOf { it.music.toDouble() } / inside.size >= MUSIC_MIN_MUSIC
+    if (inside.sumOf { it.speech.toDouble() } / inside.size >= MUSIC_MAX_SPEECH || inside.meanMusic() < MUSIC_MIN_MUSIC) return false
+    if (inside.hints() < VOICE_HINTS) return true
+    val before = windows.filter { it.t + WINDOW_SEC / 2 < fromSec }.takeLast(SONG_WINDOWS)
+    // 前面隔得太远的不算「连着」。
+    return before.size == SONG_WINDOWS && fromSec - before.first().t < SONG_WINDOWS * WINDOW_SEC * 1.2 &&
+        before.hints() <= SONG_MAX_HINTS && before.meanMusic() >= SONG_MIN_MUSIC
+}
+
+/**
+ * 不是音乐，但也没人说话（片头的车站环境声、掌声）：听写模型在这种地方会编出话来，官方逐字稿也一样
+ * （12-20 的角松敏生：头 17 秒是新干线车站的声音，稿子写着「1989年4月1日 日本の大阪市に発車」）。不出字幕，也不送转写。
+ * 真的有人说话时平均分几乎都在 0.12 以上（五段一共两个多小时比过）。
+ */
+internal fun isQuiet(windows: List<YamnetWindow>, fromSec: Double, toSec: Double): Boolean {
+    val inside = windows.within(fromSec, toSec)
+    // 压着音乐的口播说话分也这么低（见 VOICE_HINT），有音乐时不算安静。
+    return inside.size >= QUIET_WINDOWS && inside.meanMusic() < MUSIC_MIN_MUSIC && inside.sumOf { it.speech.toDouble() } / inside.size < QUIET_MAX_SPEECH
+}
+
+private const val QUIET_WINDOWS = 5
+private const val QUIET_MAX_SPEECH = 0.08
+
+/** 只有音乐、没人说话的几段时间（秒）。 */
+internal fun musicGaps(windows: List<YamnetWindow>): List<Pair<Double, Double>> {
+    val gaps = mutableListOf<Pair<Double, Double>>()
+    var from = 0
+    fun close(to: Int) {
+        if (to - from >= GAP_WINDOWS) gaps += windows[from].t to windows[to - 1].t + WINDOW_SEC
+    }
+    windows.forEachIndexed { i, window ->
+        val quiet = window.speech < VOICE_HINT && window.music >= MUSIC_MIN_MUSIC
+        // 中间断开的（换了位置）不连成一段。
+        if (!quiet || (i > from && window.t - windows[i - 1].t > WINDOW_SEC * 1.5)) {
+            close(i)
+            from = if (quiet) i else i + 1
+        }
+    }
+    close(windows.size)
+    return gaps
 }
 
 /** 两头修剪后该送转写的范围（秒）；剪完不到 1 s 返回 null（整段当音乐）。没剪就原样返回。 */
@@ -467,7 +523,8 @@ internal fun trimMusicEdges(windows: List<YamnetWindow>, fromSec: Double, toSec:
     fun music(window: YamnetWindow) = window.speech < TRIM_MAX_SPEECH && window.music >= MUSIC_MIN_MUSIC
     val lead = inside.takeWhile(::music).size
     val tail = inside.drop(lead).takeLastWhile(::music).size
-    val from = if (lead >= TRIM_WINDOWS) max(fromSec, inside[lead - 1].t) else fromSec
-    val to = if (tail >= TRIM_WINDOWS) min(toSec, inside[inside.size - tail].t + WINDOW_SEC) else toSec
+    fun talks(index: Int) = (inside.getOrNull(index)?.speech ?: 1f) >= TRIM_NEXT_SPEECH
+    val from = if (lead >= TRIM_WINDOWS && talks(lead)) max(fromSec, inside[lead - 1].t) else fromSec
+    val to = if (tail >= TRIM_WINDOWS && talks(inside.size - 1 - tail)) min(toSec, inside[inside.size - tail].t + WINDOW_SEC) else toSec
     return if (to - from >= 1) from to to else null
 }

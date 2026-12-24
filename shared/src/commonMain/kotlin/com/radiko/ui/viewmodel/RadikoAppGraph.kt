@@ -87,6 +87,19 @@ object RadikoAppGraph {
     val tourRepository: com.radiko.tour.TourRepository by lazy { com.radiko.tour.TourRepository() }
     val tourController: com.radiko.tour.TourController by lazy { com.radiko.tour.TourController(tourRepository) }
 
+    /** radiko 官方的章节、看点、逐字稿。 */
+    val contentRepository: com.radiko.content.RadikoContentRepository by lazy { com.radiko.content.RadikoContentRepository(httpClient) }
+
+    /** 页面文字的翻译：排队、限速、记住译过的。字幕永远先走。 */
+    val textTranslator: com.radiko.translate.TextTranslator by lazy {
+        com.radiko.translate.TextTranslator(
+            http = httpClient,
+            usage = subtitleUsage,
+            subtitlesNeedTurn = { withinMs -> subtitleController.needsTurn(withinMs) },
+            subtitlesRunning = { subtitleController.isRunning },
+        )
+    }
+
     /** 字幕（Beta）：设置、花了多少、引擎。 */
     val subtitleSettings: SubtitleSettingsRepository by lazy { SubtitleSettingsRepository() }
     val subtitleUsage: SubtitleUsageRepository by lazy { SubtitleUsageRepository() }
@@ -112,6 +125,7 @@ object RadikoAppGraph {
                 )
             },
             liveMaster = { station -> liveMaster(station, tokenManager, streamUrlResolver, preferredAreaId = areaId) },
+            content = contentRepository,
         )
     }
 

@@ -1,5 +1,6 @@
 package com.radiko.ui.screens
 
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -115,7 +116,9 @@ fun ScheduleScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(palette.page),
+            .background(palette.page)
+            // 空白的地方不要漏到底下的播放页去。
+            .pointerInput(Unit) {},
     ) {
         if (maxWidth >= WideLayoutBreakpoint) {
             WeekSchedule(

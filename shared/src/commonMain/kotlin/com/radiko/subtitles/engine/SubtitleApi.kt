@@ -108,7 +108,14 @@ internal class SubtitleApi(client: HttpClient) {
     }
 
     /** 流式 chat。[onText] 每收到一段就回调一次（参数是到目前为止的全部输出）。 */
-    suspend fun chat(provider: Provider, prompt: String, maxTokens: Int, onText: suspend (String) -> Unit): ChatResult {
+    suspend fun chat(
+        provider: Provider,
+        prompt: String,
+        maxTokens: Int,
+        tries: Int = 3,
+        temperature: Double = 0.3,
+        onText: suspend (String) -> Unit,
+    ): ChatResult {
         val started = TimeSource.Monotonic.markNow()
         val body = buildJsonObject {
             put("model", provider.model)
@@ -118,7 +125,7 @@ internal class SubtitleApi(client: HttpClient) {
                     put("content", prompt)
                 })
             }
-            put("temperature", 0.3)
+            put("temperature", temperature)
             put("max_tokens", maxTokens)
             put("stream", true)
             // 别家的接口只发 OpenAI 的标准参数：enable_thinking 是硅基流动的，有的服务见到不认识的参数会回 400。
@@ -130,6 +137,7 @@ internal class SubtitleApi(client: HttpClient) {
         }.toString()
         return send(
             what = "翻译",
+            tries = tries,
             build = {
                 method = HttpMethod.Post
                 url("${provider.baseUrl}/chat/completions")

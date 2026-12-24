@@ -50,6 +50,20 @@ internal fun isNonJapanese(text: String): Boolean {
     return kana.toDouble() / letters.length < 0.1 || latin.toDouble() / letters.length > 0.6
 }
 
+/**
+ * 同一小段连着吐很多遍（「わわわわ…」359 个字）：听写模型遇到尖叫、大笑、笑场时会卡住，官方逐字稿平均每档节目就有一处。
+ * 数字不算（电话号码、金额）。
+ */
+internal val REPEATS = Regex("([^0-9]{1,20}?)\\1{3,}")
+
+/** 重复的部分到这么长才收短；再短的多半真是这么说的（「そうそうそうそう」「あああああ」）。 */
+private const val REPEAT_MIN_CHARS = 20
+
+/** 把卡住的重复收成三遍。 */
+internal fun squashRepeats(text: String): String = REPEATS.replace(text) { match ->
+    if (match.value.length < REPEAT_MIN_CHARS) match.value else match.groupValues[1].repeat(3)
+}
+
 /** ASR 在音乐、静音上编出来的句子（Whisper 为主，Qwen3-ASR 很少见，顺手一起过滤）。 */
 internal val HALLUCINATIONS = Regex(
     "ご視聴ありがとうございました|ご清聴ありがとうございました|チャンネル登録|高評価|最後までご覧|作詞|作曲|編曲|初音ミク|" +

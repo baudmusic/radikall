@@ -19,22 +19,22 @@ internal class SubtitleStrings(private val language: AppLanguage) {
 
     // ───────────── 设置页 ─────────────
 
-    val sectionTitle get() = text("字幕（Beta）", "字幕（Beta）", "Subtitles (Beta)")
+    val sectionTitle get() = text("字幕与翻译（Beta）", "字幕與翻譯（Beta）", "Subtitles & translation (Beta)")
     val sectionDescription get() = text(
-        "把日语转写出来并翻译成中文。用你自己的硅基流动 API key，费用由你的账户支付，回听约 ¥1、直播约 ¥1.3 / 小时。",
-        "把日語轉寫出來並翻譯成中文（簡體）。用你自己的硅基流動 API key，費用由你的帳戶支付，回聽約 ¥1、直播約 ¥1.3 / 小時。",
-        "Transcribes Japanese and translates it into Simplified Chinese. Uses your own SiliconFlow API key and bills your account, about ¥1 per hour of replay or ¥1.3 per hour of live.",
+        "把日语转写出来并翻译成中文。用你自己的硅基流动 API key，费用由你的账户支付：回听约 ¥0.3 / 小时（用 radiko 的官方逐字稿，只付翻译的钱；刚播完、稿子还没出来的约 ¥1），直播约 ¥1.3 / 小时；页面文字一档节目约 ¥0.01。",
+        "把日語轉寫出來並翻譯成中文（簡體）。用你自己的硅基流動 API key，費用由你的帳戶支付：回聽約 ¥0.3 / 小時（用 radiko 的官方逐字稿，只付翻譯的錢；剛播完、稿子還沒出來的約 ¥1），直播約 ¥1.3 / 小時；頁面文字一檔節目約 ¥0.01。",
+        "Transcribes Japanese and translates it into Simplified Chinese. Uses your own SiliconFlow API key and bills your account, about ¥0.3 per hour of replay (radiko's official transcript, so only translation is billed; about ¥1 right after a programme ends, before the transcript is out) or ¥1.3 per hour of live. Translating the text on the pages costs about ¥0.01 per programme.",
     )
-    val switchTitle get() = text("日中字幕", "日中字幕", "Japanese → Chinese subtitles")
+    val switchTitle get() = text("字幕", "字幕", "Subtitles")
     val switchSubtitle get() = text(
         "回听（タイムフリー）时自动出现；听直播时在播放页里打开",
         "回聽（タイムフリー）時自動出現；聽直播時在播放頁裡打開",
         "Shown automatically in replay (time-free); for live, turn them on in the player",
     )
     val needKey get() = text(
-        "填好 key（或在「高级」里填好自定义服务）后才能打开字幕",
-        "填好 key（或在「進階」裡填好自訂服務）後才能打開字幕",
-        "Enter a key (or set up custom services under Advanced) to turn subtitles on",
+        "没填 key 也能看回听的日文字幕（radiko 的官方逐字稿）；中文字幕和直播字幕要填 key",
+        "沒填 key 也能看回聽的日文字幕（radiko 的官方逐字稿）；中文字幕和直播字幕要填 key",
+        "Without a key you still get Japanese subtitles in replay (radiko's official transcript); Chinese and live subtitles need a key",
     )
     val keyTitle get() = text("硅基流动 key", "硅基流動 key", "SiliconFlow key")
     val keySubtitle get() = text(
@@ -113,7 +113,7 @@ internal class SubtitleStrings(private val language: AppLanguage) {
         "自訂服務：轉寫 $minutes 分鐘 · 翻譯 $tokens tokens（不估算費用）",
         "Custom services: $minutes min transcribed · $tokens tokens translated (not estimated)",
     )
-    val spendNone get() = text("还没用过字幕", "還沒用過字幕", "No subtitles used yet")
+    val spendNone get() = text("还没用过字幕和翻译", "還沒用過字幕和翻譯", "No subtitles used yet")
     val spendBills get() = text("去硅基流动控制台看账单", "去硅基流動控制台看帳單", "See your bill in the SiliconFlow console")
     val spendReset get() = text("清零", "清零", "Reset")
     val spendResetConfirm get() = text("再点一次清零", "再點一次清零", "Tap again to reset")
@@ -168,34 +168,54 @@ internal class SubtitleStrings(private val language: AppLanguage) {
     val endpointIncomplete get() = text("Base URL（http 开头）和模型都要填", "Base URL（http 開頭）和模型都要填", "Fill in both the Base URL (starting with http) and the model")
     val endpointClear get() = text("清空", "清空", "Clear")
 
+    val keySaved get() = text("已填好", "已填好", "Saved")
+    val keyChange get() = text("更换", "更換", "Change")
+    val moreTitle get() = text("更多", "更多", "More")
+    val moreSubtitle get() = text("测试、花费明细、用到的模型、自定义服务", "測試、花費明細、用到的模型、自訂服務", "Test, spending, models, custom services")
+    val displayTitle get() = text("字幕显示", "字幕顯示", "Subtitle text")
+    fun display(value: SubtitleDisplay) = when (value) {
+        SubtitleDisplay.Ja -> text("日文", "日文", "Japanese")
+        SubtitleDisplay.Zh -> text("中文", "中文", "Chinese")
+        SubtitleDisplay.Both -> text("日文＋中文", "日文＋中文", "Both")
+    }
+
     // ───────────── 播放页 ─────────────
+
+    val options get() = text("字幕选项", "字幕選項", "Subtitle options")
+    val expand get() = text("放大字幕", "放大字幕", "Enlarge subtitles")
+    val collapse get() = text("回到播放页", "回到播放頁", "Back to the player")
+    val textSize get() = text("字号", "字級", "Text")
+    fun textSize(value: SubtitleTextSize) = when (value) {
+        SubtitleTextSize.Small -> text("小", "小", "S")
+        SubtitleTextSize.Medium -> text("中", "中", "M")
+        SubtitleTextSize.Large -> text("大", "大", "L")
+    }
+    val closeDiagnostics get() = text("收起", "收起", "Close")
+    val backToNow get() = text("回到现在", "回到現在", "Back to now")
+    val preparing get() = text("第一句马上就来", "第一句馬上就來", "The first line is on its way")
+    val idle get() = text("播放以后，字幕会出现在这里", "播放以後，字幕會出現在這裡", "Subtitles appear here once you press play")
+    val addKey get() = text("填好 key，看中文字幕", "填好 key，看中文字幕", "Add a key for Chinese subtitles")
+    val retry get() = text("重试", "重試", "Retry")
+    val fromStart get() = text("从头听", "從頭聽", "From the start")
+    val unknownSong get() = text("这段音乐没有登记歌名", "這段音樂沒有登記歌名", "No title listed for this music")
 
     val panelTitle get() = text("字幕", "字幕", "Subtitles")
     val close get() = text("关闭字幕", "關閉字幕", "Turn off")
     val diagnostics get() = text("诊断", "診斷", "Diagnostics")
     val copyReport get() = text("复制诊断报告", "複製診斷報告", "Copy report")
     val copied get() = text("已复制", "已複製", "Copied")
-    val showJapanese get() = text("显示日文原文", "顯示日文原文", "Show the Japanese")
-    val starting get() = text("准备中…", "準備中…", "Starting…")
-    val working get() = text("转写中…", "轉寫中…", "Transcribing…")
-    fun ahead(time: String) = text("已提前 $time", "已提前 $time", "$time ahead")
-    val live get() = text("跟着直播", "跟著直播", "Following live")
-    val paused get() = text("已暂停", "已暫停", "Paused")
-    val done get() = text("已转写到节目结尾", "已轉寫到節目結尾", "Transcribed to the end")
-    val liveTitle get() = text("直播字幕", "直播字幕", "Live subtitles")
+    val liveTitle get() = text("直播也能看中文字幕", "直播也能看中文字幕", "Chinese subtitles for live radio")
     val liveNote get() = text(
-        "打开后声音会比现在再晚约 15 秒，字幕才对得上",
-        "打開後聲音會比現在再晚約 15 秒，字幕才對得上",
-        "Audio will play about 15 seconds later than now so the subtitles line up",
+        "打开后声音会比现在再晚约 15 秒，每小时约 ¥1.3",
+        "打開後聲音會比現在再晚約 15 秒，每小時約 ¥1.3",
+        "Audio will play about 15 seconds later than now, about ¥1.3 per hour",
     )
-    val liveOpen get() = text("打开字幕", "打開字幕", "Turn on")
-    val waiting get() = text("正在转写这一段…", "正在轉寫這一段…", "Transcribing this part…")
-    val chunkFailed get() = text("这一段没能转写", "這一段沒能轉寫", "Couldn't transcribe this part")
-    val music get() = text("♪ 音乐（不转写）", "♪ 音樂（不轉寫）", "♪ Music (not transcribed)")
+    val liveOpen get() = text("打开直播字幕", "打開直播字幕", "Turn on live subtitles")
     fun translateProblem(reason: String) =
         text("翻译没跟上，先显示日文：$reason", "翻譯沒跟上，先顯示日文：$reason", "Translation is behind, showing Japanese for now: $reason")
 
     fun problem(problem: SubtitleProblem): String = when (problem.kind) {
+        ProblemKind.NoKey -> text("这一期没有官方逐字稿，填好 key 才有字幕", "這一期沒有官方逐字稿，填好 key 才有字幕", "This episode has no official transcript, so subtitles need a key")
         ProblemKind.Key -> text("key 无效或没有权限，请在设置里检查", "key 無效或沒有權限，請在設定裡檢查", "Invalid key or no access; check it in Settings")
         ProblemKind.Balance -> text("账户余额不足", "帳戶餘額不足", "Account balance is too low")
         ProblemKind.Limit -> text("请求太频繁或额度用完了，稍后自动重试", "請求太頻繁或額度用完了，稍後自動重試", "Too many requests or quota used up; retrying")

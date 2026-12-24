@@ -1,5 +1,6 @@
 package com.radiko.subtitles
 
+import com.radiko.content.TranscriptChunk
 import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.program.tokyoIsoTimestamp
 import com.radiko.station.ProgramEntry
@@ -14,6 +15,7 @@ import com.radiko.subtitles.engine.SubtitleEngine
 import com.radiko.subtitles.engine.SubtitleSnapshot
 import com.radiko.subtitles.engine.TimefreeSource
 import com.radiko.subtitles.engine.Yamnet
+import com.radiko.subtitles.engine.ZhState
 import com.radiko.subtitles.engine.problemOf
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -58,7 +60,8 @@ class SubtitleEngineTest {
         val expiredTokens: Set<String> = emptySet(),
     )
 
-    private inner class World(private val faults: Faults) {
+    /** [keyless]：没填 key；[script]：官方逐字稿；[chinese]：要不要中文。 */
+    private inner class World(private val faults: Faults, keyless: Boolean = false, script: List<TranscriptChunk>? = null, chinese: Boolean = true) {
         val asrCalls = AtomicInteger()
         val mtCalls = AtomicInteger()
         val tokens = mutableListOf<String>()
@@ -76,7 +79,17 @@ class SubtitleEngineTest {
                 MasterRequest("https://radiko.test/tf/playlist.m3u8?seek=$seek&l=$seconds", mapOf("X-Radiko-AuthToken" to "token$token"))
             }, diag)
             engine = SubtitleEngine(
-                EngineOptions(asr, mt, program, "TBSラジオ", position = { start }, loadModel = { Yamnet(TestAudio.model) }, fetchSongs = { emptyList() }),
+                EngineOptions(
+                    asr = asr.takeUnless { keyless },
+                    mt = mt.takeUnless { keyless },
+                    program = program,
+                    stationName = "TBSラジオ",
+                    position = { start },
+                    loadModel = { Yamnet(TestAudio.model) },
+                    fetchSongs = { emptyList() },
+                    fetchTranscript = { script },
+                    wantsChinese = chinese,
+                ),
                 SubtitleApi(http),
                 source,
                 usage,
@@ -146,14 +159,57 @@ class SubtitleEngineTest {
         }
     }
 
-    private fun run(faults: Faults = Faults(), check: suspend World.() -> Unit) = runBlocking {
-        val world = World(faults)
+    private fun run(faults: Faults = Faults(), check: suspend World.() -> Unit) = run(World(faults), check)
+
+    private fun run(world: World, check: suspend World.() -> Unit) = runBlocking {
         world.engine.start()
         try {
             world.check()
         } finally {
             world.engine.stop()
         }
+    }
+
+    /** 每 4 秒一句的官方逐字稿，写满前 [seconds] 秒。 */
+    private fun script(seconds: Int) = (0 until seconds / 4).map { i ->
+        val at = start.toEpochMilliseconds() + i * 4_000.0
+        TranscriptChunk(at, at + 4_000, "${sentence(i)}")
+    }
+
+    @Test
+    fun officialTranscriptReplacesTranscriptionAndIsTranslated() = run(World(Faults(), script = script(600))) {
+        val snapshot = until("字幕") { it.complete() }
+        assertEquals(0, asrCalls.get())
+        assertEquals(0.0, usage.state.value.total.asrSec)
+        // 时间是逐字稿原来的，不是按字数估的。
+        assertTrue(snapshot.cues.all { (it.start - start.toEpochMilliseconds()) % 4_000 == 0L })
+    }
+
+    @Test
+    fun worksWithoutAKeyWhenThereIsATranscript() = run(World(Faults(), keyless = true, script = script(600))) {
+        val snapshot = until("日文") { current -> (1..80).all { current.at(it).cue != null } }
+        assertTrue(!snapshot.translating && snapshot.cues.all { it.zhState == ZhState.Off })
+        assertEquals(0, asrCalls.get() + mtCalls.get())
+    }
+
+    @Test
+    fun saysSoWhenThereIsNeitherKeyNorTranscript() = run(World(Faults(), keyless = true)) {
+        val status = until("提示") { it.status is EngineStatus.Failed }.status as EngineStatus.Failed
+        assertEquals(ProblemKind.NoKey, status.problem.kind)
+    }
+
+    @Test
+    fun partsMissingFromTheTranscriptAreTranscribed() = run(World(Faults(), script = script(28))) {
+        until("字幕") { current -> (1..27).all { current.at(it).cue?.zh != null } && (40..80).all { current.at(it).cue?.zh != null } }
+        assertTrue(asrCalls.get() > 0)
+    }
+
+    @Test
+    fun japaneseOnlyDoesNotSpendOnTranslation() = run(World(Faults(), script = script(600), chinese = false)) {
+        until("日文") { current -> (1..80).all { current.at(it).cue != null } }
+        assertEquals(0, mtCalls.get())
+        engine.setWantsChinese(true)
+        until("中文") { it.complete() }
     }
 
     private fun SubtitleSnapshot.at(second: Int) = lookup((start + second.seconds).toEpochMilliseconds())

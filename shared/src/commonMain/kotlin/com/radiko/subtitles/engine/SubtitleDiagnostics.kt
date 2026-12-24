@@ -14,7 +14,7 @@ import kotlinx.datetime.Clock
  * 字幕链路的诊断记录：分片、解码、音乐识别、转写、翻译各用了多久，出过什么错，处理到哪里。
  * 播放页的「诊断」里能看摘要，「复制」得到一段纯文本，贴回来分析。里面没有 key，也没有字幕原文。
  */
-internal class SubtitleDiagnostics(private val asr: Provider, private val mt: Provider, private val program: String) {
+internal class SubtitleDiagnostics(private val asr: Provider?, private val mt: Provider?, private val program: String) {
     class SegmentBatch(val count: Int, val bytes: Int, val ms: Long)
     class Asr(val ms: Long, val bytes: Int, val audioSec: Double)
     class Translation(val lines: Int, val firstTextMs: Long?, val totalMs: Long, val usage: ChatUsage?)
@@ -37,10 +37,17 @@ internal class SubtitleDiagnostics(private val asr: Provider, private val mt: Pr
     val glossaryNotes = mutableListOf<String>()
 
     var musicSkipped = 0
+
+    /** 没人说话也不是音乐，跳过的段。 */
+    var quietSkipped = 0
     var nonJapanese = 0
     var unscreened = 0
     var speech = 0
     var trimmedSec = 0.0
+
+    /** 直接用官方逐字稿、没送转写的段。 */
+    var scriptViews = 0
+    var scriptSec = 0.0
 
     /** 现在提前处理多远（毫秒），有没有处理到节目结尾。 */
     var lead: Pair<Long, Boolean>? = null
@@ -84,11 +91,12 @@ internal class SubtitleDiagnostics(private val asr: Provider, private val mt: Pr
         modelError?.let { add("音乐识别失败：$it") }
         if (classify.isNotEmpty()) add("音乐识别：每分钟音频 ${ms(perMinute(classify))}；解码每分钟音频 ${ms(perMinute(decodes))}")
         live?.let { (behind, ahead) -> add("直播：落后最新音频 ${behind / 1000} s，字幕已到播放位置后 ${ahead / 1000} s") }
+        if (scriptViews > 0) add("官方逐字稿 $scriptViews 段（${scriptSec.roundToInt()} s，不花转写的钱）")
         add("转写 ${asrDone.size} 段，中位 ${ms(median(asrDone.map { it.ms }))}；翻译 ${translations.size} 批，首字中位 ${ms(median(translations.mapNotNull { it.firstTextMs }))}")
         val ja = jumps.mapNotNull { it.jaMs }
         if (ja.isNotEmpty()) add("换位置后首句：日文中位 ${ms(median(ja))}，中文中位 ${ms(median(jumps.mapNotNull { it.zhMs }))}（${jumps.size} 次）")
         val extra = if (unscreened > 0) "；未经音乐识别 $unscreened" else ""
-        add("跳过的音乐段：YAMNet $musicSkipped，非日语 $nonJapanese；两头剪掉 ${trimmedSec.roundToInt()} s$extra")
+        add("跳过的音乐段：YAMNet $musicSkipped，非日语 $nonJapanese；没人说话 $quietSkipped；两头剪掉 ${trimmedSec.roundToInt()} s$extra")
         val errors = asrErrors.size + translateErrors.size
         if (errors > 0) add("错误 $errors 次（详见报告）")
     }
@@ -97,22 +105,23 @@ internal class SubtitleDiagnostics(private val asr: Provider, private val mt: Pr
         appendLine("Radikall 字幕诊断 · 开始于 $startedAt · 运行 ${elapsed() / 1000} s")
         appendLine("App: ${PlatformRuntimeInfo.versionName} · ${PlatformEnvironment.platformType} · ${subtitleDeviceInfo()}")
         appendLine("节目: $program")
-        appendLine("转写: ${asr.label}")
-        appendLine("翻译: ${mt.label}")
+        appendLine("转写: ${asr?.label ?: "没有"}")
+        appendLine("翻译: ${mt?.label ?: "没有（只显示日文）"}")
         appendLine()
         appendLine("[音乐识别 YAMNet] ${modelError?.let { "失败：$it" } ?: "加载 ${ms(modelLoadMs)}"}；分类 ${classify.size} 次，每分钟音频 ${ms(perMinute(classify))}")
         appendLine("[解码] ${decodes.size} 次，每分钟音频 ${ms(perMinute(decodes))}")
         appendLine("[分片] 播放列表 ${playlists.size} 次，中位 ${ms(median(playlists))}；分片 ${segments.sumOf { it.count }} 个 ${mb(segments.sumOf { it.bytes })}，每批中位 ${ms(median(segments.map { it.ms }))}")
         val asrSec = asrDone.sumOf { it.audioSec }
-        val asrCost = if (asr.custom) "自定义服务，不估算费用" else "约 ¥${(asrSec * ASR_YUAN_PER_SEC).fixed(3)}"
+        val asrCost = if (asr?.custom == true) "自定义服务，不估算费用" else "约 ¥${(asrSec * ASR_YUAN_PER_SEC).fixed(3)}"
         appendLine("[转写] ${asrDone.size} 段，${asrSec.fixed(0)} s 音频（$asrCost），上传 ${mb(asrDone.sumOf { it.bytes })}，往返中位 ${ms(median(asrDone.map { it.ms }))}")
-        appendLine("  音乐段：YAMNet 跳过 $musicSkipped，两头剪掉 ${trimmedSec.fixed(0)} s，非日语丢弃 $nonJapanese，未经音乐识别就送转写 $unscreened；说话段 $speech")
+        appendLine("  官方逐字稿代替转写 $scriptViews 段，${scriptSec.fixed(0)} s")
+        appendLine("  音乐段：YAMNet 跳过 $musicSkipped，没人说话跳过 $quietSkipped，两头剪掉 ${trimmedSec.fixed(0)} s，非日语丢弃 $nonJapanese，未经音乐识别就送转写 $unscreened；说话段 $speech")
         lead?.let { (now, done) -> appendLine("  提前处理：现在提前 ${(now / 60_000.0).fixed(1)} 分钟${if (done) "，已处理到节目结尾" else ""}") }
         live?.let { (behind, ahead) -> appendLine("  直播：播放位置落后最新音频 ${(behind / 1000.0).fixed(1)} s，字幕处理到播放位置后 ${(ahead / 1000.0).fixed(1)} s") }
         asrErrors.takeLast(5).forEach { appendLine("  错误：$it") }
         val usages = translations.mapNotNull { it.usage }
         val total = ChatUsage(usages.sumOf { it.input }, usages.sumOf { it.cached }, usages.sumOf { it.output })
-        val mtCost = if (mt.custom) "自定义服务，不估算费用" else "约 ¥${chatYuan(total, Clock.System.now().toEpochMilliseconds()).fixed(3)}"
+        val mtCost = if (mt?.custom == true) "自定义服务，不估算费用" else "约 ¥${chatYuan(total, Clock.System.now().toEpochMilliseconds()).fixed(3)}"
         appendLine("[翻译] ${translations.size} 批 ${translations.sumOf { it.lines }} 行，首字中位 ${ms(median(translations.mapNotNull { it.firstTextMs }))}，完成中位 ${ms(median(translations.map { it.totalMs }))}")
         appendLine("  tokens 输入 ${total.input}（缓存命中 ${total.cached}）/ 输出 ${total.output}（$mtCost）")
         translateErrors.takeLast(5).forEach { appendLine("  错误：$it") }

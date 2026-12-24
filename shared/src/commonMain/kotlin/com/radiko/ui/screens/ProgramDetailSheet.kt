@@ -257,7 +257,7 @@ internal fun BoxScope.ProgramDetailSheet(
                     CircleActionButton(PlayerIcons.Close, appStrings().closeAction, onClick = actions.onDismiss, tint = palette.ink2, size = 32.dp, iconSize = 14.dp)
                 }
             }
-            DetailBody(current, wide, library, actions)
+            NoStretch { DetailBody(current, wide, library, actions) }
         }
     }
 }

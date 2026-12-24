@@ -1,12 +1,15 @@
 package com.radiko.ui.screens
 
 import androidx.compose.ui.unit.dp
+import com.radiko.content.Chapter
+import com.radiko.content.ChapterKind
 import com.radiko.i18n.AppLocalizer
 import com.radiko.program.ProgramStatus
 import com.radiko.program.parseTokyoCompactTimestamp
 import com.radiko.settings.AppLanguage
 import com.radiko.station.OnAirSong
 import com.radiko.station.ProgramEntry
+import com.radiko.subtitles.engine.MusicSpan
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -83,6 +86,43 @@ class PlayerPageModelTest {
         assertEquals(1, log[0].songs.size)
         assertEquals(1, log[1].songs.size)
         assertTrue(log[2].songs.isEmpty())
+    }
+
+    @Test
+    fun logMarksDaysAndDrawsNowOnlyWhereItBelongs() {
+        fun rows(now: String, replaying: String?, vararg programs: ProgramEntry): List<String> =
+            logRows(broadcastLogPrograms(programs.toList(), emptyList(), at(now), replayingStartAt = replaying), now, replaying != null).map { row ->
+                when (row) {
+                    is LogRow.Day -> "日 ${row.dayKey.drop(4)}"
+                    is LogRow.Program -> row.entry.program.startAt.substring(8, 12)
+                    LogRow.Now -> "现在"
+                }
+            }
+        val night = arrayOf(program("20261122230000", "20261123000000"), program("20261123000000", "20261123010000"), program("20261123010000", "20261123020000"))
+        assertEquals(listOf("日 1122", "2300", "日 1123", "0000", "现在", "0100"), rows("20261123003000", null, *night))
+        // 回听昨天的：没有「现在」。
+        assertEquals(listOf("日 1122", "2300", "日 1123", "0000", "0100"), rows("20261124120000", "20261122230000", *night))
+        // 节目表有空档。
+        assertEquals(listOf("1300", "现在", "1600"), rows("20261122150000", null, program("20261122130000", "20261122140000"), program("20261122160000", "20261122170000")))
+    }
+
+    @Test
+    fun musicIsMatchedToTheSongThatIsActuallyPlaying() {
+        val zero = at("20261122140000").toEpochMilliseconds()
+        fun song(second: Int, title: String) = SongAt(OnAirSong(title, "A", null, ""), zero + second * 1000)
+        fun chapter(from: Int, to: Int, kind: ChapterKind) = Chapter("$from", zero + from * 1000, zero + to * 1000, kind, "t")
+        fun find(from: Int, position: Int, cut: Boolean, chapters: List<Chapter>? = null) =
+            songOfMusic(listOf(song(100, "一"), song(600, "二")), chapters, MusicSpan(zero + from * 1000, zero + 900_000, cut), zero + position * 1000)?.song?.title
+        assertEquals("一", find(from = 110, position = 120, cut = false))
+        assertNull(find(from = 300, position = 310, cut = false))
+        // 从歌的中间开始听。
+        assertEquals("一", find(from = 300, position = 310, cut = true))
+        // 点了紧挨着歌的那段谈话，歌还没放完；谈话说了一会儿以后是垫乐。
+        val parts = listOf(chapter(95, 420, ChapterKind.Music), chapter(420, 590, ChapterKind.Talk))
+        assertEquals("一", find(from = 425, position = 430, cut = true, chapters = parts))
+        assertNull(find(from = 480, position = 485, cut = true, chapters = parts))
+        assertEquals("二", find(from = 580, position = 590, cut = false, chapters = parts))
+        assertEquals(listOf(95f / 3600, 420f / 3600), chapterBreaks(program("20261122140000", "20261122150000"), parts))
     }
 
     @Test
@@ -285,6 +325,9 @@ class PlayerPageModelTest {
         val replay = broadcastLogPrograms(programs, emptyList(), now, replayingStartAt = "20261122120000")
         assertEquals(listOf("20261122120000", "20261122130000", "20261122140000"), replay.map { it.program.startAt })
         assertEquals(ProgramStatus.OnAir, replay.last().status)
+        // 往回拖正在播的这一档：和直播时列的一样，回到直播时日志不用动。
+        val behind = broadcastLogPrograms(programs, emptyList(), now, replayingStartAt = "20261122140000")
+        assertEquals(live.map { it.program.startAt }, behind.map { it.program.startAt })
     }
 
     @Test
