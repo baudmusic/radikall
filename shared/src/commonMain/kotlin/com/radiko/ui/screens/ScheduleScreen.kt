@@ -258,7 +258,7 @@ private fun HintBox(text: String, modifier: Modifier = Modifier) {
 
 /** 节目图、开播倒计时（或日期时段）、简介 4 行、节目网站。手机里就地展开，宽屏放在右边的面板里。 */
 @Composable
-private fun ProgramDetailBody(
+internal fun ProgramDetailBody(
     program: ProgramEntry,
     status: ProgramStatus,
     now: Instant,

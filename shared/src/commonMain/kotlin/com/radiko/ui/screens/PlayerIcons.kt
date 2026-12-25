@@ -61,6 +61,8 @@ internal object PlayerIcons {
     val ChevronRight = strokeIcon("ChevronRight", "M9 6l6 6-6 6")
     val Close = strokeIcon("Close", "M6 6l12 12M18 6L6 18")
     // 第五轮：分区导航、提醒、收藏（和 canvas 稿里的 SVG 一致）
+    /** 节目表：几行长短不一的线段。 */
+    val Table = strokeIcon("Table", "M3.8 6.5h7.4M14.6 6.5h5.6M3.8 12h3.6M10.8 12h9.4M3.8 17.5h9.8M17 17.5h3.2", strokeWidth = 2f)
     val Radio = strokeIcon("Radio", "M12 10.2a1.8 1.8 0 1 1 0 3.6a1.8 1.8 0 0 1 0-3.6z", "M8.6 15.4a4.8 4.8 0 0 1 0-6.8M15.4 8.6a4.8 4.8 0 0 1 0 6.8", "M5.8 18.2a8.8 8.8 0 0 1 0-12.4M18.2 5.8a8.8 8.8 0 0 1 0 12.4", strokeWidth = 1.7f)
     val Person = strokeIcon("Person", "M12 4.6a3.6 3.6 0 1 1 0 7.2a3.6 3.6 0 0 1 0-7.2z", "M5 20.2c1.3-3.7 4-5.6 7-5.6s5.7 1.9 7 5.6", strokeWidth = 1.7f)
     val Bell = strokeIcon("Bell", "M6.5 16.5V11a5.5 5.5 0 0 1 11 0v5.5l1.5 2h-14z", "M10 20.5a2.2 2.2 0 0 0 4 0", strokeWidth = 1.7f)

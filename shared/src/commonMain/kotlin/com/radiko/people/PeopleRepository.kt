@@ -96,7 +96,7 @@ class PeopleRepository(
         return person
     }
 
-    private suspend fun person(id: String): Person? = people.get(id) {
+    suspend fun person(id: String): Person? = people.get(id) {
         note(content.getJson("$PEOPLE_BASE/actors/${id.encodeURLPathPart()}", ActorAnswer.serializer())?.actor?.toPerson(id))
     }
 

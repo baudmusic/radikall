@@ -97,6 +97,10 @@ internal sealed interface Sheet {
         override val key get() = "podcast:${channel.id}"
     }
 
+    data class Special(val poster: com.radiko.posters.Poster) : Sheet {
+        override val key get() = "special:${poster.target}"
+    }
+
     data class Discover(val page: DiscoverPage) : Sheet {
         override val key get() = "discover:$page"
     }

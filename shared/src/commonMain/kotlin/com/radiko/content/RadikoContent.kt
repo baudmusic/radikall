@@ -183,12 +183,15 @@ class RadikoContentRepository(
     }
 
     /** 飙升榜：正在升的 15 档，全国一份。每一档的登记资料也一起来了，记下来给看点、节目主页用。 */
-    internal suspend fun trend(): List<PopularProgram> = getJson("$CONTENT_BASE/programs/trend/list", RawTrend.serializer())?.programs.orEmpty().mapNotNull { program ->
+    internal suspend fun trend(): List<PopularProgram> = getJson("$CONTENT_BASE/programs/trend/list", RawTrend.serializer())?.programs.orEmpty().mapNotNull { airing(it) }
+
+    /** 接口里的一次播出：登记资料记下来给节目主页用。 */
+    internal suspend fun airing(program: RawRecord): PopularProgram? {
         val start = program.startAt?.let(::instantOf)?.let(::tokyoCompactTimestamp)
         val end = instantOf(program.endAt)?.let(::tokyoCompactTimestamp)
-        if (program.stationId.isEmpty() || program.title.isEmpty() || start == null || end == null) return@mapNotNull null
+        if (program.stationId.isEmpty() || program.title.isEmpty() || start == null || end == null) return null
         program.id?.let { records.seed("${program.stationId}@$start", program.toRecord(it)) }
-        PopularProgram(program.stationId, program.title.replace(BLANKS, " ").trim(), program.performer.replace(BLANKS, " ").trim(), start, end, program.imageUrl.ifEmpty { null })
+        return PopularProgram(program.stationId, program.title.replace(BLANKS, " ").trim(), program.performer.replace(BLANKS, " ").trim(), start, end, program.imageUrl.ifEmpty { null })
     }
 
     suspend fun season(id: String): Season? = seasons.get(id) {
@@ -274,6 +277,7 @@ internal class RawRecord(
     val title: String = "",
     val endAt: String = "",
     val imageUrl: String = "",
+    val blackout: RawBlackout? = null,
 ) {
     fun toRecord(id: String) = ProgramRecord(
         id = id,
@@ -287,6 +291,16 @@ internal class RawRecord(
         music = genre?.program?.name == "音楽",
     )
 }
+
+/** tsInNg 不是 0 的不能回听。 */
+@Serializable
+internal class RawBlackout(val tsInNg: Int = 0)
+
+@Serializable
+internal class RawRecordAnswer(val program: RawRecord? = null)
+
+@Serializable
+internal class RawRecordList(val programs: List<RawRecord> = emptyList())
 
 @Serializable
 private class RawTrend(val programs: List<RawRecord> = emptyList())

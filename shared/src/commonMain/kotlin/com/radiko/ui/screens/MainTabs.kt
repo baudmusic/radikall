@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import com.radiko.i18n.appStrings
 import com.radiko.ui.theme.radikoPalette
 
-/** 分区（canvas「第五轮 · 分区导航」）。以后加「节目表」「播客」各一格。 */
 /**
  * Android 返回键在主页上的处理：开播提醒卡片开着时先关卡片；在「搜索」「我的」时先回到「电台」，再按才退出。
  * HomeScreen 每次重组都把当前能不能处理、怎么处理登记在这里；MainActivity 的 BackHandler 来调。
@@ -56,7 +55,8 @@ object HomeBackNavigation {
     fun goBack() = onBack()
 }
 
-enum class MainTab { Radio, Search, Mine }
+/** 分区（canvas「第五轮 · 分区导航」「Radikall 节目表」）。 */
+enum class MainTab { Radio, Table, Search, Mine }
 
 /**
  * 手机底部的分区导航：页面底色，顶上一根墨 8% 细线；当前一格墨色加粗，下面一个韓紅花小点 0.32 秒滑过去。
@@ -68,6 +68,7 @@ internal fun RadikoTabBar(current: MainTab, onSelect: (MainTab) -> Unit, modifie
     val palette = radikoPalette()
     val items = listOf(
         Triple(MainTab.Radio, PlayerIcons.Radio, strings.tabRadio),
+        Triple(MainTab.Table, PlayerIcons.Table, strings.tabTable),
         Triple(MainTab.Search, PlayerIcons.Search, strings.tabSearch),
         Triple(MainTab.Mine, PlayerIcons.Person, strings.tabMine),
     )
@@ -123,7 +124,7 @@ private fun TabItem(icon: ImageVector, label: String, selected: Boolean, onClick
 internal fun HeaderNav(current: MainTab?, onSelect: (MainTab) -> Unit, modifier: Modifier = Modifier) {
     val strings = appStrings()
     Row(modifier = modifier.padding(start = 26.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        listOf(MainTab.Radio to strings.tabRadio, MainTab.Search to strings.tabSearch, MainTab.Mine to strings.tabMine).forEach { (tab, label) ->
+        listOf(MainTab.Radio to strings.tabRadio, MainTab.Table to strings.tabTable, MainTab.Search to strings.tabSearch, MainTab.Mine to strings.tabMine).forEach { (tab, label) ->
             NavItem(label = label, selected = tab == current, onClick = { onSelect(tab) })
         }
     }

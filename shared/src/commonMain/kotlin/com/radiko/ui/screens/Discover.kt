@@ -19,6 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -31,12 +32,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.radiko.discover.ChainNow
 import com.radiko.discover.Topic
@@ -81,6 +82,10 @@ internal class DiscoverModel(
     val onPlayTopic: (Topic) -> Unit,
     val onSeeAll: (DiscoverPage) -> Unit,
     val chart: ChartActions,
+    /** 「按类型找节目」看哪个地区、打开着哪一类。 */
+    val genreArea: String,
+    val genre: GenrePick?,
+    val onGenre: (GenrePick?) -> Unit,
 )
 
 /** 发现页的两边：广播（今日话题、飙升榜）和播客。 */
@@ -126,7 +131,12 @@ private fun DiscoverSides(side: DiscoverSide, onSide: (DiscoverSide) -> Unit, mo
 internal fun DiscoverHome(model: DiscoverModel, podcasts: PodcastFinderState, side: DiscoverSide, onSide: (DiscoverSide) -> Unit, wide: Boolean, scroll: ScrollState, podcastScroll: ScrollState, modifier: Modifier = Modifier, hint: (@Composable () -> Unit)? = null) {
     val margin = if (wide) 32.dp else 16.dp
     Column(modifier.fillMaxSize()) {
-        if (podcastsSupported) DiscoverSides(side, onSide, Modifier.padding(horizontal = margin))
+        // 手机上打开一类时这一行收起来，面板升到顶上。
+        AnimatedVisibility(
+            podcastsSupported && (wide || model.genre == null),
+            enter = expandVertically(tween(420, easing = RadikoMotion.EaseSlide)) + fadeIn(tween(240, delayMillis = 100)),
+            exit = shrinkVertically(tween(420, easing = RadikoMotion.EaseSlide)) + fadeOut(tween(160)),
+        ) { DiscoverSides(side, onSide, Modifier.padding(horizontal = margin)) }
         val rise = with(LocalDensity.current) { 8.dp.roundToPx() }
         AnimatedContent(
             targetState = side,
@@ -136,18 +146,19 @@ internal fun DiscoverHome(model: DiscoverModel, podcasts: PodcastFinderState, si
             modifier = Modifier.weight(1f),
             label = "discover_side",
         ) { shown ->
-            if (shown == DiscoverSide.Radio) Discover(model, wide, scroll, Modifier.padding(horizontal = margin), hint)
+            if (shown == DiscoverSide.Radio) Discover(model, wide, scroll, margin, hint)
             else Box(Modifier.padding(horizontal = if (wide) margin else 0.dp)) { PodcastFinder(podcasts, wide, model.now, podcastScroll) }
         }
     }
 }
 
 /**
- * 广播那一边（canvas「发现」）：今日话题、飙升榜（和「大家在回听」并成一块）。
+ * 广播那一边（canvas「发现」）：最上面是按类型找节目的面板（[GenreStage]），点开一类时下面的让开；
+ * 下面是今日话题、飙升榜（和「大家在回听」并成一块）。
  * 桌面上左边是全部话题，右边是榜。Web 端是 discover/Discover.tsx。
  */
 @Composable
-internal fun Discover(model: DiscoverModel, wide: Boolean, scroll: ScrollState, modifier: Modifier = Modifier, hint: (@Composable () -> Unit)? = null) {
+internal fun Discover(model: DiscoverModel, wide: Boolean, scroll: ScrollState, margin: Dp, hint: (@Composable () -> Unit)? = null) {
     val day = model.day
     val ready = rememberReady(day != null || model.settled, WAIT_MS)
     val topics: @Composable () -> Unit = {
@@ -162,7 +173,7 @@ internal fun Discover(model: DiscoverModel, wide: Boolean, scroll: ScrollState, 
         }
     }
     val chart: @Composable () -> Unit = { if (ready) ChartSection(model, if (wide) WIDE_CHART else PHONE_CHART, Modifier.padding(top = if (wide) 14.dp else 22.dp)) }
-    Column(modifier = modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 140.dp)) {
+    GenreStage(model.genre, model.onGenre, model.genreArea, model.popularArea, model.popular, model.now, wide, margin, scroll, model.chart) {
         hint?.let { Column(Modifier.padding(top = 14.dp, bottom = 4.dp)) { it() } }
         if (wide) {
             Row(horizontalArrangement = Arrangement.spacedBy(64.dp)) {

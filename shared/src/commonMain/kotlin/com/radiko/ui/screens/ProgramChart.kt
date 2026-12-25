@@ -75,7 +75,7 @@ private fun PopularProgram.host(): String = performer.takeUnless { it.nfkc() in 
 
 /** 两个标题就是切换：选中的墨色加粗，下面那一小段韓紅花滑过去。右边放小字和按钮。 */
 @Composable
-internal fun <T : Any> HeadTabs(tabs: List<Pair<T, String>>, value: T, onChange: (T) -> Unit, modifier: Modifier = Modifier, trailing: @Composable RowScope.() -> Unit) {
+internal fun <T : Any> HeadTabs(tabs: List<Pair<T, String>>, value: T, onChange: (T) -> Unit, modifier: Modifier = Modifier, line: Boolean = true, trailing: @Composable RowScope.() -> Unit) {
     val palette = radikoPalette()
     val haptic = rememberTouchHaptic()
     val places = remember { mutableStateMapOf<T, Float>() }
@@ -84,9 +84,9 @@ internal fun <T : Any> HeadTabs(tabs: List<Pair<T, String>>, value: T, onChange:
         modifier = modifier
             .fillMaxWidth()
             .drawBehind {
-                val line = 1.dp.toPx()
-                drawLine(palette.ink, Offset(0f, size.height - line / 2), Offset(size.width, size.height - line / 2), line)
-                drawLine(palette.accent, Offset(tick, size.height - line), Offset(tick + 28.dp.toPx(), size.height - line), 3.dp.toPx())
+                val hair = 1.dp.toPx()
+                if (line) drawLine(palette.ink, Offset(0f, size.height - hair / 2), Offset(size.width, size.height - hair / 2), hair)
+                drawLine(palette.accent, Offset(tick, size.height - hair), Offset(tick + 28.dp.toPx(), size.height - hair), 3.dp.toPx())
             }
             .padding(bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

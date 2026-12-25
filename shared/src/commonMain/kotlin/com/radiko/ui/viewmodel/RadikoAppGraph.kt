@@ -114,6 +114,13 @@ object RadikoAppGraph {
     val topicsRepository: com.radiko.discover.TopicsRepository by lazy { com.radiko.discover.TopicsRepository(httpClient, contentRepository) }
     val trendRepository: com.radiko.discover.TrendRepository by lazy { com.radiko.discover.TrendRepository(contentRepository) }
 
+    /** 一个地区一天的节目表（「节目表」和「按类型找节目」共用）、最近 7 天能回听的节目。 */
+    val areaDays: com.radiko.program.AreaDayRepository by lazy { com.radiko.program.AreaDayRepository(httpClient) }
+    val weekRepository: com.radiko.genre.WeekRepository by lazy { com.radiko.genre.WeekRepository(areaDays) }
+
+    /** 首页唱片架上的海报和它们背后的特集。 */
+    val posterRepository: com.radiko.posters.PosterRepository by lazy { com.radiko.posters.PosterRepository(contentRepository, podcastRepository) }
+
     /** 连着听一个话题。 */
     val chainPlayer: com.radiko.discover.ChainPlayer by lazy {
         // 桌面版不知道有没有网，一直是 UNKNOWN；手机上没网时才是。

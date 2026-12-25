@@ -159,7 +159,12 @@ internal fun SearchScreen(
     val bottom = PaddingValues(bottom = 140.dp)
     var focused by remember { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxSize()) {
-        if (showField) {
+        // 手机上打开「按类型找节目」的一类时，搜索框收起来，把地方让给面板和名单。
+        AnimatedVisibility(
+            showField && (discover.genre == null || state.query.isNotBlank()),
+            enter = expandVertically(tween(420, easing = RadikoMotion.EaseSlide)) + fadeIn(tween(240, delayMillis = 100)),
+            exit = shrinkVertically(tween(420, easing = RadikoMotion.EaseSlide)) + fadeOut(tween(160)),
+        ) {
             StationSearchField(
                 query = state.query,
                 onQueryChange = actions.onQueryChange,

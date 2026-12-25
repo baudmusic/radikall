@@ -394,7 +394,7 @@ internal fun Modifier.appear(): Modifier {
 }
 
 /** 左右各往外多出 [by]，铺满屏幕宽。 */
-private fun Modifier.bleed(by: Dp): Modifier = if (by == 0.dp) this else layout { measurable, constraints ->
+internal fun Modifier.bleed(by: Dp): Modifier = if (by == 0.dp) this else layout { measurable, constraints ->
     val extra = by.roundToPx()
     val placeable = measurable.measure(constraints.offset(horizontal = 2 * extra))
     layout(placeable.width - 2 * extra, placeable.height) { placeable.place(-extra, 0) }

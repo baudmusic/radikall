@@ -224,6 +224,9 @@ fun HomeScreen(
     var askedArea by remember { mutableStateOf<String?>(null) }
     var chartTab by rememberSaveable { mutableStateOf(ChartTab.Trend) }
     val discoverScroll = rememberScrollState()
+    /** 发现页「按类型找节目」打开着的那一类。 */
+    var genrePick by remember { mutableStateOf<GenrePick?>(null) }
+    LaunchedEffect(tab, searchState.query.isBlank()) { if (tab != MainTab.Search || searchState.query.isNotBlank()) genrePick = null }
     // 打开着发现页才去取（第一次要几十个请求）。
     LaunchedEffect(tab == MainTab.Search, topicArea) {
         if (tab != MainTab.Search) return@LaunchedEffect
@@ -273,8 +276,13 @@ fun HomeScreen(
     }
     // 点进搜索框又去滑发现页：不搜了，收起键盘和最近搜索。
     LaunchedEffect(discoverScroll.isScrollInProgress) { if (discoverScroll.isScrollInProgress && tab == MainTab.Search) leaveSearchField() }
+    // 全部电台的节目表（canvas「Radikall 节目表」）：选了哪天、滑到哪儿，切走再回来还在。
+    val tableState = remember { TimetableState() }
+    var tableLine by remember { mutableStateOf(emptyList<com.radiko.program.DayProgram>()) }
     fun selectTab(next: MainTab) {
         if (next != tab) leaveSearchField()
+        tableState.picked = null
+        genrePick = null
         if (next != tab) {
             mineEditing = false
             sheets.dismiss()
@@ -513,6 +521,21 @@ fun HomeScreen(
         },
     )
 
+    // 首页的唱片架（canvas「Radikall 首页海报 构思」）：回到电台这一页时看一次要不要更新，几小时才真的问一次。
+    val posterRepository = remember { RadikoAppGraph.posterRepository }
+    val shelf by posterRepository.shelf.collectAsState()
+    LaunchedEffect(tab == MainTab.Radio) { if (tab == MainTab.Radio) posterRepository.refresh() }
+    /** 特集打开特集页；播客直接打开播客；单集打开它所在的播客。 */
+    fun openPoster(poster: com.radiko.posters.Poster) {
+        when (poster.kind) {
+            com.radiko.posters.PosterKind.Special -> openSheet(Sheet.Special(poster))
+            com.radiko.posters.PosterKind.Channel -> openSheet(Sheet.Podcast(ChannelRef(poster.target, poster.spine, "", null)))
+            com.radiko.posters.PosterKind.Episode -> uiScope.launch {
+                runCatching { RadikoAppGraph.podcastRepository.episode(poster.target) }.getOrNull()?.let { openSheet(Sheet.Podcast(it.channel)) }
+            }
+        }
+    }
+
     /** 弹层里点进去的叠在上面，页面上点的换掉原来那张。 */
     fun openTopic(topic: Topic, dayKey: String, areaId: String) = openSheet(Sheet.Topic(topic, dayKey, areaId), inside = sheets.pages.isNotEmpty())
     val chainNow = chain?.let { ChainNow(it.topic.id, it.talk.id, playerState.isPlaying || playerState.isLoading) }
@@ -559,8 +582,31 @@ fun HomeScreen(
     val stationSections = remember(stationState.sections, eventOn) {
         stationState.sections.map { section -> section.copy(stations = section.stations.withEvents { it.id in eventOn }) }.filter { it.stations.isNotEmpty() }
     }
+    /** 表里总要有一个具体的地区：浏览的是「全国」时，用播放认证的那个。 */
+    val tableArea = playerState.currentAreaId.takeIf { it != ALL_AREAS_ID } ?: playerState.playbackAreaId ?: "JP13"
+    val tableStations = remember(tableArea, eventOn) { StationCatalog.sections(tableArea, "").flatMap { it.stations }.withEvents { it.id in eventOn } }
+    val tableFavorites = remember(library.favoriteStations) { library.favoriteStations.mapNotNull(StationRegistry::getStation).filter { it.liveUrl == null } }
+    val tableFavoriteAreas = remember(tableFavorites, tableArea) { StationCatalog.coveringAreas(tableFavorites, listOf(tableArea)) }
+    val tableActions = TimetableActions(
+        onLive = { station ->
+            if (!isWideLayout) tableState.picked = null
+            if (playerState.currentStation?.id == station.id && playerState.mode == PlaybackMode.Live && playerState.isPlaying) openPlayer(station.id) else playStation(station.id)
+        },
+        onReplay = { program ->
+            if (!isWideLayout) tableState.picked = null
+            playerViewModel.playTimefree(program, autoPlay = true)
+        },
+        onLater = { toggleLater(it.toLater()) },
+        isLater = { program -> library.later.any { it.key == program.toLater().key } },
+        onRemind = { program -> openReminder(program.stationId, program.title, program.performer.orEmpty(), program.startAt, program.endAt) },
+        onDetail = { program -> openDetail(DetailTarget(program.stationId, program.title, program.performer.orEmpty(), program.startAt, program.endAt, program.imageUrl)) },
+    )
+    val gridPlaying = playerState.currentStation?.takeIf { podcastEpisode == null && (playerState.isPlaying || playerState.isLoading) }?.let { station ->
+        val replay = playerState.mode as? PlaybackMode.Timefree
+        GridPlaying(station.id, replay?.program?.startAt, replay?.run { (offset / (endAt - startAt).coerceAtLeast(Duration.parse("1s"))).toFloat().coerceIn(0f, 1f) } ?: 0f)
+    }
     val topicDay = topicDays[topicArea]?.takeIf { askedArea == topicArea || it.isFresh(clockNow) }
-    val discover = remember(topicDay, askedArea == topicArea, trend, searchState.popular, searchState.popularAreaId, topicArea, clockNow, chainNow, chartTab, strings) {
+    val discover = remember(topicDay, askedArea == topicArea, trend, searchState.popular, searchState.popularAreaId, topicArea, clockNow, chainNow, chartTab, strings, genrePick) {
         DiscoverModel(
             day = topicDay,
             settled = askedArea == topicArea,
@@ -593,6 +639,9 @@ fun HomeScreen(
                 onReplay = { program, at -> program.toProgramEntry()?.let { replay(it, at) } },
                 onOpenDetail = { openSheet(Sheet.Program(it), inside = sheets.pages.isNotEmpty()) },
             ),
+            genreArea = topicArea,
+            genre = genrePick,
+            onGenre = { genrePick = it },
         )
     }
     val preferredAreaIds by rememberUpdatedState(
@@ -890,6 +939,31 @@ fun HomeScreen(
                         label = "main_tab",
                     ) { shownTab ->
                     when (shownTab) {
+                    MainTab.Table -> TimetableScreen(
+                        state = tableState,
+                        wide = wide,
+                        now = clockNow,
+                        areaPicker = {
+                            AreaSelector(
+                                currentAreaId = tableArea,
+                                onAreaSelected = { areaId ->
+                                    tableState.picked = null
+                                    playerViewModel.switchArea(areaId)
+                                    stationListViewModel.switchArea(areaId)
+                                },
+                            )
+                        },
+                        areaName = strings.areaLabel(tableArea).takeIf { playerState.currentAreaId == ALL_AREAS_ID },
+                        stations = tableStations,
+                        areaId = tableArea,
+                        favorites = tableFavorites,
+                        favoriteAreaIds = tableFavoriteAreas,
+                        playing = gridPlaying,
+                        reminders = library.reminders,
+                        onStation = { playStation(it.id) },
+                        actions = tableActions,
+                        onNeighbors = { tableLine = it },
+                    )
                     MainTab.Search -> SearchScreen(
                         state = searchState,
                         recentSearches = library.recentSearches,
@@ -907,7 +981,10 @@ fun HomeScreen(
                                 model = discover,
                                 podcasts = finderState,
                                 side = discoverSide,
-                                onSide = { discoverSide = it },
+                                onSide = {
+                                    genrePick = null
+                                    discoverSide = it
+                                },
                                 wide = wide,
                                 scroll = discoverScroll,
                                 podcastScroll = podcastScroll,
@@ -971,6 +1048,9 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(if (wide) 16.dp else 10.dp),
                             verticalArrangement = Arrangement.spacedBy(if (wide) 16.dp else 10.dp),
                         ) {
+                            if (!drivingModeEnabled) item(key = "posters", span = { GridItemSpan(maxLineSpan) }, contentType = "posters") {
+                                PosterShelf(shelf.list, shelf.seen, wide, posterRepository::markSeen, onOpen = { openPoster(it) })
+                            }
                             stationSections.forEachIndexed { sectionIndex, section ->
                                 strings.stationSectionTitle(section)?.let { title ->
                                     item(
@@ -1025,6 +1105,13 @@ fun HomeScreen(
                     }
                     }
 
+                    // 节目表里点开了一档：卡片浮上来，播放条让到下面去。
+                    val cardOpen = tab == MainTab.Table && !wide && tableState.picked != null
+                    val barGone by animateFloatAsState(if (cardOpen) 1f else 0f, tween(320, easing = RadikoMotion.EaseSlide), label = "bar_gone")
+                    val makeRoom = Modifier.graphicsLayer {
+                        translationY = 84.dp.toPx() * barGone
+                        alpha = 1f - barGone
+                    }
                     // 刚按下还没查到节目时，播放条先用首页列表里这个台正在播的节目，不显示空的提示语。
                     val barProgram = playerState.currentProgram
                         ?: playerState.currentStation?.let { nowPrograms[it.id].programAt(clockNow) }
@@ -1036,7 +1123,7 @@ fun HomeScreen(
                             drivingMode = drivingModeEnabled,
                             applyNavigationBarPadding = wide || drivingModeEnabled,
                             onOpen = ::openPodcastPage,
-                            modifier = Modifier.align(Alignment.BottomCenter),
+                            modifier = Modifier.align(Alignment.BottomCenter).then(makeRoom),
                         )
                     }
                     if (podcastEpisode == null) PlayerBar(
@@ -1072,7 +1159,17 @@ fun HomeScreen(
                                 chainPlayer.jump(current.index + 1)
                             }
                         },
-                        modifier = Modifier.align(Alignment.BottomCenter),
+                        modifier = Modifier.align(Alignment.BottomCenter).then(makeRoom),
+                    )
+                    if (!wide) TimetableCard(
+                        state = tableState,
+                        visible = cardOpen,
+                        now = clockNow,
+                        stationOf = StationRegistry::getStation,
+                        listening = { gridPlaying != null && gridPlaying.stationId == it && gridPlaying.startAt == null },
+                        reminders = library.reminders,
+                        line = tableLine,
+                        actions = tableActions,
                     )
                 }
                 if (!wide && !drivingModeEnabled) {
@@ -1196,6 +1293,7 @@ fun HomeScreen(
                             onPlayFrom = { chainPlayer.play(sheet.topic, sheet.dayKey, sheet.areaId, it) },
                             onPlayPart = { replay(it.toProgram(), Instant.fromEpochMilliseconds(it.parts[0].start)) },
                         )
+                        is Sheet.Special -> SpecialPage(sheet.poster, tableArea, clockNow) { program -> program.toProgramEntry()?.let { replay(it) } }
                         is Sheet.Discover -> DiscoverFull(sheet.page, discover)
                         is Sheet.Podcast -> PodcastHome(sheet.channel)
                         Sheet.Songs -> SongListPage(
