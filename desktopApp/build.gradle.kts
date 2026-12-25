@@ -42,7 +42,7 @@ compose.desktop {
             )
             packageName = if (specialEdition) "Radikall Special" else "Radikall"
             if (specialEdition) outputBaseDir.set(layout.buildDirectory.dir("compose/binaries-special"))
-            packageVersion = "1.0.2"
+            packageVersion = "1.0.3"
             windows {
                 iconFile.set(project.file("src/main/resources/logo2.ico"))
                 shortcut = true

@@ -1,7 +1,7 @@
 {
   "name": "radikall-webapp",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
   "scripts": {
     "dev": "node ./scripts/copy-mediapipe.mjs && node ./scripts/copy-bootstrap.mjs && vite",
